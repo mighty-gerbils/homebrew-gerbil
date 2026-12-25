@@ -1,0 +1,59 @@
+# The Linux packages of a Gerbil release in WSL2. The source of this branch is
+# dist/windows of https://git.cons.io/mighty-gerbils/gerbil, with check.sh of
+# dist/container; GitHub only runs it.
+name: wsl
+
+on:
+  push:
+    branches:
+      - "windows/*"
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # The run of packages.yml that made the packages of this release.
+  PACKAGES_RUN: "51852484280"
+  WSL_UTF8: "1"
+
+jobs:
+  wsl2:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: Ubuntu-26.04
+            artifact: ubuntu-ubuntu-24.04
+          - distro: Debian
+            artifact: debian-ubuntu-24.04
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Get the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download $env:PACKAGES_RUN -R $env:GITHUB_REPOSITORY -n ${{ matrix.artifact }} -D package
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem package
+
+      - name: Install the distribution
+        run: |
+          wsl --version
+          wsl --list --online
+          wsl --set-default-version 2
+          wsl --install ${{ matrix.distro }} --no-launch --web-download
+          if ($LASTEXITCODE) { exit 1 }
+          wsl --list --verbose
+
+      - name: Install the package and test it
+        run: |
+          $tag = $env:GITHUB_REF_NAME -replace '^windows/', ''
+          $package = (Get-ChildItem package/*.deb).FullName
+          ./wsl-check.ps1 -Distro ${{ matrix.distro }} -Package $package -Tag $tag
