@@ -6,6 +6,11 @@ class GerbilSchemeStaging < Formula
   version "0.19-dev.193"
   license any_of: ["LGPL-2.1-or-later", "Apache-2.0"]
 
+  bottle do
+    root_url "https://github.com/mighty-gerbils/homebrew-gerbil/releases/download/gerbil-scheme-staging-0.19-dev.193"
+    sha256 arm64_sequoia: "cc0ebde2586532f9e7090e55950a3628751cffdf7434a266917e4e21b0d6f8c7"
+  end
+
   depends_on "pkgconf" => :build
   depends_on "openssl@4"
 
