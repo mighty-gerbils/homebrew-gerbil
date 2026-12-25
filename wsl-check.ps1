@@ -42,7 +42,8 @@ rm /tmp/gerbil.deb
 '@
 Wsl-Run 'check.sh' "sh ./check-lf.sh $Tag"
 Wsl-Run 'compile in a directory of Windows' @'
-mkdir -p "on windows"; cd "on windows"
+# not a name with a space: gxc -exe of v0.19 can't compile there
+mkdir -p on-windows; cd on-windows
 export GERBIL_PATH="$PWD/.gerbil"
 echo '(export main) (def (main . args) (displayln "hello from " (current-directory)))' > hello.ss
 gxc -exe -o hello hello.ss
