@@ -9,7 +9,6 @@ class GerbilSchemeStaging < Formula
   bottle do
     root_url "https://github.com/mighty-gerbils/homebrew-gerbil/releases/download/gerbil-scheme-staging-0.19-dev.189"
     sha256 arm64_sequoia: "ed129eb9fe6a759d81f598d4140c2dab7c3575d0d7ccf379f5e961b0d35ca847"
-    sha256 x86_64_linux: "19f10cf79f914c48385a45440519add916b6bae34eed4a335c599d3e557838bd"
   end
 
   depends_on "pkgconf" => :build
