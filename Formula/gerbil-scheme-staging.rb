@@ -22,16 +22,21 @@ class GerbilSchemeStaging < Formula
     ENV["GERBIL_BUILD_CORES"] = ENV.make_jobs.to_s
     ENV.deparallelize
 
-    # Otherwise Homebrew's GCC 16 makes a Gambit that no older GCC can compile
-    # programs for, and those are what people have.
-    ENV["gambit_cv_host_preserve_none"] = "no" if OS.linux?
+    # With Homebrew's GCC 16 the build uses preserve_none, of GCC 16, and C
+    # entries, of GCC 15. Older ones couldn't compile programs then, and those are
+    # what people have.
+    args = []
+    if OS.linux?
+      ENV["gambit_cv_host_preserve_none"] = "no"
+      args << "--disable-c-entries"
+    end
 
     # Gerbil keeps its programs, libraries and sources in one directory, named
     # after its version. gsc and gsi stay in there: Gambit and Ghostscript have
     # programs with those names.
     system "./configure", "--prefix=#{libexec}",
                           "--version-string=v#{version}",
-                          "--enable-march="
+                          "--enable-march=", *args
     system "make"
     system "make", "install"
 
