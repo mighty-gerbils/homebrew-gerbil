@@ -2,14 +2,9 @@ class GerbilSchemeStagingWithSsl < Formula
   desc "Scheme for Systems Programming (staging), with its own OpenSSL"
   homepage "https://cons.io"
   url "https://git.cons.io/mighty-gerbils/gerbil.git",
-      revision: "c1fb02e2db7ed6da254565e40a68376e56ff7e05"
-  version "0.19-dev.189"
+      revision: "584a86080a4f109daad8594c31af6aff83fdc064"
+  version "0.19-dev.193"
   license any_of: ["LGPL-2.1-or-later", "Apache-2.0"]
-
-  bottle do
-    root_url "https://github.com/mighty-gerbils/homebrew-gerbil/releases/download/gerbil-scheme-staging-with-ssl-0.19-dev.189"
-    sha256 arm64_sequoia: "e165fba654e9e2f4101790e189bbef37d5904eacc8f4709cb693a043bfcfe46b"
-  end
 
   depends_on "pkgconf" => :build
   depends_on :macos
@@ -61,6 +56,11 @@ class GerbilSchemeStagingWithSsl < Formula
     Dir[home/"lib/static/*.ldd"].each do |file|
       inreplace file, %r{#{Regexp.escape(HOMEBREW_CELLAR.to_s)}/([^/]+)/[^/]+}, "#{HOMEBREW_PREFIX}/opt/\\1",
                 audit_result: false
+      next unless OS.linux?
+
+      # there a program has to be told where its libraries are
+      inreplace file, %r{"-L(#{Regexp.escape(HOMEBREW_PREFIX.to_s)}/opt/[^" ]+)"}, "\\0 \"-Wl,-rpath,\\1\"",
+                audit_result: false
     end
 
     bin.install_symlink %w[gerbil gxc gxensemble gxi gxpkg gxprof gxtags gxtest].map { |f| home/"bin"/f }
@@ -79,7 +79,10 @@ class GerbilSchemeStagingWithSsl < Formula
         (displayln "hello " (u8vector-length (sha256 (string->utf8 "gerbil")))))
     SCHEME
     ENV["GERBIL_PATH"] = testpath/".gerbil"
-    system bin/"gxc", "-exe", "-o", "hello", "hello.ss"
+    # as users have it: these would hide that a program can't find its libraries
+    with_env(LD_RUN_PATH: nil, LIBRARY_PATH: nil) do
+      system bin/"gxc", "-exe", "-o", "hello", "hello.ss"
+    end
     assert_equal "hello 32\n", shell_output("./hello")
   end
 end
