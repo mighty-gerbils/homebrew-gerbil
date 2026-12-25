@@ -1,0 +1,17 @@
+# The image of a distribution, with Gerbil from its finished package: nothing is
+# compiled. Only for v0.19; from v0.19.1 on, Containerfile makes the images.
+ARG base
+FROM ${base}
+ARG format
+ARG tag
+# The packages come from a mount, so that they aren't in a layer.
+RUN --mount=type=bind,source=out,target=/out \
+    --mount=type=bind,source=install.sh,target=/install.sh \
+    --mount=type=bind,source=check.sh,target=/check.sh \
+    sh /install.sh ${format} /out/gerbil-scheme* && sh /check.sh ${tag}
+ENV PATH=/opt/gerbil/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LABEL org.opencontainers.image.title="Gerbil Scheme" \
+      org.opencontainers.image.source="https://git.cons.io/mighty-gerbils/gerbil" \
+      org.opencontainers.image.version="${tag}"
+WORKDIR /work
+CMD ["gerbil"]

@@ -1,0 +1,58 @@
+# The container images of v0.19, from the packages that packages.yml made.
+name: images
+
+on:
+  push:
+    branches:
+      - "images/*"
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [debian, alpine]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - { distro: debian, base: "docker.io/library/debian:13-slim", format: deb }
+          - { distro: alpine, base: "docker.io/library/alpine:3.25", format: apk }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # the run of packages.yml, on packages/v0.19
+      PACKAGES_RUN: "51852484280"
+    steps:
+      - uses: actions/checkout@v6
+
+      - run: echo "tag=${GITHUB_REF_NAME#images/}" >> "$GITHUB_ENV"
+
+      - name: Get the package
+        run: |
+          mkdir -p dist/container/out image
+          gh run download "$PACKAGES_RUN" -R "$GITHUB_REPOSITORY" -n "${{ matrix.distro }}-${{ matrix.os }}" -D dist/container/out
+          sha256sum dist/container/out/* | tee image/package.sha256
+
+      - name: Make and check the image
+        run: |
+          image=localhost/gerbil/${{ matrix.distro }}:$tag
+          docker build -t "$image" -f dist/container/Containerfile.packaged \
+            --build-arg base=${{ matrix.base }} --build-arg format=${{ matrix.format }} --build-arg tag="$tag" dist/container
+          docker run --rm "$image" gerbil version
+          docker image ls
+          docker save "$image" | gzip > "image/${{ matrix.distro }}-$(docker image inspect --format '{{.Architecture}}' "$image").tar.gz"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.distro }}-${{ matrix.os }}
+          path: image/*
+          compression-level: 0
+          if-no-files-found: error
