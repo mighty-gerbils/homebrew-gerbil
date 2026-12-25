@@ -6,11 +6,6 @@ class GerbilSchemeStaging < Formula
   version "0.19-dev.193"
   license any_of: ["LGPL-2.1-or-later", "Apache-2.0"]
 
-  bottle do
-    root_url "https://github.com/mighty-gerbils/homebrew-gerbil/releases/download/gerbil-scheme-staging-0.19-dev.193"
-    sha256 arm64_sequoia: "cc0ebde2586532f9e7090e55950a3628751cffdf7434a266917e4e21b0d6f8c7"
-  end
-
   depends_on "pkgconf" => :build
   depends_on "openssl@4"
 
@@ -26,6 +21,10 @@ class GerbilSchemeStaging < Formula
     # pass on the number of its -j.
     ENV["GERBIL_BUILD_CORES"] = ENV.make_jobs.to_s
     ENV.deparallelize
+
+    # Otherwise Homebrew's GCC 16 makes a Gambit that no older GCC can compile
+    # programs for, and those are what people have.
+    ENV["gambit_cv_host_preserve_none"] = "no" if OS.linux?
 
     # Gerbil keeps its programs, libraries and sources in one directory, named
     # after its version. gsc and gsi stay in there: Gambit and Ghostscript have
