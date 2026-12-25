@@ -50,6 +50,14 @@ class GerbilSchemeStagingWithSsl < Formula
     system "make", "install"
 
     home = libexec/"v#{version}"
+
+    # pkgconf gives the directory of one version of a library, and that goes with
+    # an upgrade of the library: gxc -exe has to link after that too.
+    Dir[home/"lib/static/*.ldd"].each do |file|
+      inreplace file, %r{#{Regexp.escape(HOMEBREW_CELLAR.to_s)}/([^/]+)/[^/]+}, "#{HOMEBREW_PREFIX}/opt/\\1",
+                audit_result: false
+    end
+
     bin.install_symlink %w[gerbil gxc gxensemble gxi gxpkg gxprof gxtags gxtest].map { |f| home/"bin"/f }
     elisp.install_symlink home/"share/emacs/site-lisp/gerbil-mode.el"
   end
