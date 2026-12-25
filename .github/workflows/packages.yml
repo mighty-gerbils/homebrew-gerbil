@@ -1,12 +1,10 @@
-# The Linux packages of a Gerbil release, for C and JavaScript. GitHub only
-# builds them, natively for each architecture. dist/container is that of
-# https://git.cons.io/mighty-gerbils/gerbil, and the sources are the tag's.
+# The packages and images of v0.19 for the distributions that its release does not have.
 name: packages
 
 on:
   push:
     branches:
-      - "packages/*"
+      - "more/*"
 
 permissions:
   contents: read
@@ -20,28 +18,51 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [debian, ubuntu, fedora, alpine]
+        distro: [amazonlinux, archlinux, centos]
         os: [ubuntu-24.04, ubuntu-24.04-arm]
+        exclude: # Arch Linux is only for x86-64
+          - distro: archlinux
+            os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     steps:
+      # v0.19 doesn't have the JavaScript target and image targets in its own
       - uses: actions/checkout@v6
 
       - name: Make the source tarball
         run: |
-          tag=${GITHUB_REF_NAME#packages/}
+          tag=${GITHUB_REF_NAME#more/}
           echo "tag=$tag" >> "$GITHUB_ENV"
           git clone --branch "$tag" https://git.cons.io/mighty-gerbils/gerbil.git "$RUNNER_TEMP/gerbil"
           git -C "$RUNNER_TEMP/gerbil" submodule update --init
           "$RUNNER_TEMP/gerbil/dist/source-tarball.sh" -o "$RUNNER_TEMP" "$tag"
           tar -xzOf "$RUNNER_TEMP/gerbil-$tag.tar.gz" "gerbil-$tag/MANIFEST"
+          mkdir "$RUNNER_TEMP/package"
+          "$GITHUB_WORKSPACE/dist/container/github.sh" contents "$RUNNER_TEMP/gerbil-$tag.tar.gz" > "$RUNNER_TEMP/package/source"
           free -g; df -h /
 
-      - run: make -C dist/container ${{ matrix.distro }}-package docker=docker jobs=3 tarball="$RUNNER_TEMP/gerbil-$tag.tar.gz"
+      - run: make -C "$GITHUB_WORKSPACE/dist/container" ${{ matrix.distro }}-package docker=docker jobs=3 tarball="$RUNNER_TEMP/gerbil-$tag.tar.gz"
+
+      - run: mv "$GITHUB_WORKSPACE/dist/container/out/${{ matrix.distro }}/"* "$RUNNER_TEMP/package/"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.distro }}-${{ matrix.os }}
-          path: dist/container/out/${{ matrix.distro }}/*
+          name: package-${{ matrix.distro }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/package/*
+          compression-level: 0
+          if-no-files-found: error
+
+      # The layers are there from the package. Publishing needs logins, so
+      # dist/container/publish.sh does that, on somebody's own machine.
+      - name: Make the image
+        run: |
+          make -C "$GITHUB_WORKSPACE/dist/container" ${{ matrix.distro }}-archive docker=docker jobs=3 tarball="$RUNNER_TEMP/gerbil-$tag.tar.gz"
+          mkdir "$RUNNER_TEMP/image"
+          mv "$GITHUB_WORKSPACE/dist/container/out/images/$tag/"* "$RUNNER_TEMP/package/source" "$RUNNER_TEMP/image/"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.distro }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/image/*
           compression-level: 0
           if-no-files-found: error

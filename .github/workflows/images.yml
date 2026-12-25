@@ -1,10 +1,10 @@
-# The container images of v0.19, from the packages that packages.yml made.
+# The Ubuntu and Fedora images of v0.19, from the packages of packages/v0.19.
 name: images
 
 on:
   push:
     branches:
-      - "images/*"
+      - "more/*"
 
 permissions:
   actions: read
@@ -19,11 +19,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [debian, alpine]
+        distro: [ubuntu, fedora]
         os: [ubuntu-24.04, ubuntu-24.04-arm]
         include:
-          - { distro: debian, base: "docker.io/library/debian:13-slim", format: deb }
-          - { distro: alpine, base: "docker.io/library/alpine:3.25", format: apk }
+          - { distro: ubuntu, base: "docker.io/library/ubuntu:26.04", format: deb }
+          - { distro: fedora, base: "docker.io/library/fedora:45", format: rpm }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - run: echo "tag=${GITHUB_REF_NAME#images/}" >> "$GITHUB_ENV"
+      - run: echo "tag=${GITHUB_REF_NAME#more/}" >> "$GITHUB_ENV"
 
       - name: Get the package
         run: |
