@@ -40,10 +40,10 @@ class GerbilSchemeStaging < Formula
 
     # the compiler, and the libraries that executables link with
     (testpath/"hello.ss").write <<~SCHEME
-      (import :std/crypto)
+      (import :std/crypto/digest)
       (export main)
       (def (main . args)
-        (displayln "hello " (u8vector-length (sha256 "gerbil"))))
+        (displayln "hello " (u8vector-length (sha256 (string->utf8 "gerbil")))))
     SCHEME
     ENV["GERBIL_PATH"] = testpath/".gerbil"
     system bin/"gxc", "-exe", "-o", "hello", "hello.ss"
