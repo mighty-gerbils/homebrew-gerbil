@@ -1,0 +1,47 @@
+# The Linux packages of a Gerbil release, for C and JavaScript. GitHub only
+# builds them, natively for each architecture. dist/container is that of
+# https://git.cons.io/mighty-gerbils/gerbil, and the sources are the tag's.
+name: packages
+
+on:
+  push:
+    branches:
+      - "packages/*"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [debian, ubuntu, fedora, alpine]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Make the source tarball
+        run: |
+          tag=${GITHUB_REF_NAME#packages/}
+          echo "tag=$tag" >> "$GITHUB_ENV"
+          git clone --branch "$tag" https://git.cons.io/mighty-gerbils/gerbil.git "$RUNNER_TEMP/gerbil"
+          git -C "$RUNNER_TEMP/gerbil" submodule update --init
+          "$RUNNER_TEMP/gerbil/dist/source-tarball.sh" -o "$RUNNER_TEMP" "$tag"
+          tar -xzOf "$RUNNER_TEMP/gerbil-$tag.tar.gz" "gerbil-$tag/MANIFEST"
+          free -g; df -h /
+
+      - run: make -C dist/container ${{ matrix.distro }}-package docker=docker jobs=3 tarball="$RUNNER_TEMP/gerbil-$tag.tar.gz"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.distro }}-${{ matrix.os }}
+          path: dist/container/out/${{ matrix.distro }}/*
+          compression-level: 0
+          if-no-files-found: error
