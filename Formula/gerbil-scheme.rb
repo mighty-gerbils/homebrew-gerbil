@@ -12,43 +12,12 @@ class GerbilScheme < Formula
   end
 
   depends_on "pkgconf" => :build
+  depends_on "openssl@4"
 
   uses_from_macos "sqlite"
   uses_from_macos "zlib"
 
-  on_macos do
-    on_arm do
-      depends_on "openssl@4"
-    end
-    # Homebrew has no bottles for Intel anymore. With an OpenSSL of its own the
-    # bottle needs no other package. It's shared, because several modules of
-    # Gerbil link with it and have to use the same one.
-    on_intel do
-      resource "openssl" do
-        url "https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz"
-        sha256 "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62"
-      end
-    end
-  end
-
-  on_linux do
-    depends_on "openssl@4"
-  end
-
   def install
-    if OS.mac? && Hardware::CPU.intel?
-      openssl = libexec/"openssl"
-      resource("openssl").stage do
-        # the certificates are those of macOS
-        system "./Configure", "darwin64-x86_64-cc", "--prefix=#{openssl}", "--openssldir=/etc/ssl",
-                              "--libdir=lib", "shared", "no-tests", "no-apps"
-        system "make"
-        system "make", "install_dev"
-      end
-      rm Dir[openssl/"lib/*.a"]
-      ENV.prepend_path "PKG_CONFIG_PATH", openssl/"lib/pkgconfig"
-    end
-
     # The build takes its number of jobs from here: make 3.81 of macOS doesn't
     # pass on the number of its -j.
     ENV["GERBIL_BUILD_CORES"] = ENV.make_jobs.to_s
