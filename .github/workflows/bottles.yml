@@ -11,10 +11,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.ref }}
-  cancel-in-progress: true
-
 defaults:
   run:
     shell: bash -xeuo pipefail {0}
@@ -42,6 +38,11 @@ jobs:
       - run: brew trust --formula "$FORMULA"
 
       - run: brew style "$FORMULA"
+
+      # Homebrew has no bottles for Intel anymore
+      - name: Build pkgconf
+        if: matrix.os == 'macos-15-intel'
+        run: brew install --build-from-source pkgconf
 
       - run: brew install --build-bottle --verbose "$FORMULA"
 
