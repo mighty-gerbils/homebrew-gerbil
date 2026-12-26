@@ -1,0 +1,58 @@
+# gerbil#1770: does a change of split-C-entry setting between builds in one
+# tree make the first gsc-boot crash? Gambit only (make boot), no fix.
+name: check
+on:
+  push:
+    branches: ["check/gambit-seed-c-entries"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  STAGING: 8961fd2bf50253d683149d44c6561dcd2a0a6925
+jobs:
+  seed:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {from: 79ed1d8bd, a: "", b: "--enable-c-entries=32"}
+          - {from: 79ed1d8bd, a: "--disable-c-entries", b: ""}
+          - {from: 79ed1d8bd, a: "", b: "--disable-c-entries"}
+          - {from: d43ac6c25, a: "", b: "--enable-c-entries=32"}
+    name: "${{ matrix.from }} [${{ matrix.a }}] -> staging [${{ matrix.b }}]"
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 120
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - name: Tools and clone
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps time zlib1g-dev
+          gcc --version | head -1
+          git clone https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+      - name: "A: boot ${{ matrix.from }} ${{ matrix.a }}"
+        working-directory: /var/tmp/gerbil
+        run: |
+          git checkout -q ${{ matrix.from }}
+          git submodule update --init
+          ./configure --prefix=/var/tmp/prefix --enable-march= ${{ matrix.a }} | grep -i -E 'entr|gambit' || true
+          make -j4 boot > /var/tmp/a.log 2>&1 || { tail -40 /var/tmp/a.log; exit 1; }
+          echo "A skip-worktree: $(git -C src/gambit ls-files -v | grep -c '^S')"
+      - name: "B: boot staging ${{ matrix.b }} without the fix"
+        working-directory: /var/tmp/gerbil
+        run: |
+          git checkout -q -f "$STAGING"
+          git submodule update
+          ./configure --prefix=/var/tmp/prefix --enable-march= ${{ matrix.b }} | grep -i -E 'entr|gambit' || true
+          git -C src/gambit rev-parse HEAD
+          code=0
+          make -j4 boot > /var/tmp/b.log 2>&1 || code=$?
+          echo "B make exit: $code"
+          grep -n -a -i -E 'segmentation|setup_module_fixup|signal 11|core dumped|Error [0-9]|build failed' /var/tmp/b.log | head -40 || true
+          tail -30 /var/tmp/b.log
+          exit $code
