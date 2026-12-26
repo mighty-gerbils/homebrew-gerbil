@@ -9,7 +9,7 @@ index 30cc465a..bb3c6db8 100644
  #else
    ___half_duplex_pipe select_abort; /* POSIX self-pipe */
 diff --git a/lib/os_io.c b/lib/os_io.c
-index 09fbd383..60209fdd 100644
+index 09fbd383..5ca792ba 100644
 --- a/lib/os_io.c
 +++ b/lib/os_io.c
 @@ -917,5 +917,7 @@ HANDLE wait_obj;)
@@ -51,7 +51,39 @@ index 09fbd383..60209fdd 100644
 +              aborted = 1;
            }
  #endif
-@@ -9974,5 +9991,12 @@ typedef struct ___device_raw_struct
+@@ -3585,5 +3602,8 @@ ___device_process *dev;)
+         return err_code_from_GetLastError ();
+ 
+-      if (status != STILL_ACTIVE)
++      /* a process can also exit with a status equal to STILL_ACTIVE */
++
++      if (status != STILL_ACTIVE ||
++          WaitForSingleObject (dev->pi.hProcess, 0) == WAIT_OBJECT_0)
+         ___device_process_status_set (dev, status << 8); /* ignore error */
+ 
+@@ -3637,4 +3657,12 @@ ___device_select_state *state;)
+     return ___device_pipe_select_raw_virt (self, for_op, i, pass, state);
+ 
++#ifdef USE_WIN32
++
++  /* nothing else updates the status of the process */
++
++  ___device_process_status_poll (d); /* ignore error */
++
++#endif
++
+   if (pass == ___SELECT_PASS_1)
+     {
+@@ -3650,4 +3678,8 @@ ___device_select_state *state;)
+           d->event_check_interval_nsecs = interval;
+           ___device_select_add_relative_timeout (state, i, interval * 1e-9);
++
++#ifdef USE_WIN32
++          ___device_select_add_wait_obj (state, i, d->pi.hProcess);
++#endif
+         }
+       return ___FIX(___SELECT_SETUP_DONE);
+@@ -9974,5 +10006,12 @@ typedef struct ___device_raw_struct
  
  #ifdef USE_WIN32
 -    HANDLE h;
@@ -65,7 +97,7 @@ index 09fbd383..60209fdd 100644
 +    DWORD full_since;     /* when that was first seen */
  #endif
  
-@@ -9985,4 +10009,549 @@ typedef struct ___device_raw_vtbl_struct
+@@ -9985,4 +10024,549 @@ typedef struct ___device_raw_vtbl_struct
  
  
 +#ifdef USE_WIN32
@@ -615,7 +647,7 @@ index 09fbd383..60209fdd 100644
 +
  ___HIDDEN int ___device_raw_kind
     ___P((___device *self),
-@@ -10024,6 +10593,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
+@@ -10024,6 +10608,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
  
  #ifdef USE_WIN32
 -      if (!CloseHandle (d->h))
@@ -623,14 +655,14 @@ index 09fbd383..60209fdd 100644
 +      return ___device_raw_close_fd (d);
  #endif
  
-@@ -10059,5 +10627,5 @@ ___device_select_state *state;)
+@@ -10059,5 +10642,5 @@ ___device_select_state *state;)
                 : d->base.write_stage);
  
 -  if (pass == ___SELECT_PASS_1)
 +  if (pass != ___SELECT_PASS_CHECK)
      {
        if (stage != ___STAGE_OPEN)
-@@ -10076,4 +10644,8 @@ ___device_select_state *state;)
+@@ -10076,4 +10659,8 @@ ___device_select_state *state;)
            ___device_select_add_fd (state, d->fd, for_op);
  #endif
 +
@@ -639,7 +671,7 @@ index 09fbd383..60209fdd 100644
 +#endif
          }
        return ___FIX(___SELECT_SETUP_DONE);
-@@ -10105,6 +10677,12 @@ ___device_select_state *state;)
+@@ -10105,6 +10692,12 @@ ___device_select_state *state;)
  #ifdef USE_WIN32
  
 -      if (state->devs_next[i] != -1)
@@ -654,7 +686,7 @@ index 09fbd383..60209fdd 100644
 +        }
  
  #endif
-@@ -10144,5 +10722,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
+@@ -10144,5 +10737,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
  };
  
 -#ifdef USE_POSIX
@@ -669,7 +701,7 @@ index 09fbd383..60209fdd 100644
 +#ifdef ___RAW_DEVICE_SUPPORTED
  
  ___SCMOBJ ___device_raw_setup_from_fd
-@@ -10162,4 +10748,13 @@ int direction;)
+@@ -10162,4 +10763,13 @@ int direction;)
    ___device_raw *d;
  
 +#ifdef USE_WIN32
@@ -683,7 +715,7 @@ index 09fbd383..60209fdd 100644
 +
  #ifdef USE_FDSET_RESIZING
  
-@@ -10193,4 +10788,16 @@ int direction;)
+@@ -10193,4 +10803,16 @@ int direction;)
    d->fd = fd;
  
 +#ifdef USE_WIN32
@@ -700,14 +732,14 @@ index 09fbd383..60209fdd 100644
 +
    device_transfer_close_responsibility (___CAST(___device*,d));
  
-@@ -10212,5 +10819,5 @@ ___SCMOBJ flags;)
+@@ -10212,5 +10834,5 @@ ___SCMOBJ flags;)
  {
  
 -#ifdef USE_POSIX
 +#ifdef ___RAW_DEVICE_SUPPORTED
    ___SCMOBJ e;
    ___device_raw *dev;
-@@ -10218,11 +10825,32 @@ ___SCMOBJ flags;)
+@@ -10218,11 +10840,32 @@ ___SCMOBJ flags;)
  
    int ifd;
 -  int fl;
@@ -741,7 +773,7 @@ index 09fbd383..60209fdd 100644
 +
    ifd = ___INT(fd);
  
-@@ -11872,4 +12500,18 @@ ___processor_state ___ps;)
+@@ -11872,4 +12515,18 @@ ___processor_state ___ps;)
    if (___ps->os.select_abort == NULL)
      e = err_code_from_GetLastError ();
 +  else
@@ -760,7 +792,7 @@ index 09fbd383..60209fdd 100644
 +    }
  
  #endif
-@@ -11896,4 +12538,5 @@ ___processor_state ___ps;)
+@@ -11896,4 +12553,5 @@ ___processor_state ___ps;)
  #ifdef USE_WIN32
  
 +  CloseHandle (___ps->os.raw_socket_event); /* ignore error */
