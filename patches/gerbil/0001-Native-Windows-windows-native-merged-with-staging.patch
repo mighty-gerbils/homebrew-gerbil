@@ -1,0 +1,1057 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 15:22:18 -0700
+Subject: [PATCH] Native Windows: windows-native merged with staging
+
+---
+ configure                     |  16 ++++-
+ src/build.sh                  |  71 ++++++++++++++----
+ src/build/build-bach.ss       |   2 +
+ src/build/build-libgerbil.ss  |   2 +-
+ src/gerbil/boot-gxi.c         |  17 +++++
+ src/gerbil/compiler/driver.ss | 131 +++++++++++++++++++++++++++-------
+ src/gerbil/expander/root.ss   |   2 +
+ src/gerbil/gxc-main.ss        |   2 +-
+ src/gerbil/launcher.c         |  65 +++++++++++++++++
+ src/gerbil/main.ss            |   8 ++-
+ src/gerbil/runtime/init.ss    |   8 ++-
+ src/gerbil/runtime/util.ss    |   8 ++-
+ src/std/build-std.ss          |   7 +-
+ src/std/build-windows.ss      |  69 ++++++++++++++++++
+ src/std/io/api.ss             |  24 ++++---
+ src/std/io/interface.ss       |  12 ++--
+ src/std/make.ss               | 125 +++++++++++++++++++++++---------
+ src/std/os/error.ss           |   5 ++
+ src/std/time/date.ss          |  14 ++--
+ src/tools/build-spec.ss       |   8 ++-
+ 20 files changed, 495 insertions(+), 101 deletions(-)
+ create mode 100644 src/gerbil/launcher.c
+ create mode 100644 src/std/build-windows.ss
+
+diff --git a/configure b/configure
+index 62d518e06..15285ed63 100755
+--- a/configure
++++ b/configure
+@@ -147,6 +147,20 @@ else
+     readonly rpath_sep="="
+ fi
+ 
++# A native Windows build finds its files from the place of the program, so that
++# the package works in any directory.
++case $(uname) in
++    MINGW*|UCRT*|CLANG*)
++        gambit_dir="--enable-gambitdir=~~execdir/.."
++        # the DLL of winpthread, which MinGW links by default, isn't a part of Windows
++        LIBS="${LIBS:+$LIBS }-l:libwinpthread.a"
++        export LIBS
++        ;;
++    *)
++        gambit_dir=""
++        ;;
++esac
++
+ case $(uname) in
+     OpenBSD)
+         gambit_march=""
+@@ -158,7 +172,7 @@ esac
+ 
+ gerbil_shared=f
+ gambit_tag="${default_gambit_tag}"
+-gambit_config="${default_gambit_config}"
++gambit_config="${default_gambit_config} ${gambit_dir}"
+ gambit_shared="--disable-shared"
+ case $(uname -sm) in
+     "Linux x86_64") c_entries=auto ;;
+diff --git a/src/build.sh b/src/build.sh
+index 61b7c78c5..6ff24beb9 100755
+--- a/src/build.sh
++++ b/src/build.sh
+@@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
+     exit 1
+ fi
+ 
++# On Windows this script runs in MSYS2, but the programs that it builds are native.
++# They need D:/x where the shell has /d/x, except in PATH, which MSYS2 converts.
++case "$(uname -s)" in
++    MINGW*|UCRT*|CLANG*)
++        readonly windows=t exe=.exe bat=.bat
++        native_path() { cygpath -m "$1"; }
++        ;;
++    *)
++        readonly windows=f exe="" bat=""
++        native_path() { echo "$1"; }
++        ;;
++esac
++
+ ## global constants
+-readonly GERBIL_SOURCE="$(pwd -P)"
++readonly GERBIL_SOURCE="$(native_path "$(pwd -P)")"
+ readonly GERBIL_BASE="$(dirname "${GERBIL_SOURCE}")"
+ readonly GERBIL_STAGE0="${GERBIL_BASE}/bootstrap"
+ 
+@@ -39,7 +52,7 @@ export GERBIL_SOURCE GERBIL_STAGE0
+ GERBIL_BUILD_PREFIX="${GERBIL_BASE}/build"
+ export GERBIL_BUILD_PREFIX
+ 
+-GERBIL_GSC="${GERBIL_BUILD_PREFIX}/bin/gsc"
++GERBIL_GSC="${GERBIL_BUILD_PREFIX}/bin/gsc${exe}"
+ export GERBIL_GSC
+ 
+ GERBIL_LOADPATH="${GERBIL_BUILD_PREFIX}/lib"
+@@ -48,7 +61,8 @@ export GERBIL_LOADPATH
+ GAMBOPT="~~bin=${GERBIL_BUILD_PREFIX}/bin,~~lib=${GERBIL_BUILD_PREFIX}/lib,~~include=${GERBIL_BUILD_PREFIX}/include"
+ export GAMBOPT
+ 
+-PATH="${GERBIL_BUILD_PREFIX}/bin:${GERBIL_STAGE0}/bin:${PATH}"
++base_path="$(dirname "$(pwd -P)")"
++PATH="${base_path}/build/bin:${base_path}/bootstrap/bin:${PATH}"
+ export PATH
+ 
+ # required when --enable-shared
+@@ -202,8 +216,14 @@ build_gambit() {
+   gambit_seed_record || die
+ 
+   feedback_mid "Installing Gambit to ${GERBIL_BUILD_PREFIX}"
+-  cp -v gambit/gsi/gsi "${GERBIL_STAGE0}/bin"
+-  cp -v gambit/gsc/gsc gambit/bin/gambuild-C "${GERBIL_BUILD_PREFIX}/bin"
++  cp -v gambit/gsi/gsi${exe} "${GERBIL_STAGE0}/bin"
++  cp -v gambit/gsc/gsc${exe} gambit/bin/gambuild-C${bat} "${GERBIL_BUILD_PREFIX}/bin"
++  if [ "${windows}" = t ]; then
++    # It ends with "exit /b 0", even when the C compiler failed. With -b, sed keeps the
++    # line ends, which cmd needs.
++    sed -b -i '$s|exit /b 0|exit /b %_errorlevel%|' "${GERBIL_BUILD_PREFIX}/bin/gambuild-C.bat" || die
++    tail -n 1 "${GERBIL_BUILD_PREFIX}/bin/gambuild-C.bat" | grep -q _errorlevel || die
++  fi
+   cp -v gambit/include/gambit.h gambit/include/gambit-not*.h "${GERBIL_BUILD_PREFIX}/include"
+   cp -v gambit/lib/*\#.scm "${GERBIL_BUILD_PREFIX}/lib"
+   cp -v gambit/lib/_define-syntax.scm "${GERBIL_BUILD_PREFIX}/lib"
+@@ -222,7 +242,7 @@ build_gambit() {
+   if grep -q '^BUILD_TARGETS = .*js' gambit/lib/makefile; then
+       (cd gambit/lib && make _gambit.js) || die
+       cp -v gambit/lib/_gambit.js "${GERBIL_BUILD_PREFIX}/lib"
+-      cp -v gambit/bin/gambuild-js "${GERBIL_BUILD_PREFIX}/bin"
++      cp -v gambit/bin/gambuild-js${bat} "${GERBIL_BUILD_PREFIX}/bin"
+   fi
+ }
+ 
+@@ -236,7 +256,7 @@ finalize_stage0 () {
+   local target_bin="${2}"
+   cp -v gerbil/boot/*.scm \
+      "${target_lib}"
+-  cp -v gerbil/boot-gxi \
++  cp -v gerbil/boot-gxi${exe} \
+      "${target_bin}"
+ }
+ 
+@@ -246,24 +266,39 @@ clean_stage0() {
+   rm -rf "${GERBIL_STAGE0}"
+ }
+ 
++# The tools are the gerbil binary, by another name.
++link_tool () {
++  local target_bin="${1}"
++  local tool="${2}"
++  if [ "${windows}" = t ]; then
++    ${CC:-cc} -O2 -s -o "${target_bin}/${tool}.exe" gerbil/launcher.c || die
++  else
++    (cd "${target_bin}" && ln -sf gerbil "${tool}")
++  fi
++}
++
+ finalize_stage1 () {
+   local target_lib="${1}"
+   local target_bin="${2}"
+   cp -v gerbil/interactive/*.ss \
+      "${target_lib}"
+-  (cd "${target_bin}" && ln -sf gerbil gxi)
+-  (cd "${target_bin}" && ln -sf gerbil gxc)
++  link_tool "${target_bin}" gxi
++  link_tool "${target_bin}" gxc
+ }
+ 
+ # GCC emits vzeroupper even on scalar tail jumps between Gambit hosts.
+ # Keep this local to the core. Native extensions may mix AVX and legacy SSE.
++gambuild_flag () {
++  gambuild-C${bat} "$1" | tr -d '\r'
++}
++
+ core_compile () (
+   local flags
+-  flags=$(gambuild-C CORCXXFLAGS_GAMBUILD)
++  flags=$(gambuild_flag CORCXXFLAGS_GAMBUILD)
+   case " $flags " in
+     *" -mvzeroupper "*|*" -mno-vzeroupper "*) ;;
+     *)
+-      if $(gambuild-C C_COMPILER) $(gambuild-C FLAGS_OBJ) -mno-vzeroupper \
++      if $(gambuild_flag C_COMPILER) $(gambuild_flag FLAGS_OBJ) -mno-vzeroupper \
+            -dM -E -x c /dev/null 2>/dev/null | grep -q '^#define __x86_64__ '; then
+         export CORCXXFLAGS_GAMBUILD="$flags -mno-vzeroupper"
+       fi
+@@ -403,6 +438,12 @@ build_srfi() {
+ build_tools () {
+   feedback_low "Building gerbil tools"
+   (cd tools && gxi ./build.ss) || die
++  if [ "${windows}" = t ]; then
++    for tool in gxrun gxdoc gxprof; do
++      link_tool "${GERBIL_BUILD_PREFIX}/bin" "${tool}"
++    done
++    return
++  fi
+   ${CC:-cc} -std=c11 -O2 -Wall -Wextra tools/gxexec.c -o "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" || die
+   mv -f "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" "${GERBIL_BUILD_PREFIX}/bin/gxexec" || die
+   link_tools
+@@ -414,7 +455,7 @@ link_tools () {
+       # Test modules are run by gxtest, not installed as commands.
+       case "${tool}" in *-test.ss) continue ;; esac
+       toolname=$(basename "${tool}" .ss)
+-      (cd "${GERBIL_BUILD_PREFIX}/bin" && ln -sf gerbil "${toolname}")
++      link_tool "${GERBIL_BUILD_PREFIX}/bin" "${toolname}"
+   done
+ }
+ 
+@@ -462,8 +503,10 @@ build_gerbil() {
+   build_stage0     || die
+   build_stage1     || die
+   build_stdlib     || die
+-  build_libgerbil  || die
+-  build_lang       || die
++  if [ "${windows}" != t ]; then
++    build_libgerbil || die
++    build_lang      || die
++  fi
+   build_tools      || die
+ }
+ 
+diff --git a/src/build/build-bach.ss b/src/build/build-bach.ss
+index 120e95d2f..9c6e6c642 100644
+--- a/src/build/build-bach.ss
++++ b/src/build/build-bach.ss
+@@ -34,6 +34,8 @@
+   (def default-ld-options ["-lutil" "-lm" "-lpthread"]))
+  (visualc
+   (def default-ld-options ["Kernel32.Lib" "User32.Lib" "Gdi32.Lib" "WS2_32.Lib" "/subsystem:console" "/entry:WinMainCRTStartup"]))
++ ((or windows mingw64 mingw32)
++  (def default-ld-options ["-lws2_32" "-lnetapi32" "-lwinmm" "-lm" "-l:libwinpthread.a"]))
+  (else
+   (def default-ld-options ["-ldl" "-lm"])))
+ 
+diff --git a/src/build/build-libgerbil.ss b/src/build/build-libgerbil.ss
+index fcf413a27..fcd0a6863 100755
+--- a/src/build/build-libgerbil.ss
++++ b/src/build/build-libgerbil.ss
+@@ -366,7 +366,7 @@
+   (let* ((static-module-c-paths (map module-c-file static-module-scm-paths))
+          (gambit-sharp (library-file-path "_gambit#.scm"))
+          (include-gambit-sharp
+-          (string-append "(include \"" gambit-sharp "\")"))
++          (string-append "(include " (object->string gambit-sharp) ")"))
+          (gsc-gx-macros
+           (if (gerbil-runtime-smp?)
+             ["-e" "(define-cond-expand-feature|enable-smp|)"
+diff --git a/src/gerbil/boot-gxi.c b/src/gerbil/boot-gxi.c
+index c10d8484a..235643758 100644
+--- a/src/gerbil/boot-gxi.c
++++ b/src/gerbil/boot-gxi.c
+@@ -7,6 +7,9 @@
+ #include <string.h>
+ #include <stdlib.h>
+ #include <stdio.h>
++#ifdef _WIN32
++#include <process.h>
++#endif
+ 
+ // these may be patched by configure/install
+ static char *default_gerbil_home = NULL;
+@@ -67,12 +70,26 @@ void exec_gxi(char *gsi,
+               int argc, char **argv) {
+   char **gsi_argv = gxi_argv(gerbil_home, runtime_opts, argc, argv);
+   gxi_setenv(gerbil_home);
++#ifdef _WIN32
++  // execvp returns to the caller at once here, without the exit status.
++  // The arguments are joined with spaces, which is enough for the build.
++  intptr_t status = _spawnvp(_P_WAIT, gsi, (const char *const *)gsi_argv);
++  if (status != -1) {
++    exit(status);
++  }
++  perror("_spawnvp");
++#else
+   execvp(gsi, gsi_argv);
+   perror("execvpe");
++#endif
+ }
+ 
+ void gxi_setenv(char *gerbil_home) {
++#ifdef _WIN32
++  _putenv_s("GERBIL_HOME", gerbil_home);
++#else
+   setenv("GERBIL_HOME", gerbil_home, 1);
++#endif
+ }
+ 
+ char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index 911f51dec..985f98b99 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -436,6 +436,9 @@ namespace: gxc
+   (def system-options
+     (cond-expand
+      ((or freebsd netbsd) ["-lutil" "-lm" "-lpthread"])
++     ;; the static winpthread, as its DLL isn't a part of Windows
++     ((or windows mingw64 mingw32)
++      ["-lws2_32" "-lnetapi32" "-lwinmm" "-lm" "-l:libwinpthread.a"])
+      (else ["-ldl" "-lm"])))
+   (let loop ((rest modules) (cc []) (ld system-options))
+     (match rest
+@@ -479,13 +482,6 @@ namespace: gxc
+         (else (reverse result))))
+     options))
+ 
+-(def object-file-lock-command
+-  (delay-atomic
+-    (cond
+-     ((zero? (shell-command "command -v flock >/dev/null 2>&1")) '("flock"))
+-     ((zero? (shell-command "command -v lockf >/dev/null 2>&1")) '("lockf" "-k"))
+-     (else (raise-compile-error "Object compilation requires flock or lockf on PATH" #f)))))
+-
+ (def (make-atomic-temp-path target)
+   (string-append (path-strip-extension target)
+                  ".tmp."
+@@ -494,19 +490,45 @@ namespace: gxc
+                  (symbol->string (gensym))
+                  (path-extension target)))
+ 
+-;; Keep the lock file: waiters must all lock the same inode. Recheck
+-;; freshness inside the lock and publish via atomic rename so concurrent
+-;; builds reuse compiled outputs without racing on partial writes.
+-(def (invoke-with-object-file-lock lock-path target source program arguments)
+-  (let ((command (force object-file-lock-command))
+-        (tmp (make-atomic-temp-path target)))
+-    (invoke (car command)
+-      [(cdr command) ... lock-path "/bin/sh" "-c"
+-       "src=$1; dst=$2; tmp=$3; shift 3
+-        [ ! -f \"$dst\" ] || [ \"$src\" -nt \"$dst\" ] || exit 0
+-        trap 'rm -f \"$tmp\"' EXIT
+-        \"$@\" && mv -f \"$tmp\" \"$dst\""
+-       "sh" source target tmp program (arguments tmp) ...])))
++(cond-expand
++  ((or windows mingw64 mingw32)
++   ;; There is no flock or sh. Concurrent builds may both compile an object, but
++   ;; they publish it by an atomic rename. That fails while another process reads
++   ;; the target, which is fine when it is up to date by then.
++   (def (invoke-with-object-file-lock lock-path target source program arguments)
++     (def (fresh?)
++       (and (file-exists? target) (not (file-newer? source target))))
++     (unless (fresh?)
++       (let (tmp (make-atomic-temp-path target))
++         (unwind-protect
++           (begin
++             (invoke program (arguments tmp))
++             (with-catch
++              (lambda (exn) (unless (fresh?) (raise exn)))
++              (cut rename-file tmp target)))
++           (when (file-exists? tmp)
++             (delete-file tmp)))))))
++  (else
++   (def object-file-lock-command
++     (delay-atomic
++       (cond
++        ((zero? (shell-command "command -v flock >/dev/null 2>&1")) '("flock"))
++        ((zero? (shell-command "command -v lockf >/dev/null 2>&1")) '("lockf" "-k"))
++        (else (raise-compile-error "Object compilation requires flock or lockf on PATH" #f)))))
++
++   ;; Keep the lock file: waiters must all lock the same inode. Recheck
++   ;; freshness inside the lock and publish via atomic rename so concurrent
++   ;; builds reuse compiled outputs without racing on partial writes.
++   (def (invoke-with-object-file-lock lock-path target source program arguments)
++     (let ((command (force object-file-lock-command))
++           (tmp (make-atomic-temp-path target)))
++       (invoke (car command)
++         [(cdr command) ... lock-path "/bin/sh" "-c"
++          "src=$1; dst=$2; tmp=$3; shift 3
++           [ ! -f \"$dst\" ] || [ \"$src\" -nt \"$dst\" ] || exit 0
++           trap 'rm -f \"$tmp\"' EXIT
++           \"$@\" && mv -f \"$tmp\" \"$dst\""
++          "sh" source target tmp program (arguments tmp) ...])))))
+ 
+ (def (writable-lock-path? lock-path)
+   (with-catch
+@@ -1076,8 +1098,59 @@ namespace: gxc
+   (let ((values ssi-code phi-code)
+         (generate-meta-code ctx))
+     (compile-ssi ssi-code)
++    (claim-section-files! ctx phi-code)
+     (for-each compile-phi phi-code)))
+ 
++;; On most Windows PCs, C: gives a long name a short one too: module~0~types.scm can be
++;; MODULE~1.SCM, and writing module~1.scm would then overwrite it. A file that is there
++;; before keeps its name to itself, so create those of the syntax sections first. gsc picks
++;; an unused name for the object file.
++(cond-expand
++  ((or windows mingw64 mingw32)
++   (def (claim-section-files! ctx phi-code)
++     (for-each
++       (match <>
++         ([_ _ (? number? n) _]
++          (claim-file-name! (compile-output-file ctx n ".scm"))
++          ;; one gsc at a time doesn't mix up its .c files
++          (when (or (current-compile-native-job-collector) (current-compile-parallel))
++            (claim-file-name! (compile-output-file ctx n ".c"))))
++         (_ (void)))
++       phi-code))
++
++   ;; NTFS remembers a removed name for 15 seconds: a file made by the short name then gets
++   ;; the long name that went with it. So wait when that would happen, which is rare.
++   (def (claim-file-name! path)
++     (let* ((path (path-expand path))
++            (dir (path-directory path))
++            (name (path-strip-directory path))
++            (tmp (string-append path ".tmp")))
++       (def (listed?)
++         (ormap (cut string-ci=? name <>) (directory-files dir)))
++       (def (create-file)
++         (call-with-output-file path void))
++       ;; path is the short name of another file; => the path of that file
++       (def (move-owner!)
++         (let (files (directory-files dir))
++           (rename-file path tmp)
++           (let (rest (directory-files dir))
++             (path-expand (find (lambda (file) (not (member file rest))) files) dir))))
++       (with-driver-mutex
++        (unless (listed?)
++          (let (owner (and (file-exists? path) (move-owner!)))
++            (when owner (thread-sleep! 16))
++            (create-file)
++            (unless (listed?)
++              (delete-file path)
++              (thread-sleep! 16)
++              (create-file))
++            (when owner (rename-file tmp owner))
++            (unless (listed?)
++              (raise-compile-error "Windows has this file name as the short name of another file"
++                                   path))))))))
++  (else
++   (defrule (claim-section-files! ctx phi-code) (void))))
++
+ ;; Publish the complete sidecar by renaming a temporary file. Associate it with
+ ;; this expansion only after the rename succeeds.
+ (def (compile-ssxi-code (ctx :- module-context) records)
+@@ -1188,15 +1261,19 @@ namespace: gxc
+                                   " -I " (shell-quote user-staticdir))]))
+ 
+ ;; Gambit evaluates -cc-options in a shell command, so a path in them must be
+-;; quoted: it can have spaces.
++;; quoted: it can have spaces. On Windows the shell is cmd, and a path has no ".
+ (def (shell-quote (str : :string))
+   => :string
+-  (string-append
+-   "'"
+-   (apply string-append
+-     (map (lambda (c) (if (eqv? c #\') "'\\''" (string c)))
+-          (string->list str)))
+-   "'"))
++  (cond-expand
++    ((or windows mingw64 mingw32)
++     (string-append "\"" str "\""))
++    (else
++     (string-append
++      "'"
++      (apply string-append
++        (map (lambda (c) (if (eqv? c #\') "'\\''" (string c)))
++             (string->list str)))
++      "'"))))
+ 
+ (def (gcc-ld-options)
+     (let lp ((rest (current-compile-gsc-options)) (opts []))
+diff --git a/src/gerbil/expander/root.ss b/src/gerbil/expander/root.ss
+index 53900593c..23d77c20b 100644
+--- a/src/gerbil/expander/root.ss
++++ b/src/gerbil/expander/root.ss
+@@ -243,6 +243,8 @@ namespace: gx
+        (cond
+         ((linux-variant? sys-type)
+          (core-bind-feature! (string->symbol "linux") #f 0 self))
++        ((string-prefix? "mingw" (symbol->string sys-type))
++         (core-bind-feature! 'windows #f 0 self))
+         ((bsd-variant sys-type)
+          => (lambda (sys-prefix)
+               (core-bind-feature! (string->symbol "bsd") #f 0 self)
+diff --git a/src/gerbil/gxc-main.ss b/src/gerbil/gxc-main.ss
+index e3124080a..326b63fd4 100644
+--- a/src/gerbil/gxc-main.ss
++++ b/src/gerbil/gxc-main.ss
+@@ -175,7 +175,7 @@
+                    (path-expand "lib/_gambit#.scm"
+                                 (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
+                   (include-gambit-sharp
+-                   (string-append "(include \"" gambit-sharp "\")")))
++                   (string-append "(include " (object->string gambit-sharp) ")")))
+              (cond
+               ((gerbil-runtime-smp?)
+                `("-e" "(define-cond-expand-feature|enable-smp|)"
+diff --git a/src/gerbil/launcher.c b/src/gerbil/launcher.c
+new file mode 100644
+index 000000000..2612ce9f1
+--- /dev/null
++++ b/src/gerbil/launcher.c
+@@ -0,0 +1,65 @@
++// Windows has no usable symbolic links, so gxi.exe, gxc.exe and the other tools are copies
++// of this small program. It runs the gerbil.exe next to it with the same command line;
++// gerbil takes the tool to run from the first word.
++#include <windows.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <wchar.h>
++
++#define MAX_PATH_LENGTH 32768
++
++// gerbil gets a console interrupt itself; wait for it to finish
++static BOOL WINAPI ignore_interrupt(DWORD event) {
++  return event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT;
++}
++
++static int fail(const char *what) {
++  fprintf(stderr, "%s failed: Windows error %lu\n", what, GetLastError());
++  return 127;
++}
++
++int main(void) {
++  static wchar_t program[MAX_PATH_LENGTH + 16];
++  DWORD length = GetModuleFileNameW(NULL, program, MAX_PATH_LENGTH);
++  if (length == 0 || length == MAX_PATH_LENGTH) {
++    return fail("GetModuleFileName");
++  }
++  wchar_t *name = wcsrchr(program, L'\\');
++  wcscpy(name ? name + 1 : program, L"gerbil.exe");
++
++  // CreateProcess may write to the command line
++  wchar_t *command = _wcsdup(GetCommandLineW());
++  if (!command) {
++    return fail("_wcsdup");
++  }
++
++  // gerbil ends when this program is killed, but the processes that it starts do not
++  HANDLE job = CreateJobObjectW(NULL, NULL);
++  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
++  limits.BasicLimitInformation.LimitFlags =
++    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
++  if (job) {
++    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
++  }
++
++  SetConsoleCtrlHandler(ignore_interrupt, TRUE);
++
++  STARTUPINFOW startup;
++  PROCESS_INFORMATION process;
++  GetStartupInfoW(&startup);
++  if (!CreateProcessW(program, command, NULL, NULL, TRUE, CREATE_SUSPENDED,
++                      NULL, NULL, &startup, &process)) {
++    return fail("Starting gerbil.exe");
++  }
++  if (job) {
++    AssignProcessToJobObject(job, process.hProcess);
++  }
++  ResumeThread(process.hThread);
++  WaitForSingleObject(process.hProcess, INFINITE);
++
++  DWORD status;
++  if (!GetExitCodeProcess(process.hProcess, &status)) {
++    return fail("GetExitCodeProcess");
++  }
++  return (int)status;
++}
+diff --git a/src/gerbil/main.ss b/src/gerbil/main.ss
+index e8046d65d..0bba55861 100644
+--- a/src/gerbil/main.ss
++++ b/src/gerbil/main.ss
+@@ -240,7 +240,13 @@ package: gerbil
+   (unwind-protect
+     (let* ((cmdline      (command-line))
+            (program      (car cmdline))
+-           (program-name (path-strip-directory program))
++           (program-name (cond-expand
++                           ((or windows mingw64 mingw32)
++                            (let (name (path-strip-directory program))
++                              (if (equal? (path-extension name) ".exe")
++                                (path-strip-extension name)
++                                name)))
++                           (else (path-strip-directory program))))
+            (args         (cdr cmdline)))
+       (if (string-prefix? "gx" program-name)
+         ;; a gerbil tool
+diff --git a/src/gerbil/runtime/init.ss b/src/gerbil/runtime/init.ss
+index 5f2e2e181..416508af8 100644
+--- a/src/gerbil/runtime/init.ss
++++ b/src/gerbil/runtime/init.ss
+@@ -23,6 +23,12 @@ namespace: #f
+          (display-continuation-backtrace cont (current-error-port) 1 1 0 stack-trace-head)))))
+   (##default-user-interrupt-handler))
+ 
++;; the separator in GERBIL_LOADPATH, as in PATH; on Windows : is part of a path
++(def __path-list-separator
++  (cond-expand
++    ((or windows mingw64 mingw32) #\;)
++    (else #\:)))
++
+ (def (gerbil-runtime-init! builtin-modules)
+   (unless __runtime-initialized
+     ;; set this to true, we want those stack traces in our programs
+@@ -42,7 +48,7 @@ namespace: #f
+               => (lambda (envvar)
+                    (append
+                     (filter (lambda (x) (not (string-empty? x)))
+-                            (string-split envvar #\:))
++                            (string-split envvar __path-list-separator))
+                     loadpath)))
+              (else loadpath))))
+       (set-load-path! loadpath))
+diff --git a/src/gerbil/runtime/util.ss b/src/gerbil/runtime/util.ss
+index c0431af83..629d7b5f4 100644
+--- a/src/gerbil/runtime/util.ss
++++ b/src/gerbil/runtime/util.ss
+@@ -107,10 +107,16 @@ namespace: #f
+        (lambda ()
+          (create-directory (if perms [path: path permissions: perms] path)))))))
+ 
++  ;; paths on Windows can have both separators, as Gambit's own have \
++  (def separator
++    (cond-expand
++      ((or windows mingw64 mingw32) (lambda (c) (or (eq? c #\/) (eq? c #\\))))
++      (else #\/)))
++
+   (unless (file-exists? dir)
+     (let lp ((start 0 :- :fixnum))
+       (cond
+-       ((string-index dir #\/ start)
++       ((string-index dir separator start)
+         => (lambda ((x :- :fixnum))
+              (when (> x 0)
+                (create1 (substring dir 0 x)))
+diff --git a/src/std/build-std.ss b/src/std/build-std.ss
+index 49f42ec01..14be73000 100644
+--- a/src/std/build-std.ss
++++ b/src/std/build-std.ss
+@@ -4,7 +4,12 @@
+ 
+ (import "build-config" "make")
+ (include "build-spec.ss")
++(cond-expand
++  (windows (include "build-windows.ss"))
++  (else))
+ 
+ ;; Release the expanded stdlib before starting the compiler workers.
+ (def (build . args)
+-  (apply make (apply build-spec args) dependency-processes: #t args))
++  (let* ((spec (apply build-spec args))
++         (spec (cond-expand (windows (windows-build-spec spec)) (else spec))))
++    (apply make spec dependency-processes: #t args)))
+diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
+new file mode 100644
+index 000000000..35f289666
+--- /dev/null
++++ b/src/std/build-windows.ss
+@@ -0,0 +1,69 @@
++;;; -*- Gerbil -*-
++;;; The modules of build-spec.ss that work on Windows. The rest needs what :std doesn't have
++;;; there yet: raw devices, sockets, signals and processes, or a module that uses them.
++(def windows-modules
++  '("build-config" "interactive/doc" "interactive" "dynamic" "error" "js" "interface"
++    "instance" "deprecation" "debug/DBG" "debug/heap" "debug/memleak" "debug/threads"
++    "list/list-builder" "list/list" "list/alist" "list/plist" "list/walist" "list/random"
++    "iter/interface" "iter/iterators" "iter/macros" "iter/api" "iter" "string/misc"
++    "string/path" "string/utf8" "string/stringer" "string/symbol" "cache" "sync/rwlock"
++    "sync/spinlock" "sync/threads" "ffi" "ffi-test-support" "os/error" "os/time"
++    "os/memory-native" "os/memory" "io/interface/base" "io/interface/bio" "io/interface/msg"
++    "io/interface" "io/bio/types" "io/bio/buffer" "io/bio/macros" "io/bio/cache"
++    "io/bio/input" "io/bio/output" "io/bio/reader" "io/bio/writer" "io/bio/delimited"
++    "io/bio/memory" "io/bio/srcsnk" "io/bio/port" "io/bio/api" "io/msg/util" "io/msg/writer"
++    "io/msg/reader" "io/msg/api" "io/util" "io/counter" "io/delimited" "io/detachable"
++    "io/dummy" "io/api" "io" "vector/hvector" "serde/interface" "serde/util" "serde/scan"
++    "serde/scanner" "serde/serialize" "serde/deserialize" "serde/interned" "serde/binary"
++    "serde/marshal" "serde/unmarshal" "serde/serde-test-support" "format/ascii"
++    "format/format-string" "format/env" "format/ioutil" "format/float" "format/writer"
++    "format/reader" "format/io" "format/format" "format/pretty" "format/api" "format"
++    "assert" "time/time" "time/timeout" "time/serde" "time/precise" "time/calendar"
++    "time/date" "time/duration" "sync/atom" "sync/channel" "sync/completion" "sync/barrier"
++    "sync/wg" "make" "build-script" "test/base" "test/unit" "test" "values" "func" "shuffle"
++    "stxparam" "six" "hash/types" "hash/misc" "struct/deque" "struct/lru" "struct/option"
++    "struct/queue" "struct/pqueue" "struct/rbtree" "struct/dag" "cli/getopt" "cli/multicall"
++    "cli/print-exit" "cli/shell" "text/rx" "text/glob" "text/diff" "text/parser/char-set"
++    "text/parser/base" "text/parser/ll1" "text/template" "text/include"
++    "text/parser/ebnf/stream" "text/parser/ebnf/rlang" "text/parser/ebnf/lexer"
++    "text/parser/ebnf/defparser" "text/parser/ebnf/rx-parser" "text/parser/ebnf/deflexer"
++    "text/parser/ebnf/lang-reader" "text/parser/ebnf/lang" "text/parser/ebnf"
++    "monad/interface" "monad/identity" "monad/syntax" "monad/list" "monad/transformer"
++    "monad/state" "monad/error" "monad/maybe" "monad/reader" "monad/writer" "monad/cont"
++    "monad/util" "monad" "text/parsec/interface" "text/parsec/stream"
++    "text/parsec/transformer" "text/parsec/combinators" "text/parsec/char" "text/parsec/run"
++    "text/parsec/syntax" "text/parsec" "encoding/protobuf/io" "encoding/protobuf/macros"
++    "encoding/protobuf/grammar" "encoding/protobuf/lang" "net/waf/seclang" "net/waf/tables"
++    "net/waf/libinjection-data" "net/waf/libinjection" "net/smtp/data" "net/smtp/headers"
++    "encoding/base64" "encoding/base32" "encoding/base58" "encoding/hex" "encoding/json/env"
++    "encoding/json/writer" "encoding/json/reader" "encoding/json/io" "encoding/json/util"
++    "encoding/json/api" "encoding/json" "encoding/csv" "vector/u8vector" "encoding/utf16"
++    "encoding/utf32" "encoding/utf8" "vector/extensible" "vector/vector" "number/flonum"
++    "number/misc" "number/prime" "number/decimal" "number/writer" "misc/process"
++    "misc/ports" "source" "encoding/zlib" "net/uri" "net/http/client/util" "log/interface"
++    "log/level" "log/proto" "log/macros" "log/console" "log/system" "log/user" "log/format"
++    "log/default" "log/compress" "net/mime/struct" "net/mime/types" "net/mime/file"
++    "net/http/server/log" "db/interface" "db/cache" "db/db" "db/schema" "db/query"
++    "db/sqlite-driver" "db/sqlite" "encoding/multibase" "text/markup/sxml/print"
++    "text/markup/sxml/ssax" "text/markup/sxml/sxpath" "text/markup/sxml/xml"
++    "text/markup/sxml/sxml-inf" "text/markup/sxml/html/parser" "text/markup/sxml"
++    "text/markup/scan-input" "text/markup/input" "text/markup/output" "text/markup/sink"
++    "text/markup/xml/node" "text/markup/xml/scanner" "text/markup/xml/types"
++    "text/markup/xml/reader" "text/markup/xml/emitter" "text/markup/xml/writer"
++    "text/markup/xml" "text/markup/html/node" "text/markup/html/atoms"
++    "text/markup/html/rules" "text/markup/html/types" "text/markup/html/entities"
++    "text/markup/html/scanner" "text/markup/html/tokenizer" "text/markup/html/builder"
++    "text/markup/html/reader" "text/markup/html/emitter" "text/markup/html/writer"
++    "text/markup/html" "text/markup/base/ast" "text/markup/base/text"
++    "text/markup/base/document" "text/markup/djot/ast" "text/markup/djot/attributes"
++    "text/markup/djot/inline" "text/markup/djot/block" "text/markup/djot/parse"
++    "text/markup/base/render" "text/markup/djot/api" "text/markup/djot" "text/markup/md/ast"
++    "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md"
++    "text/markup/txi/ast" "text/markup/txi/parse" "text/markup/txi" "net/s3/interface"
++    "net/s3/response" "text/markup/tal/reader" "text/markup/tal/compiler"
++    "text/markup/tal/runtime" "text/markup/tal"))
++
++(def (windows-build-spec spec)
++  (filter (lambda (item)
++            (member (if (pair? item) (cadr item) item) windows-modules))
++          spec))
+diff --git a/src/std/io/api.ss b/src/std/io/api.ss
+index 85b7b3286..eec2c0bf9 100644
+--- a/src/std/io/api.ss
++++ b/src/std/io/api.ss
+@@ -4,23 +4,29 @@
+ (import ./interface
+         ./bio/api
+         ./msg/api
+-        ./socket/api
+         ./dummy
+         ./counter
+         ./delimited
+         ./detachable
+-        ./file
+-        ./util
+-        ./tempfile)
++        ./util)
+ (export
+   (import: ./interface
+-            ./bio/api
+-            ./msg/api
+-            ./socket/api
++           ./bio/api
++           ./msg/api
+            ./dummy
+            ./counter
+            ./delimited
+            ./detachable
++           ./util))
++
++;; :std has no sockets and raw files on Windows yet
++(cond-expand
++  (windows)
++  (else
++   (import ./socket/api
+            ./file
+-           ./util
+-           ./tempfile))
++           ./tempfile)
++   (export
++     (import: ./socket/api
++              ./file
++              ./tempfile))))
+diff --git a/src/std/io/interface.ss b/src/std/io/interface.ss
+index 18ac99850..19bd1e4b0 100644
+--- a/src/std/io/interface.ss
++++ b/src/std/io/interface.ss
+@@ -3,9 +3,13 @@
+ ;;; Standard IO interfaces
+ (import ./interface/base
+         ./interface/bio
+-        ./interface/msg
+-        ./interface/socket)
++        ./interface/msg)
+ (export (import: ./interface/base
+                   ./interface/bio
+-                  ./interface/msg
+-                  ./interface/socket))
++                  ./interface/msg))
++;; :std has no sockets on Windows yet
++(cond-expand
++  (windows)
++  (else
++   (import ./interface/socket)
++   (export (import: ./interface/socket))))
+diff --git a/src/std/make.ss b/src/std/make.ss
+index 4d21ca0eb..0f82bbab8 100644
+--- a/src/std/make.ss
++++ b/src/std/make.ss
+@@ -450,10 +450,16 @@ TODO:
+     (unless (null? pids)
+       ;; No Scheme thread is interrupted while it may hold a lock.
+       (let (process (open-process
+-                      [path: "/bin/sh"
+-                       arguments: ["-c" "make_signal=$1; shift; kill -\"$make_signal\" \"$@\" 2>/dev/null || :"
+-                                   "gerbil-make-cancel" signal pids ...]
+-                       stdout-redirection: #f stderr-redirection: #f]))
++                      (cond-expand
++                        (windows
++                         [path: "taskkill"
++                          arguments: ["/F" "/T" (append-map (cut list "/PID" <>) pids) ...]
++                          stdout-redirection: #t stderr-redirection: #t])
++                        (else
++                         [path: "/bin/sh"
++                          arguments: ["-c" "make_signal=$1; shift; kill -\"$make_signal\" \"$@\" 2>/dev/null || :"
++                                      "gerbil-make-cancel" signal pids ...]
++                          stdout-redirection: #f stderr-redirection: #f]))))
+         (process-status process)
+         (close-port process)))))
+ 
+@@ -493,8 +499,61 @@ TODO:
+ (def (compiler-process-command (paths : List)
+                                (arguments : List))
+   => List
+-  ["env" (string-append "GERBIL_LOADPATH=" (string-join paths ":"))
+-   (gerbil-gxc) arguments ...])
++  (cond-expand
++    (windows
++     [(string-append "GERBIL_LOADPATH=" (string-join paths ";")) (gerbil-gxc) arguments ...])
++    (else
++     ["env" (string-append "GERBIL_LOADPATH=" (string-join paths ":"))
++      (gerbil-gxc) arguments ...])))
++
++;; Start a worker with its output in the log. The second value is a procedure to call
++;; when the process has ended, for the rest of the log.
++(cond-expand
++  (windows
++   ;; No sh or env: a leading VAR=value in the command goes in the environment, and a
++   ;; thread writes the log.
++   (def (open-worker-process (command : List) (log : :string))
++     (defvalues (environment argv)
++       (if (string-prefix? "GERBIL_LOADPATH=" (car command))
++         (values
++          (cons (car command)
++            (filter-map
++              (match <>
++                ([name . value]
++                 (and (not (string-empty? name)) (not (equal? name "GERBIL_LOADPATH"))
++                      (string-append name "=" value))))
++              (get-environment-variables)))
++          (cdr command))
++         (values #f command)))
++     (let (process (open-process
++                     [path: (car argv)
++                      ;; Gambit leaves an empty argument out of the command line of Windows
++                      arguments: (map (lambda (arg) (if (string-empty? arg) " " arg)) (cdr argv))
++                      (if environment [environment: environment] []) ...
++                      stdin-redirection: #t stdout-redirection: #t stderr-redirection: #t]))
++       (close-output-port process)
++       (let (logger
++             (spawn/name 'make-worker-log
++               (lambda ()
++                 (call-with-output-file log
++                   (lambda (output)
++                     (let (buffer (make-string 4096))
++                       (let loop ()
++                         (let (count (read-substring buffer 0 4096 process 1))
++                           (unless (zero? count)
++                             (write-substring buffer 0 count output)
++                             (loop))))))))))
++         (values process (lambda () (thread-join! logger)))))))
++  (else
++   (def (open-worker-process (command : List) (log : :string))
++     (values
++      (open-process
++        [path: "/bin/sh"
++         arguments: ["-c" "make_log=$1; shift; exec \"$@\" < /dev/null >\"$make_log\" 2>&1"
++                     "gerbil-make-worker" log
++                     command ...]
++         stdin-redirection: #f stdout-redirection: #f stderr-redirection: #f])
++      void))))
+ 
+ ;; Both compiler modes share ownership, cancellation, logs and result files.
+ ;; Commands are argv lists, never interpolated shell programs.
+@@ -506,20 +565,16 @@ TODO:
+   (def log (string-append stem ".log"))
+   (def result-file (string-append stem ".result"))
+   (create-directory* (path-directory stem))
+-  (let (process
++  (let-values (((process finish-log)
+          (with-lock state.mx
+            (lambda ()
+              (when state.failed? (error "build cancelled" srcpath))
+-             (let (process (open-process
+-                            [path: "/bin/sh"
+-                             arguments: ["-c" "make_log=$1; shift; exec \"$@\" < /dev/null >\"$make_log\" 2>&1"
+-                                         "gerbil-make-worker" log
+-                                         command ...]
+-                             stdin-redirection: #f stdout-redirection: #f stderr-redirection: #f]))
++             (let-values (((process finish-log) (open-worker-process command log)))
+                (hash-put! state.active process [srcpath log])
+-               process))))
++               (values process finish-log))))))
+     (try
+      (let (status (process-status process))
++       (finish-log)
+        (show-process-output srcpath log status)
+        (unless (zero? status)
+          (if native?
+@@ -614,14 +669,20 @@ TODO:
+         (reverse! order))))
+    (else [paths])))
+ 
+-(def (call-with-build-lock (directory : :string) (build : :procedure))
+-  ;; Only the coordinator writes this pipe. Its closure (including on process
+-  ;; death) ends the lock holder. A persistent inode is safe for new contenders.
+-  (let (holder
+-        (open-process
+-         [path: "/bin/sh" stderr-redirection: #f
+-          arguments: ["-c"
+-            "dir=\"$1/.make\"
++(cond-expand
++  (windows
++   ;; There is no flock or lockf, and as on a Unix without them, there is no lock.
++   (def (call-with-build-lock (directory : :string) (build : :procedure))
++     (build)))
++  (else
++   (def (call-with-build-lock (directory : :string) (build : :procedure))
++     ;; Only the coordinator writes this pipe. Its closure (including on process
++     ;; death) ends the lock holder. A persistent inode is safe for new contenders.
++     (let (holder
++           (open-process
++            [path: "/bin/sh" stderr-redirection: #f
++             arguments: ["-c"
++               "dir=\"$1/.make\"
+ if command -v flock >/dev/null 2>&1; then
+   set -- flock -n
+ elif command -v lockf >/dev/null 2>&1; then
+@@ -632,15 +693,15 @@ else
+ fi
+ mkdir -p \"$dir\" || exit 1
+ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+-            "gerbil-make-lock" (path-expand directory)]]))
+-    (unwind-protect
+-      (let (reply (read-line holder))
+-        (unless (member reply '("locked" "unavailable"))
+-          (error "Cannot acquire build directory lock" directory (process-status holder)))
+-        (build))
+-      (close-output-port holder)
+-      (process-status holder)
+-      (close-port holder))))
++               "gerbil-make-lock" (path-expand directory)]]))
++       (unwind-protect
++         (let (reply (read-line holder))
++           (unless (member reply '("locked" "unavailable"))
++             (error "Cannot acquire build directory lock" directory (process-status holder)))
++           (build))
++         (close-output-port holder)
++         (process-status holder)
++         (close-port holder))))))
+ 
+ ;; Forward literal setting keywords through the ordinary variadic entry.
+ ;; make-build checks the build specification after make-settings consumes them.
+@@ -1197,7 +1258,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+           (path-expand "lib/_gambit#.scm"
+                        (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
+          (include-gambit-sharp
+-          (string-append "(include \"" gambit-sharp "\")")))
++          (string-append "(include " (object->string gambit-sharp) ")")))
+     (cond
+      ((gerbil-runtime-smp?)
+       `("-e" "(define-cond-expand-feature|enable-smp|)"
+diff --git a/src/std/os/error.ss b/src/std/os/error.ss
+index 9fe484fb4..62495a30f 100644
+--- a/src/std/os/error.ss
++++ b/src/std/os/error.ss
+@@ -104,6 +104,11 @@
+      => char-string
+      "strerror")
+ 
++   ;; not in MinGW
++   (C-declare "#ifndef ENOTBLK"
++              "#define ENOTBLK 15"
++              "#endif")
++
+    (def-C-const*
+      E2BIG
+      EACCES
+diff --git a/src/std/time/date.ss b/src/std/time/date.ss
+index fa07e7cad..71a071a6c 100644
+--- a/src/std/time/date.ss
++++ b/src/std/time/date.ss
+@@ -1,11 +1,11 @@
+ ;;; -*- Gerbil -*-
+ ;;; © vyzo
+-;;; date procedures using libc FFI, or Scheme where there is no libc
++;;; date procedures using libc FFI, or Scheme where there is no libc with strptime and timegm
+ (import :std/error)
+ (cond-expand
+-  (,(compilation-target? C)
++  ((and ,(compilation-target? C) (not windows))
+    (import :std/ffi))
+-  (,(compilation-target? js)
++  ((or ,(compilation-target? js) windows)
+    (import ./calendar)))
+ (export current-date string->date date->string seconds->date date->seconds Date (rename: tm? Date?)
+         Date-sec Date-min Date-hour
+@@ -13,7 +13,7 @@
+         Date-wday Date-yday Date-isdst)
+ 
+ (cond-expand
+-  (,(compilation-target? C)
++  ((and ,(compilation-target? C) (not windows))
+    ;; C preamble
+    (C-ffi-macrology)
+    (C-include "<time.h>")
+@@ -48,7 +48,7 @@
+ 
+    (def-C-lambda (___tm-tm_isdst (tm : scheme-object)) => int
+      "___result = ___U8VECTOR_AS(struct tm*,___ARG1)->tm_isdst;"))
+-  (,(compilation-target? js)
++  ((or ,(compilation-target? js) windows)
+    ;; the body is a vector, see ./calendar
+    (defstruct tm (body)
+      constructor: :init!)
+@@ -107,7 +107,7 @@
+   (___tm-tm_isdst d.body))
+ 
+ (cond-expand
+-  (,(compilation-target? C)
++  ((and ,(compilation-target? C) (not windows))
+    ;; C FFI primitives
+    ;; time(0) -> time_t (long)
+    (def-C-lambda (___time) => long
+@@ -134,7 +134,7 @@
+    ;; timegm(struct tm*) -> time_t
+    (def-C-lambda (___timegm (tm : scheme-object)) => long
+      "___result = timegm((struct tm*)(U8_DATA(___arg1)));"))
+-  (,(compilation-target? js)
++  ((or ,(compilation-target? js) windows)
+    (def (___time)
+      (inexact->exact (floor (time->seconds (current-time)))))
+ 
+diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
+index b5ed5f04c..d71b65315 100644
+--- a/src/tools/build-spec.ss
++++ b/src/tools/build-spec.ss
+@@ -1,6 +1,6 @@
+ ;;; -*- Gerbil -*-
+ ;;; The loadable tools and their static objects must cover the same modules.
+-(def tool-modules
++(def all-tool-modules
+   '("env"
+     "gxrun"
+     "gxensemble/options"
+@@ -25,3 +25,9 @@
+     "gxhttpd/config"
+     "gxhttpd/server"
+     "gxhttpd"))
++
++(def tool-modules
++  (cond-expand
++    ;; the others need the sockets, processes and raw files of :std
++    (windows '("env" "gxrun" "gxdoc" "gxprof"))
++    (else all-tool-modules)))
