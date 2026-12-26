@@ -10,9 +10,9 @@ check() { # NAME COMMAND...
 }
 program() {
     local dir=$work/program$1; rm -rf "$dir"; mkdir -p "$dir"
-    printf '(import :std/format :std/encoding/json)\n(export main)\n(def (main . args) (displayln (format "%%d %%s" 42 (json-object->string [1 2]))))\n' > "$dir/p.ss"
+    printf '(import :std/format :std/encoding/json)\n(export main)\n(def (main . args) (displayln (format "%%d %%a" 42 (call-with-output-string (cut write-json <> [1 2])))))\n' > "$dir/p.ss"
     GERBIL_PATH=$dir/g ./run.sh gxc -target js -exe -o "$dir/p.js" "$dir/p.ss"
-    node "$dir/p.js" | tee "$dir/out"; grep -q 42 "$dir/out"
+    node "$dir/p.js" | tee "$dir/out"; grep -qF '42 [1,2]' "$dir/out"
 }
 up_to_date() { make js | tee "$work/make"; grep -q 'up to date' "$work/make"; }
 changed() { ! grep -q 'up to date' "$work/make2"; }
