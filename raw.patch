@@ -9,7 +9,7 @@ index 30cc465a..bb3c6db8 100644
  #else
    ___half_duplex_pipe select_abort; /* POSIX self-pipe */
 diff --git a/lib/os_io.c b/lib/os_io.c
-index 09fbd383..a49273ad 100644
+index 09fbd383..60209fdd 100644
 --- a/lib/os_io.c
 +++ b/lib/os_io.c
 @@ -917,5 +917,7 @@ HANDLE wait_obj;)
@@ -28,7 +28,30 @@ index 09fbd383..a49273ad 100644
 +
    state.nb_wait_objs = 0;
  
-@@ -9974,5 +9978,12 @@ typedef struct ___device_raw_struct
+@@ -1433,7 +1437,20 @@ ___time timeout;)
+              */
+ 
+-            ResetEvent (___PSTATE->os.select_abort); /* ignore error */
++            ___processor_state ___ps = ___PSTATE;
++
++            ResetEvent (___ps->os.select_abort); /* ignore error */
++
++            /*
++             * Heartbeats occur in real time.  When there is no other
++             * reason to abort, a heartbeat only ends this wait, without
++             * reporting an interrupt, because that would wake up a
++             * thread that is waiting for a device or a timeout at each
++             * heartbeat.
++             */
+ 
+-            aborted = 1;
++            if (!___INTERRUPT_REQ(___ps->intr_flag[___INTR_HEARTBEAT]) ||
++                ___INTERRUPT_REQ(___INTERRUPT_FLAGS() &
++                                 ~(___FIX(1)<<___INTR_HEARTBEAT)))
++              aborted = 1;
+           }
+ #endif
+@@ -9974,5 +9991,12 @@ typedef struct ___device_raw_struct
  
  #ifdef USE_WIN32
 -    HANDLE h;
@@ -42,7 +65,7 @@ index 09fbd383..a49273ad 100644
 +    DWORD full_since;     /* when that was first seen */
  #endif
  
-@@ -9985,4 +9996,549 @@ typedef struct ___device_raw_vtbl_struct
+@@ -9985,4 +10009,549 @@ typedef struct ___device_raw_vtbl_struct
  
  
 +#ifdef USE_WIN32
@@ -592,7 +615,7 @@ index 09fbd383..a49273ad 100644
 +
  ___HIDDEN int ___device_raw_kind
     ___P((___device *self),
-@@ -10024,6 +10580,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
+@@ -10024,6 +10593,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
  
  #ifdef USE_WIN32
 -      if (!CloseHandle (d->h))
@@ -600,14 +623,14 @@ index 09fbd383..a49273ad 100644
 +      return ___device_raw_close_fd (d);
  #endif
  
-@@ -10059,5 +10614,5 @@ ___device_select_state *state;)
+@@ -10059,5 +10627,5 @@ ___device_select_state *state;)
                 : d->base.write_stage);
  
 -  if (pass == ___SELECT_PASS_1)
 +  if (pass != ___SELECT_PASS_CHECK)
      {
        if (stage != ___STAGE_OPEN)
-@@ -10076,4 +10631,8 @@ ___device_select_state *state;)
+@@ -10076,4 +10644,8 @@ ___device_select_state *state;)
            ___device_select_add_fd (state, d->fd, for_op);
  #endif
 +
@@ -616,7 +639,7 @@ index 09fbd383..a49273ad 100644
 +#endif
          }
        return ___FIX(___SELECT_SETUP_DONE);
-@@ -10105,6 +10664,12 @@ ___device_select_state *state;)
+@@ -10105,6 +10677,12 @@ ___device_select_state *state;)
  #ifdef USE_WIN32
  
 -      if (state->devs_next[i] != -1)
@@ -631,7 +654,7 @@ index 09fbd383..a49273ad 100644
 +        }
  
  #endif
-@@ -10144,5 +10709,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
+@@ -10144,5 +10722,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
  };
  
 -#ifdef USE_POSIX
@@ -646,7 +669,7 @@ index 09fbd383..a49273ad 100644
 +#ifdef ___RAW_DEVICE_SUPPORTED
  
  ___SCMOBJ ___device_raw_setup_from_fd
-@@ -10162,4 +10735,13 @@ int direction;)
+@@ -10162,4 +10748,13 @@ int direction;)
    ___device_raw *d;
  
 +#ifdef USE_WIN32
@@ -660,7 +683,7 @@ index 09fbd383..a49273ad 100644
 +
  #ifdef USE_FDSET_RESIZING
  
-@@ -10193,4 +10775,16 @@ int direction;)
+@@ -10193,4 +10788,16 @@ int direction;)
    d->fd = fd;
  
 +#ifdef USE_WIN32
@@ -677,14 +700,14 @@ index 09fbd383..a49273ad 100644
 +
    device_transfer_close_responsibility (___CAST(___device*,d));
  
-@@ -10212,5 +10806,5 @@ ___SCMOBJ flags;)
+@@ -10212,5 +10819,5 @@ ___SCMOBJ flags;)
  {
  
 -#ifdef USE_POSIX
 +#ifdef ___RAW_DEVICE_SUPPORTED
    ___SCMOBJ e;
    ___device_raw *dev;
-@@ -10218,11 +10812,32 @@ ___SCMOBJ flags;)
+@@ -10218,11 +10825,32 @@ ___SCMOBJ flags;)
  
    int ifd;
 -  int fl;
@@ -718,7 +741,7 @@ index 09fbd383..a49273ad 100644
 +
    ifd = ___INT(fd);
  
-@@ -11872,4 +12487,18 @@ ___processor_state ___ps;)
+@@ -11872,4 +12500,18 @@ ___processor_state ___ps;)
    if (___ps->os.select_abort == NULL)
      e = err_code_from_GetLastError ();
 +  else
@@ -737,7 +760,7 @@ index 09fbd383..a49273ad 100644
 +    }
  
  #endif
-@@ -11896,4 +12525,5 @@ ___processor_state ___ps;)
+@@ -11896,4 +12538,5 @@ ___processor_state ___ps;)
  #ifdef USE_WIN32
  
 +  CloseHandle (___ps->os.raw_socket_event); /* ignore error */
@@ -778,10 +801,10 @@ index f9631ee8..29855365 100644
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
-index 00000000..3c56d79d
+index 00000000..8fc1a1d4
 --- /dev/null
 +++ b/tests/raw-devices.scm
-@@ -0,0 +1,742 @@
+@@ -0,0 +1,774 @@
 +;;; Waiting for input and output on raw devices, which are opened from
 +;;; a file descriptor.  The program does the I/O itself.
 +
@@ -797,7 +820,7 @@ index 00000000..3c56d79d
 +#include <sys/stat.h>
 +
 +#define AGAIN  -1
-+#define FAILED -2
++#define ERROR_CODE -2
 +
 +#ifdef ___OS_WIN32
 +
@@ -848,7 +871,7 @@ index 00000000..3c56d79d
 +    {
 +      n = recv (SOCK_FROM_FD(fd), buf, len, 0);
 +      if (n < 0)
-+        return WSAGetLastError () == WSAEWOULDBLOCK ? AGAIN : FAILED;
++        return WSAGetLastError () == WSAEWOULDBLOCK ? AGAIN : ERROR_CODE;
 +    }
 +  else
 +    {
@@ -859,11 +882,11 @@ index 00000000..3c56d79d
 +          if (ReadFile (h, buf, len, &m, NULL))
 +            return m;
 +          n = GetLastError ();
-+          return n == ERROR_NO_DATA ? AGAIN : n == ERROR_BROKEN_PIPE ? 0 : FAILED;
++          return n == ERROR_NO_DATA ? AGAIN : n == ERROR_BROKEN_PIPE ? 0 : ERROR_CODE;
 +        }
 +      n = _read (fd, buf, len);
 +      if (n < 0)
-+        return FAILED;
++        return ERROR_CODE;
 +    }
 +  return n;
 +}
@@ -875,7 +898,7 @@ index 00000000..3c56d79d
 +    {
 +      n = send (SOCK_FROM_FD(fd), buf, len, 0);
 +      if (n < 0)
-+        return WSAGetLastError () == WSAEWOULDBLOCK ? AGAIN : FAILED;
++        return WSAGetLastError () == WSAEWOULDBLOCK ? AGAIN : ERROR_CODE;
 +    }
 +  else
 +    {
@@ -884,12 +907,12 @@ index 00000000..3c56d79d
 +      if (GetFileType (h) == FILE_TYPE_PIPE)
 +        {
 +          if (!WriteFile (h, buf, len, &m, NULL))
-+            return FAILED;
++            return ERROR_CODE;
 +          return m == 0 && len > 0 ? AGAIN : (int)m;
 +        }
 +      n = _write (fd, buf, len);
 +      if (n < 0)
-+        return FAILED;
++        return ERROR_CODE;
 +    }
 +  return n;
 +}
@@ -975,7 +998,7 @@ index 00000000..3c56d79d
 +static int raw_result (int n)
 +{
 +  return n >= 0 ? n
-+                : errno == EAGAIN || errno == EWOULDBLOCK ? AGAIN : FAILED;
++                : errno == EAGAIN || errno == EWOULDBLOCK ? AGAIN : ERROR_CODE;
 +}
 +
 +static int raw_read (int fd, char *buf, int len)
@@ -1082,6 +1105,13 @@ index 00000000..3c56d79d
 +  return result;
 +}
 +
++static int is_connected (int fd)
++{
++  struct sockaddr_in addr;
++  SOCK_LEN len = sizeof (addr);
++  return getpeername (SOCK_FROM_FD(fd), (struct sockaddr*)&addr, &len) == 0;
++}
++
 +static void shutdown_output (int fd)
 +{
 +  shutdown (SOCK_FROM_FD(fd), 1);
@@ -1105,6 +1135,7 @@ index 00000000..3c56d79d
 +(define socket-port   (c-lambda (int) int "socket_port"))
 +(define connect-socket (c-lambda (int int) void "connect_socket"))
 +(define socket-error  (c-lambda (int) int "socket_error"))
++(define connected?    (c-lambda (int) bool "is_connected"))
 +(define shutdown-output (c-lambda (int) void "shutdown_output"))
 +
 +(define raw-read
@@ -1165,7 +1196,10 @@ index 00000000..3c56d79d
 +           #t
 +           (fl+ (exact->inexact timeout) (time->seconds (current-time))))))
 +
-+(define (wait-input port timeout) ;; => #f when the timeout is reached
++;; These return #f when the timeout is reached.  As an interrupt can end
++;; a wait early, the operation must be tried again after a wait.
++
++(define (wait-input port timeout)
 +  (##wait-for-io! (macro-raw-device-port-rdevice-condvar port)
 +                  (absolute timeout)))
 +
@@ -1189,6 +1223,43 @@ index 00000000..3c56d79d
 +        (and (wait-input port 10)
 +             (read-waiting port n))
 +        r)))
++
++(define (write-waiting port vect)
++  (let ((r (write-some port vect)))
++    (if (eqv? r again)
++        (and (wait-output port 10)
++             (write-waiting port vect))
++        r)))
++
++(define (no-input? port seconds) ;; there is nothing to read for a while
++  (let ((end (absolute seconds)))
++    (let loop ((early 0))
++      (if (wait-input port (- end (absolute 0)))
++          (and (eqv? again (read-some port 1))
++               (< early 5)
++               (loop (+ early 1)))
++          #t))))
++
++(define (no-room? port seconds) ;; there is no room to write for a while
++  (let ((end (absolute seconds)))
++    (let loop ()
++      (if (wait-output port (- end (absolute 0)))
++          (and (eqv? again (write-some port (u8vector 1)))
++               (loop))
++          #t))))
++
++(define (accept-waiting port)
++  (let ((fd (accept-socket (fd-of port))))
++    (if (and (< fd 0) (wait-input port 10))
++        (accept-waiting port)
++        fd)))
++
++(define (connect-waiting port) ;; => 0 or the error, or #f
++  (and (wait-output port 20)
++       (let ((err (socket-error (fd-of port))))
++         (if (and (= err 0) (not (connected? (fd-of port))))
++             (connect-waiting port)
++             err))))
 +
 +(define (write-all port vect)
 +  (let loop ((start 0))
@@ -1245,10 +1316,9 @@ index 00000000..3c56d79d
 +         (fd1 (new-socket))
 +         (s1 (open-raw fd1 inout)))
 +    (connect-socket fd1 (socket-port lfd))
-+    (check "wait for a connection to accept" (wait-input l 10))
-+    (check "wait for a connection to be established" (wait-output s1 10))
-+    (check "connected" (= 0 (socket-error fd1)))
-+    (let ((fd2 (accept-socket lfd)))
++    (let ((fd2 (accept-waiting l)))
++      (check "accept a connection" (>= fd2 0))
++      (check "connect" (eqv? 0 (connect-waiting s1)))
 +      (close-port l)
 +      (proc s1 (open-raw fd2 inout)))))
 +
@@ -1276,54 +1346,43 @@ index 00000000..3c56d79d
 +                         (set! count (+ count 1))
 +                         (thread-sleep! 0.01)
 +                         (loop))))))
-+         (ready #t)
++         (ok? #f)
 +         (cpu (cpu-time))
-+         (time (elapsed (lambda () (set! ready (wait-input r 0.5))))))
++         (time (elapsed (lambda () (set! ok? (no-input? r 0.5))))))
 +    (set! cpu (- (cpu-time) cpu))
 +    (set! stop #t)
-+    (is "timeout for input" (not ready))
++    (is "timeout for input" ok?)
 +    (is "duration of the timeout" (and (> time 0.45) (< time 5)))
 +    (is "other threads run during a wait" (> count 5))
 +    (is "no busy waiting for input" (< cpu 0.25))
 +    (thread-join! other))
-+
-+  (is "nothing to read" (eqv? again (read-some r 10)))
 +
 +  (is "expired timeout" (not (wait-input r 0)))
 +
 +  ;; later there is
 +
 +  (later 0.1 (write-some w (u8vector 1 2 3)))
-+  (is "input that comes later" (wait-input r 10))
++  (is "input that comes later" (equal? (read-waiting r 10) (u8vector 1 2 3)))
++  (is "no more input" (no-input? r 0.1))
++  (write-some w (u8vector 4 5))
++  (thread-sleep! 0.05)
++  (is "input that is there" (wait-input r 10))
 +  (is "still ready" (wait-input r 10))
-+  (is "the data" (equal? (read-some r 10) (u8vector 1 2 3)))
-+  (is "no more input" (not (wait-input r 0.05)))
++  (is "the data" (equal? (read-some r 10) (u8vector 4 5)))
 +
 +  ;; output
 +
 +  (is "room for output" (wait-output w 10))
 +
-+  (let ((total (fill w)))
++  (let ((total (fill w))
++        (cpu (cpu-time)))
 +    (is "some room" (> total 0))
-+    (is "timeout for output" (not (wait-output w 0.05)))
-+    (let ((cpu (cpu-time))
-+          (end (+ (time->seconds (current-time)) 0.5)))
-+      (let loop ()
-+        (if (and (< (time->seconds (current-time)) end)
-+                 (wait-output w (- end (time->seconds (current-time))))
-+                 (eqv? again (write-some w (u8vector 1))))
-+            (loop)))
-+      (is "no busy waiting for output" (< (- (cpu-time) cpu) 0.25)))
-+    (later 0.1 (drain r total))
-+    (let loop ((tries 0))
-+      (let ((ready (wait-output w 10)))
-+        (is "room for output later" ready)
-+        (if ready
-+            (let ((n (write-some w (u8vector 9))))
-+              (if (and (eqv? n again) (< tries 1000))
-+                  (loop (+ tries 1))
-+                  (is "output later" (eqv? n 1)))))))
-+    (is "the last byte" (equal? (read-waiting r 1) (u8vector 9))))
++    (is "timeout for output" (no-room? w 0.5))
++    (is "no busy waiting for output" (< (- (cpu-time) cpu) 0.25))
++    (let ((drained (later 0.1 (drain r total))))
++      (is "output later" (eqv? 1 (write-waiting w (u8vector 9))))
++      (thread-join! drained)
++      (is "the last byte" (equal? (read-waiting r 1) (u8vector 9)))))
 +
 +  ;; more than there is room for
 +
@@ -1341,7 +1400,9 @@ index 00000000..3c56d79d
 +          (let ((r (read-waiting r 50000)))
 +            (if (and (u8vector? r) (> (u8vector-length r) 0))
 +                (loop (+ i (u8vector-length r)) (cons r chunks))
-+                (is "a long transfer" #f)))
++                (begin
++                  (is "a long transfer" #f)
++                  (exit 1))))
 +          (is "the data of a long transfer"
 +              (equal? data (apply u8vector-append (reverse chunks))))))
 +    (thread-join! writer)))
@@ -1357,8 +1418,7 @@ index 00000000..3c56d79d
 +   ;; end of file
 +
 +   (later 0.1 (close-port w))
-+   (check "pipe: wait for the end of file" (wait-input r 10))
-+   (check "pipe: end of file" (equal? (read-some r 10) (u8vector)))
++   (check "pipe: end of file" (equal? (read-waiting r 10) (u8vector)))
 +   (check "pipe: closed for output" (not (fd-open? (fd-of w))))
 +   (check "pipe: open for input" (fd-open? (fd-of r)))
 +   (close-port r)
@@ -1369,12 +1429,7 @@ index 00000000..3c56d79d
 + (lambda (r w)
 +   (fill w)
 +   (later 0.1 (close-port r))
-+   (let loop ()
-+     (check "pipe: wait for output without a reader" (wait-output w 10))
-+     (let ((n (write-some w (u8vector 1))))
-+       (if (eqv? n again)
-+           (loop)
-+           (check "pipe: no reader" (< n 0)))))
++   (check "pipe: no reader" (eqv? -2 (write-waiting w (u8vector 1))))
 +   (close-port w)))
 +
 +(println "socket")
@@ -1387,33 +1442,32 @@ index 00000000..3c56d79d
 +   ;; wait on the same socket for input and output
 +
 +   (let* ((total (fill s1))
-+          (input-ready #f)
-+          (output-ready #f)
-+          (input (background (set! input-ready (wait-input s1 10))))
-+          (output (background (set! output-ready (wait-output s1 10)))))
++          (input-result #f)
++          (output-result #f)
++          (input (background (set! input-result (read-waiting s1 10))))
++          (output (background (set! output-result (write-waiting s1 (u8vector 8))))))
 +     (thread-sleep! 0.1)
-+     (check "socket: neither is ready" (not (or input-ready output-ready)))
++     (check "socket: neither is ready" (not (or input-result output-result)))
 +     (write-some s2 (u8vector 5))
 +     (thread-join! input)
-+     (check "socket: input is ready" input-ready)
++     (check "socket: input only" (equal? input-result (u8vector 5)))
 +     (thread-sleep! 0.1)
-+     (check "socket: output is not ready" (not output-ready))
++     (check "socket: still no output" (not output-result))
 +     (drain s2 total)
 +     (thread-join! output)
-+     (check "socket: output is ready" output-ready)
-+     (check "socket: the byte" (equal? (read-some s1 10) (u8vector 5))))
++     (check "socket: output" (eqv? output-result 1))
++     (check "socket: the last byte" (equal? (read-waiting s2 10) (u8vector 8))))
 +
 +   ;; The socket stays open until both directions are closed.
 +
 +   (close-input-port s1)
 +   (check "socket: open for output" (fd-open? (fd-of s1)))
 +   (write-some s1 (u8vector 6))
-+   (check "socket: input after the peer closed its input"
++   (check "socket: output after closing the input"
 +          (equal? (read-waiting s2 10) (u8vector 6)))
 +   (close-output-port s1)
 +   (check "socket: closed" (not (fd-open? (fd-of s1))))
-+   (check "socket: wait for the end of file" (wait-input s2 10))
-+   (check "socket: end of file" (equal? (read-some s2 10) (u8vector)))
++   (check "socket: end of file" (equal? (read-waiting s2 10) (u8vector)))
 +   (close-port s2)
 +   (check "socket: the other end is closed" (not (fd-open? (fd-of s2))))))
 +
@@ -1423,9 +1477,10 @@ index 00000000..3c56d79d
 + (lambda (s1 s2)
 +   (fill s1)
 +   (shutdown-output (fd-of s2))
-+   (check "socket: end of file with a full output" (wait-input s1 10))
++   (check "socket: end of file with a full output"
++          (equal? (read-waiting s1 10) (u8vector)))
 +   (let ((cpu (cpu-time)))
-+     (check "socket: full output after an end of file" (not (wait-output s1 0.5)))
++     (check "socket: full output after an end of file" (no-room? s1 0.5))
 +     (check "socket: no busy waiting after an end of file"
 +            (< (- (cpu-time) cpu) 0.25)))
 +   (close-port s1)
@@ -1439,8 +1494,8 @@ index 00000000..3c56d79d
 +       (s (open-raw fd inout)))
 +  (close-port (open-raw lfd in))
 +  (connect-socket fd port)
-+  (check "wait for a refused connection" (wait-output s 20))
-+  (check "refused connection" (not (= 0 (socket-error fd))))
++  (let ((err (connect-waiting s)))
++    (check "refused connection" (and err (not (= err 0)))))
 +  (close-port s))
 +
 +(println "many sockets")

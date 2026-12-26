@@ -21,7 +21,9 @@ fi
 ./configure "$@" > "$logs/configure.log" 2>&1 || { tail -40 "$logs/configure.log"; exit 1; }
 if [ "${UNDEF_CLOCK:-}" ]; then echo "#undef HAVE_CLOCK_GETTIME" >> include/config.h; fi
 make clean > /dev/null 2>&1
-time make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)" RC=: core > "$logs/build.log" 2>&1 || { tail -60 "$logs/build.log"; exit 1; }
+# The C files in the repository are older than the Scheme files, so build twice.
+m="make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu) RC=:"
+time (rm -rf boot gsc-boot; $m bootstrap ${BOOT:-} && $m bootclean && $m core) > "$logs/build.log" 2>&1 || { tail -60 "$logs/build.log" | cut -c1-300; exit 1; }
 grep -i -A6 'os_io\.[ch].*\(warning\|error\)' "$logs/build.log" | head -150
 failed=0
 t="timeout 300"; $t true || t=

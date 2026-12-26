@@ -44,7 +44,7 @@ jobs:
       - if: matrix.opts == 'gerbil'
         run: |
           export LIBS=-l:libwinpthread.a CFLAGS="-foptimize-sibling-calls -D___PASS_HOT_PS_IN_HOST_PROC_PARAMS"
-          ./run.sh ${{ matrix.where }} changed $GERBIL_OPTS
+          BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 ./run.sh ${{ matrix.where }} changed $GERBIL_OPTS
       - if: always()
         uses: actions/upload-artifact@v6
         with:
