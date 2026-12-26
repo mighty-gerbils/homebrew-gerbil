@@ -20,9 +20,6 @@ one of homebrew-core instead, which may be a release behind.
 
 ## With your OpenSSL, or with ours
 
-*Until v0.19 is released, `gerbil-scheme` is v0.18.1 and `gerbil-scheme-with-ssl`
-doesn't exist yet. Both kinds are there as [staging](#staging) packages.*
-
 There are two packages for a Mac, and you can have one of them at a time:
 
 - `gerbil-scheme` uses the OpenSSL of Homebrew, `openssl@4`. Homebrew installs
