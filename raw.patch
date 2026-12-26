@@ -801,10 +801,10 @@ index f9631ee8..29855365 100644
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
-index 00000000..7c8afa9a
+index 00000000..bef59672
 --- /dev/null
 +++ b/tests/raw-devices.scm
-@@ -0,0 +1,775 @@
+@@ -0,0 +1,781 @@
 +;;; Waiting for input and output on raw devices, which are opened from
 +;;; a file descriptor.  The program does the I/O itself.
 +
@@ -1057,7 +1057,13 @@ index 00000000..7c8afa9a
 +  SOCK s = socket (AF_INET, SOCK_STREAM, 0);
 +  int fd = FD_FROM_SOCK(s);
 +  if (fd >= 0)
-+    nonblocking (s);
++    {
++      /* With a fixed size, a full buffer doesn't get larger later. */
++      int size = 65536;
++      setsockopt (s, SOL_SOCKET, SO_SNDBUF, (char*)&size, sizeof (size));
++      setsockopt (s, SOL_SOCKET, SO_RCVBUF, (char*)&size, sizeof (size));
++      nonblocking (s);
++    }
 +  return fd;
 +}
 +

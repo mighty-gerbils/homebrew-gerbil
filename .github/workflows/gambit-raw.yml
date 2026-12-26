@@ -44,11 +44,20 @@ jobs:
       - if: matrix.opts == 'gerbil'
         run: |
           export LIBS=-l:libwinpthread.a CFLAGS="-foptimize-sibling-calls -D___PASS_HOT_PS_IN_HOST_PROC_PARAMS"
+          echo BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 >> "$(cygpath -u "$GITHUB_ENV")"
           BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 ./run.sh ${{ matrix.where }} changed $GERBIL_OPTS
       - if: always()
         uses: actions/upload-artifact@v6
         with:
           name: logs-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}
+          path: logs
+          retention-days: 14
+      - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
+        run: ./others.sh
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: others-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}
           path: logs
           retention-days: 14
 
@@ -80,6 +89,14 @@ jobs:
           name: logs-msvc-${{ matrix.where }}
           path: logs
           retention-days: 14
+      - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
+        run: ./others.sh
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: others-msvc-${{ matrix.where }}
+          path: logs
+          retention-days: 14
 
   unix:
     name: ${{ matrix.os }}, ${{ matrix.tree }}
@@ -97,5 +114,13 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: logs-${{ matrix.os }}-${{ matrix.tree }}
+          path: logs
+          retention-days: 14
+      - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
+        run: ./others.sh
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: others-${{ matrix.os }}-${{ matrix.tree }}
           path: logs
           retention-days: 14
