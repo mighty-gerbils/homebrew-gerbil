@@ -38,7 +38,6 @@ int main ()
   info ("empty"); put (100000); info ("after"); put (60000); info ("after"); put (10000); info ("after"); put (5000); info ("after");
   ReadFile (r, buf, sizeof buf, &n, NULL); printf ("read %lu\n", n); info ("empty again");
   t = CreateThread (NULL, 0, reader, (LPVOID)4096, 0, NULL); Sleep (200); info ("a read of 4096 is pending"); put (10); WaitForSingleObject (t, INFINITE);
-  ReadFile (r, buf, 0, &n, NULL);
   t = CreateThread (NULL, 0, reader, (LPVOID)65536, 0, NULL); Sleep (200); info ("a read of 65536 is pending"); put (70000); put (10); WaitForSingleObject (t, INFINITE);
   _close (f[0]); info ("the reader is closed"); put (10);
   WSAStartup (MAKEWORD(2,2), &d);

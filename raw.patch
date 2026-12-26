@@ -833,10 +833,10 @@ index f9631ee8..29855365 100644
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
-index 00000000..6bb8445e
+index 00000000..902f3127
 --- /dev/null
 +++ b/tests/raw-devices.scm
-@@ -0,0 +1,824 @@
+@@ -0,0 +1,844 @@
 +;;; Waiting for input and output on raw devices, which are opened from
 +;;; a file descriptor.  The program does the I/O itself.
 +
@@ -1121,14 +1121,21 @@ index 00000000..6bb8445e
 +  return fd;
 +}
 +
-+static int listen_socket ()
++static int bind_socket ()
 +{
 +  struct sockaddr_in addr;
 +  int fd = new_socket ();
 +  local_address (&addr, 0);
 +  if (fd < 0 ||
-+      bind (SOCK_FROM_FD(fd), (struct sockaddr*)&addr, sizeof (addr)) != 0 ||
-+      listen (SOCK_FROM_FD(fd), 128) != 0)
++      bind (SOCK_FROM_FD(fd), (struct sockaddr*)&addr, sizeof (addr)) != 0)
++    return -1;
++  return fd;
++}
++
++static int listen_socket ()
++{
++  int fd = bind_socket ();
++  if (fd < 0 || listen (SOCK_FROM_FD(fd), 128) != 0)
 +    return -1;
 +  return fd;
 +}
@@ -1191,6 +1198,7 @@ index 00000000..6bb8445e
 +(define open-console  (c-lambda () int "open_console"))
 +(define type-key      (c-lambda (int int bool) void "type_key"))
 +(define new-socket    (c-lambda () int "new_socket"))
++(define bind-socket   (c-lambda () int "bind_socket"))
 +(define listen-socket (c-lambda () int "listen_socket"))
 +(define accept-socket (c-lambda (int) int "accept_socket"))
 +(define socket-port   (c-lambda (int) int "socket_port"))
@@ -1513,22 +1521,30 @@ index 00000000..6bb8445e
 +
 +   ;; wait on the same socket for input and output
 +
-+   (let* ((total (fill s1))
-+          (input-result #f)
-+          (output-result #f)
-+          (input (background (set! input-result (read-waiting s1 10))))
-+          (output (background (set! output-result (write-waiting s1 (u8vector 8))))))
-+     (thread-sleep! 0.1)
-+     (check "socket: neither is ready" (not (or input-result output-result)))
-+     (write-some s2 (u8vector 5))
-+     (thread-join! input)
-+     (check "socket: input only" (equal? input-result (u8vector 5)))
-+     (thread-sleep! 0.1)
-+     (check "socket: still no output" (not output-result))
-+     (drain s2 total)
-+     (thread-join! output)
-+     (check "socket: output" (eqv? output-result 1))
-+     (check "socket: the last byte" (equal? (read-waiting s2 10) (u8vector 8))))
++   ;; A full TCP connection can accept a few more bytes at any time, so
++   ;; it is tried again when the output was possible after all.
++
++   (let try ((n 1))
++     (let* ((total (fill s1))
++            (input-result #f)
++            (output-result #f)
++            (input (background (set! input-result (read-waiting s1 10))))
++            (output (background (set! output-result (write-waiting s1 (u8vector 8))))))
++       (thread-sleep! 0.1)
++       (check "socket: no input" (not input-result))
++       (write-some s2 (u8vector 5))
++       (thread-join! input)
++       (check "socket: input only" (equal? input-result (u8vector 5)))
++       (thread-sleep! 0.1)
++       (let ((early? output-result))
++         (drain s2 total)
++         (thread-join! output)
++         (check "socket: output" (eqv? output-result 1))
++         (check "socket: the last byte" (equal? (read-waiting s2 10) (u8vector 8)))
++         (if early?
++             (if (< n 10)
++                 (try (+ n 1))
++                 (check "socket: no output while it is full" #f))))))
 +
 +   ;; The socket stays open until both directions are closed.
 +
@@ -1570,15 +1586,19 @@ index 00000000..6bb8445e
 +
 +(println "refused connection")
 +
-+(let* ((lfd (listen-socket))
-+       (port (socket-port lfd))
++;; Nothing listens on the port, and it stays in use so that nothing else
++;; can get it.
++
++(let* ((bound-fd (bind-socket))
++       (bound (open-raw bound-fd in))
 +       (fd (new-socket))
 +       (s (open-raw fd inout)))
-+  (close-port (open-raw lfd in))
-+  (connect-socket fd port)
++  (connect-socket fd (socket-port bound-fd))
 +  (let ((err (connect-waiting s)))
-+    (check "refused connection" (and err (not (= err 0)))))
-+  (close-port s))
++    (check (string-append "refused connection: " (object->string err))
++           (and err (not (= err 0)))))
++  (close-port s)
++  (close-port bound))
 +
 +(println "many sockets")
 +

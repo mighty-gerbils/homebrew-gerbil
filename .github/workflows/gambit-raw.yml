@@ -24,6 +24,7 @@ jobs:
       matrix:
         include:
           - { name: "UCRT64, fork", system: UCRT64, where: fork, opts: ci }
+          - { name: "UCRT64, fork, base", system: UCRT64, where: fork, opts: ci, tree: base }
           - { name: "UCRT64, fork, as Gerbil", system: UCRT64, where: fork, opts: gerbil }
           - { name: "UCRT64, upstream", system: UCRT64, where: upstream, opts: ci }
           - { name: "MINGW64 (msvcrt), upstream", system: MINGW64, where: upstream, opts: ci }
@@ -41,8 +42,9 @@ jobs:
           pacboy: gcc:p
       - run: gcc -o probe.exe probe.c -lws2_32 && ./probe.exe
         timeout-minutes: 2
+        continue-on-error: true
       - if: matrix.opts == 'ci'
-        run: UNDEF_CLOCK=1 ./run.sh ${{ matrix.where }} changed $CI_OPTS
+        run: UNDEF_CLOCK=1 ./run.sh ${{ matrix.where }} ${{ matrix.tree || 'changed' }} $CI_OPTS
         timeout-minutes: 12
       - if: matrix.opts == 'gerbil'
         timeout-minutes: 40
@@ -53,7 +55,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: logs-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}
+          name: logs-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}${{ matrix.tree }}
           path: logs
           retention-days: 14
       - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
@@ -61,18 +63,21 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: others-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}
+          name: others-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}${{ matrix.tree }}
           path: logs
           retention-days: 14
 
   msvc:
-    name: Microsoft's compiler, ${{ matrix.where }}
+    name: Microsoft's compiler, ${{ matrix.where }}, ${{ matrix.tree }}
     runs-on: windows-2025
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         where: [fork, upstream]
+        tree: [changed]
+        include:
+          - { where: fork, tree: base }
     defaults:
       run:
         shell: msys2 {0}
@@ -86,12 +91,12 @@ jobs:
           msystem: MSYS
           path-type: inherit
           install: git make diffutils patch tar
-      - run: ./run.sh ${{ matrix.where }} changed ${CI_OPTS//-O0/-Od} CC=cl
+      - run: ./run.sh ${{ matrix.where }} ${{ matrix.tree }} ${CI_OPTS//-O0/-Od} CC=cl
         timeout-minutes: 12
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: logs-msvc-${{ matrix.where }}
+          name: logs-msvc-${{ matrix.where }}-${{ matrix.tree }}
           path: logs
           retention-days: 14
       - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
@@ -99,7 +104,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: others-msvc-${{ matrix.where }}
+          name: others-msvc-${{ matrix.where }}-${{ matrix.tree }}
           path: logs
           retention-days: 14
 

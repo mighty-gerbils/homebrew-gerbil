@@ -31,6 +31,8 @@ if [ "${BOOT:-}" ]; then # as Gerbil's build.sh
 fi
 build core $m core
 grep -i -A6 'os_io\.[ch].*\(warning\|error\)' "$logs"/*.log | head -150
+# Without the change there are no raw devices on Windows.
+if [ $tree = base ] && command -v taskkill > /dev/null; then exit 0; fi
 failed=0
 # A native Windows program doesn't end with the timeout command, and it keeps a pipe open.
 for i in 1 2 3 4 5; do
