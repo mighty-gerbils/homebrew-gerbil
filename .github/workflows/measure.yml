@@ -14,7 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        entries: [32, 192]
+        entries: [192]
+        sampled: [true, false]
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     timeout-minutes: 350
@@ -24,12 +25,18 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
             libsqlite3-dev libssl-dev make pkg-config procps python3 zlib1g-dev
           git clone --branch expander-postpone-bodies https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git config user.name check
+          git config user.email check@localhost
+          git merge -q -m merge origin/interface-code-size
+          git log --oneline -3
           git clone --branch "$GITHUB_REF_NAME" https://github.com/mighty-gerbils/homebrew-gerbil.git /var/tmp/tools
       - working-directory: /var/tmp/gerbil
         run: |
           ./configure --prefix=/var/tmp/prefix --enable-march= --enable-c-entries=${{ matrix.entries }}
           make -j4 boot; make -j4 stage0; make -j4 stage1
       - working-directory: /var/tmp/gerbil
+        if: matrix.sampled
         run: |
           for t in gxc gsc; do
               printf '#!/bin/sh\nexec python3 /var/tmp/tools/measure/peak.py %s /var/tmp/gerbil/build/bin/%s "$@"\n' $t $t > /var/tmp/$t
@@ -40,7 +47,22 @@ jobs:
           GERBIL_GXC=/var/tmp/gxc GERBIL_BUILD_CORES=4 make stdlib > /tmp/log 2>&1 || { tail -60 /tmp/log; exit 1; }
           wc -l /tmp/jobs.tsv; cut -f1 /tmp/jobs.tsv | sort | uniq -c; sort -k3 -n /tmp/jobs.tsv | tail -20
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: matrix.sampled
         with:
           name: jobs-${{ matrix.entries }}
           path: /tmp/jobs.tsv
+      - name: Without sampling
+        if: ${{ !matrix.sampled }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          start=$(date +%s)
+          GERBIL_BUILD_VERBOSE=1 GERBIL_BUILD_CORES=4 make stdlib > /tmp/log 2>&1 || { tail -60 /tmp/log; exit 1; }
+          echo "RESULT stdlib seconds=$(($(date +%s)-start))"
+          make -j4 > /tmp/log 2>&1 || { tail -60 /tmp/log; exit 1; }
+      - name: Tests
+        if: ${{ !matrix.sampled }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./build.sh test std/make-test.ss
+          ./build.sh test gerbil/test/...
+          ./build.sh test std/text/parsec/...
