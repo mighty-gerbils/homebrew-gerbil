@@ -1,0 +1,94 @@
+# Gerbil's build with a change of Gambit (gambit/*.patch), before it goes anywhere
+name: check
+on:
+  push:
+    branches: ["check/gambit-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  PREPARE: |
+    git clone --branch expander-postpone-bodies https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+    cd /var/tmp/gerbil
+    git config --global user.name check
+    git config --global user.email check@localhost
+    git merge -q -m merge origin/make-memory-budget
+    git submodule update --init
+    git -C src/gambit am "$GITHUB_WORKSPACE"/gambit/top-cte-macros.patch
+    git -C src/gambit log --oneline -2
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 3
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make nodejs pkg-config procps time zlib1g-dev
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v4
+      - run: eval "$PREPARE"
+      - working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --enable-targets=js --with-gambit="$(git -C src/gambit rev-parse HEAD)"
+          git -C src/gambit log --oneline -1
+          make -j3
+      - name: Gambit's test of the change
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil/src/gambit/tests/unit-tests/14-control
+        run: ../../../gsi/gsi -:=../../.. define_macro.scm
+      - name: Memory of the discovery
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil/src/std
+        run: |
+          find . -name '*.ss' ! -name '*-test.ss' ! -name 'build*' ! -path '*test-support*' | sed 's|^\./|'"$PWD"'/|' | sort > /tmp/files
+          ../../run.sh /usr/bin/time -v gxc -deps -o /tmp/graph $(cat /tmp/files) 2>&1 | grep 'Maximum\|Elapsed\|Exit' | sed 's/^/RESULT /' || true
+      - name: JavaScript
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          mkdir /tmp/js; echo '(import :std/iter) (export main) (def (main) (for (x (in-range 3)) (displayln "js " x)))' > /tmp/js/hello.ss
+          ./run.sh gxc -target js -exe -o /tmp/js/hello.js /tmp/js/hello.ss
+          node /tmp/js/hello.js
+      - name: Test the compiler and std/make
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./build.sh test std/make-test.ss
+          ./build.sh test gerbil/test/...
+  # Discovery and the whole stdlib in 4.5 GB, without swap
+  small:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          eval "$PREPARE"
+          printf '%s\n' 'FROM docker.io/library/ubuntu:26.04' \
+            'RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev && git config --system --add safe.directory "*"' |
+              sudo podman build -t build -
+      - run: |
+          sudo podman run --rm -v /var/tmp/gerbil:/var/tmp/gerbil -w /var/tmp/gerbil build sh -ec '
+            ./configure --prefix=/var/tmp/prefix --enable-march= --enable-c-entries=32 --with-gambit="$(git -C src/gambit rev-parse HEAD)"
+            GERBIL_BUILD_CORES=4 make -j4 boot; GERBIL_BUILD_CORES=4 make -j4 stage0; GERBIL_BUILD_CORES=4 make -j4 stage1'
+      - name: stdlib
+        run: |
+          cat > /var/tmp/gerbil/limited.sh <<'S'
+          start=$(date +%s); r=0
+          (while sleep 0.5; do awk '$1 == "anon" { print $2 }' /sys/fs/cgroup/memory.stat; done > /tmp/anon) &
+          GERBIL_BUILD_VERBOSE=1 GERBIL_BUILD_CORES=4 make stdlib > /tmp/log 2>&1 || r=$?
+          grep '^\.\.\. dependency\|^\.\.\. memory' /tmp/log || true
+          echo "RESULT exit=$r seconds=$(($(date +%s)-start)) peak-MB=$(($(sort -n /tmp/anon | tail -1)/1048576)) $(grep oom_kill /sys/fs/cgroup/memory.events | tr '\n' ' ')"
+          tail -40 /tmp/log | cut -c1-300
+          exit $r
+          S
+          sudo podman run --rm --memory=4608m --memory-swap=4608m -v /var/tmp/gerbil:/var/tmp/gerbil -w /var/tmp/gerbil build bash limited.sh
