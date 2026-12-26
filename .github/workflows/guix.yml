@@ -31,7 +31,7 @@ jobs:
         if: matrix.guix == 'newest'
         run: |
           cd "$RUNNER_TEMP/gerbil/dist/container/guix"
-          docker build -t guix .
+          docker build -f Containerfile -t guix .
           mkdir "$RUNNER_TEMP/w"
           cat > "$RUNNER_TEMP/w/channels.scm" <<'END'
           (cons (channel (name 'gerbil)
