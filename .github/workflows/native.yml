@@ -191,7 +191,9 @@ jobs:
           ./clean-test.ps1 -Root (Get-ChildItem 'C:\Some Folder' -Directory).FullName -Sums (Get-ChildItem C:\download\*.sha256).FullName -Gcc $gcc
 
   # The same commits, and the commit below them, must do the same on Unix.
+  # After Windows, as it is the one that fails.
   unix:
+    needs: clean
     name: ${{ matrix.os }}, ${{ matrix.tree }}
     strategy:
       fail-fast: false

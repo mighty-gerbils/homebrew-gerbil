@@ -8,10 +8,10 @@ the bootstrap shim. The tools are a small launcher for gerbil.exe instead of sym
 links. Gambit finds its files from the place of the program.
 ---
  configure             | 16 ++++++++++-
- src/build.sh          | 58 ++++++++++++++++++++++++++++++--------
+ src/build.sh          | 59 +++++++++++++++++++++++++++++++--------
  src/gerbil/boot-gxi.c | 17 +++++++++++
  src/gerbil/launcher.c | 65 +++++++++++++++++++++++++++++++++++++++++++
- 4 files changed, 143 insertions(+), 13 deletions(-)
+ 4 files changed, 144 insertions(+), 13 deletions(-)
  create mode 100644 src/gerbil/launcher.c
 
 diff --git a/configure b/configure
@@ -49,7 +49,7 @@ index 5c781cbe1..75134c616 100755
  case $(uname -sm) in
      "Linux x86_64") c_entries=auto ;;
 diff --git a/src/build.sh b/src/build.sh
-index da47978da..aad36ed23 100755
+index da47978da..1d71a9596 100755
 --- a/src/build.sh
 +++ b/src/build.sh
 @@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
@@ -94,7 +94,7 @@ index da47978da..aad36ed23 100755
  export PATH
  
  # required when --enable-shared
-@@ -129,8 +143,13 @@ build_gambit() {
+@@ -129,8 +143,14 @@ build_gambit() {
      make -j1 deselect-gen-for-commit) || die
  
    feedback_mid "Installing Gambit to ${GERBIL_BUILD_PREFIX}"
@@ -103,14 +103,15 @@ index da47978da..aad36ed23 100755
 +  cp -v gambit/gsi/gsi${exe} "${GERBIL_STAGE0}/bin"
 +  cp -v gambit/gsc/gsc${exe} gambit/bin/gambuild-C${bat} "${GERBIL_BUILD_PREFIX}/bin"
 +  if [ "${windows}" = t ]; then
-+    # It ends with "exit /b 0", even when the C compiler failed.
-+    sed -i '$s|exit /b 0|exit /b %_errorlevel%|' "${GERBIL_BUILD_PREFIX}/bin/gambuild-C.bat" || die
++    # It ends with "exit /b 0", even when the C compiler failed. With -b, sed keeps the
++    # line ends, which cmd needs.
++    sed -b -i '$s|exit /b 0|exit /b %_errorlevel%|' "${GERBIL_BUILD_PREFIX}/bin/gambuild-C.bat" || die
 +    tail -n 1 "${GERBIL_BUILD_PREFIX}/bin/gambuild-C.bat" | grep -q _errorlevel || die
 +  fi
    cp -v gambit/include/gambit.h gambit/include/gambit-not*.h "${GERBIL_BUILD_PREFIX}/include"
    cp -v gambit/lib/*\#.scm "${GERBIL_BUILD_PREFIX}/lib"
    cp -v gambit/lib/_define-syntax.scm "${GERBIL_BUILD_PREFIX}/lib"
-@@ -149,7 +168,7 @@ build_gambit() {
+@@ -149,7 +169,7 @@ build_gambit() {
    if grep -q '^BUILD_TARGETS = .*js' gambit/lib/makefile; then
        (cd gambit/lib && make _gambit.js) || die
        cp -v gambit/lib/_gambit.js "${GERBIL_BUILD_PREFIX}/lib"
@@ -119,7 +120,7 @@ index da47978da..aad36ed23 100755
    fi
  }
  
-@@ -163,7 +182,7 @@ finalize_stage0 () {
+@@ -163,7 +183,7 @@ finalize_stage0 () {
    local target_bin="${2}"
    cp -v gerbil/boot/*.scm \
       "${target_lib}"
@@ -128,7 +129,7 @@ index da47978da..aad36ed23 100755
       "${target_bin}"
  }
  
-@@ -173,24 +192,39 @@ clean_stage0() {
+@@ -173,24 +193,39 @@ clean_stage0() {
    rm -rf "${GERBIL_STAGE0}"
  }
  
@@ -172,7 +173,7 @@ index da47978da..aad36ed23 100755
             -dM -E -x c /dev/null 2>/dev/null | grep -q '^#define __x86_64__ '; then
          export CORCXXFLAGS_GAMBUILD="$flags -mno-vzeroupper"
        fi
-@@ -341,7 +375,7 @@ link_tools () {
+@@ -341,7 +376,7 @@ link_tools () {
        # Test modules are run by gxtest, not installed as commands.
        case "${tool}" in *-test.ss) continue ;; esac
        toolname=$(basename "${tool}" .ss)

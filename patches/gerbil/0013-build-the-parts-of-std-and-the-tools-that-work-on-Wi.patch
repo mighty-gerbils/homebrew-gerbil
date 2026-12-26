@@ -14,10 +14,10 @@ there is no gxpkg, gxtest, gxensemble, gxhttpd or gxtags yet, and no libgerbil o
  create mode 100644 src/std/build-windows.ss
 
 diff --git a/src/build.sh b/src/build.sh
-index aad36ed23..a2c52833a 100755
+index 1d71a9596..b055f8b64 100755
 --- a/src/build.sh
 +++ b/src/build.sh
-@@ -364,6 +364,12 @@ build_srfi() {
+@@ -365,6 +365,12 @@ build_srfi() {
  build_tools () {
    feedback_low "Building gerbil tools"
    (cd tools && gxi ./build.ss) || die
@@ -30,7 +30,7 @@ index aad36ed23..a2c52833a 100755
    ${CC:-cc} -std=c11 -O2 -Wall -Wextra tools/gxexec.c -o "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" || die
    mv -f "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" "${GERBIL_BUILD_PREFIX}/bin/gxexec" || die
    link_tools
-@@ -423,8 +429,10 @@ build_gerbil() {
+@@ -424,8 +430,10 @@ build_gerbil() {
    build_stage0     || die
    build_stage1     || die
    build_stdlib     || die
