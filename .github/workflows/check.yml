@@ -1,0 +1,53 @@
+# Run the Homebrew commands of the installation guide (gerbil PR #1759,
+# src/guide/README.md, "### Homebrew") verbatim, as a user would: no env
+# tweaks, no `brew trust`, then a smoke test.
+name: check
+on:
+  push:
+    branches:
+      - "check/brew-docs-1759"
+permissions:
+  contents: read
+jobs:
+  docs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: brew on PATH (Linuxbrew is preinstalled but not on PATH)
+        shell: bash
+        run: |
+          [ -x /home/linuxbrew/.linuxbrew/bin/brew ] && echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH" || true
+      - name: brew config
+        shell: bash
+        run: brew --version; uname -a
+      - name: documented commands
+        id: docs
+        shell: bash -xeuo pipefail {0}
+        run: |
+          time brew tap mighty-gerbils/gerbil https://git.cons.io/mighty-gerbils/homebrew-gerbil
+          time brew install mighty-gerbils/gerbil/gerbil-scheme
+      - name: poured from bottle?
+        shell: bash -xo pipefail {0}
+        run: brew info --json=v2 mighty-gerbils/gerbil/gerbil-scheme | jq '.formulae[0].installed'
+      - name: smoke test
+        shell: bash -xeuo pipefail {0}
+        run: |
+          which gxi gerbil gxc
+          test "$(gxi -e '(displayln (+ 1 2))')" = 3
+          gerbil version
+          mkdir "$RUNNER_TEMP/t"; cd "$RUNNER_TEMP/t"
+          printf '%s\n' '(export main)' '(def (main . args) (displayln "hello, world"))' > hello.ss
+          gxc -exe -o hello hello.ss
+          test "$(./hello)" = "hello, world"
+          echo SMOKE-OK
+      - name: diagnose after failure (brew trust, verbose)
+        if: failure() && steps.docs.outcome == 'failure'
+        shell: bash -xo pipefail {0}
+        run: |
+          brew tap
+          brew trust --formula mighty-gerbils/gerbil/gerbil-scheme || true
+          brew install --verbose mighty-gerbils/gerbil/gerbil-scheme && gerbil version
