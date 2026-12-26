@@ -1,0 +1,535 @@
+From deb037f0e6e8b23068ae76a98ec6b464955c6a82 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:48:46 -0700
+Subject: [PATCH 2/5] protobuf: read the options, names and empty statements of
+ real schemas
+
+The parser rejected statements that protoc accepts, as LiveKit's schemas
+showed. It now reads, and the expander ignores:
+- custom options, (logger.name) = "x" and (a.b).c, with an option value
+  that is an identifier, a float or a message literal { ... };
+- options on oneof fields, options in a oneof, in an rpc's body and on an
+  extension range, and reserved in an enum;
+- an empty statement, a stray ;, at top level and in any body;
+- extend in a message.
+Identifiers can start with _, and a type name with a dot: .package.Type is
+fully qualified, and a name qualified with the module's own package refers
+to the module's type. A message option no longer reads as a field when its
+value is a number, and a nested message's options no longer fail when the
+enclosing message has nested types.
+---
+ src/std/encoding/protobuf.md               |  9 +--
+ src/std/encoding/protobuf/grammar-test.ss  | 41 +++++++++++
+ src/std/encoding/protobuf/grammar.md       |  6 ++
+ src/std/encoding/protobuf/grammar.ss       | 80 +++++++++++++++++-----
+ src/std/encoding/protobuf/lang-test.ss     | 13 +++-
+ src/std/encoding/protobuf/lang.ss          | 76 +++++++++++++++++---
+ src/std/encoding/protobuf/macros.md        | 11 +++
+ src/std/encoding/protobuf/macros.ss        | 10 +++
+ src/std/encoding/protobuf/parse-test.proto | 41 +++++++++++
+ 9 files changed, 256 insertions(+), 31 deletions(-)
+ create mode 100644 src/std/encoding/protobuf/grammar-test.ss
+ create mode 100644 src/std/encoding/protobuf/parse-test.proto
+
+diff --git a/src/std/encoding/protobuf.md b/src/std/encoding/protobuf.md
+index 821bbfea2..6f615f855 100644
+--- a/src/std/encoding/protobuf.md
++++ b/src/std/encoding/protobuf.md
+@@ -97,10 +97,11 @@ This will expand to roughly the following code:
+ 
+ - Fields are serialized in declaration order.
+ - Unknown fields are ignored in deserialization.
+-- The parser does not accept empty statements from stray semicolons.
+-  That's more of a metalinguistic statement than a bug though, it would be easy to modify the
+-  parser to accept them.
+-- `service`, `extend`, and `option` declarations are parsed but ignored by the expander.
++- Options are read, with custom options such as `[(logger.name) = "x"]` and
++  values that are identifiers, floats or message literals (`{ a: 1 }`), and
++  ignored by the expander, but for `packed` on a field.
++- `service` and `extend` declarations are parsed but ignored by the expander.
++- A type name with a leading dot, `.package.Type`, is fully qualified.
+ - `group` declarations are not accepted by the parser; I don't understand how groups work,
+   as they are not really documented other than being deprecated.
+ 
+diff --git a/src/std/encoding/protobuf/grammar-test.ss b/src/std/encoding/protobuf/grammar-test.ss
+new file mode 100644
+index 000000000..4a8471445
+--- /dev/null
++++ b/src/std/encoding/protobuf/grammar-test.ss
+@@ -0,0 +1,41 @@
++;;; © Gerbil contributors
++;;; :std/encoding/protobuf/grammar unit-tests
++
++(import :std/test
++        :std/text/parser/base
++        ./grammar)
++(export grammar-test)
++
++(def (parse str)
++  (token-e (parse-protobuf str lex-protobuf (lambda (e loc) e))))
++
++(def grammar-test
++  (test-suite "test :std/encoding/protobuf/grammar"
++    (test-case "custom, identifier, float and aggregate option values"
++      (check (parse "option (a.b).c = { x: 1 y { z: [1, 2] } };")
++             => '(begin-protobuf #f (option ((a.b) .c) aggregate)))
++      (check (parse "option (.a) = .5; option b = inf; option c = -1e3;")
++             => '(begin-protobuf #f (option (.a) .5) (option b inf) (option c -1000.)))
++      (check (parse "message A { int32 x = 1 [default = -1.5e3, ctype = CORD, (l.n) = \"x\"]; }")
++             => '(begin-protobuf #f (message A (field #f int32 x 1 ((default . -1500.)
++                                                                    (ctype . CORD)
++                                                                    ((l.n) . "x")))))))
++
++    (test-case "options on oneof fields, enum values, extension ranges and rpcs"
++      (check (parse "message A { oneof o { option (p) = 1; string s = 1 [deprecated = true]; } }")
++             => '(begin-protobuf #f (message A (oneof o (option (p) 1) (field string s 1)))))
++      (check (parse "enum E { reserved 2; A = 0 [(v) = { a: 1 }]; }")
++             => '(begin-protobuf #f (enum E (reserved 2) (field A 0 (((v) . aggregate))))))
++      (check (parse "message A { extensions 10 to max [declaration = { number: 10 }]; }")
++             => '(begin-protobuf #f (message A (extensions (10 . max)))))
++      (check (parse "service S { rpc M (A) returns (B) { option (h) = { get: \"/\" }; } }")
++             => '(begin-protobuf #f (service S (rpc M (#f A) (#f B))))))
++
++    (test-case "fully qualified names and identifiers starting with _"
++      (check (parse "message _A { .p.B _b = 1; map<string, .p.C> _c = 2; }")
++             => '(begin-protobuf #f (message _A (field #f .p.B _b 1 #f) (map string .p.C _c 2 #f)))))
++
++    (test-case "empty statements"
++      (check (parse "syntax = \"proto3\"; ; message A { ; int32 a = 1; ; }; enum E { A = 0; ; }")
++             => '(begin-protobuf proto3 |;| (message A |;| (field #f int32 a 1 #f) |;|) |;|
++                                 (enum E (field A 0 #f) |;|))))))
+diff --git a/src/std/encoding/protobuf/grammar.md b/src/std/encoding/protobuf/grammar.md
+index 81e7c03d1..eccb7b76a 100644
+--- a/src/std/encoding/protobuf/grammar.md
++++ b/src/std/encoding/protobuf/grammar.md
+@@ -54,3 +54,9 @@ with [`raise-parse-error`](../../text/parser/base.md#raise-parse-error), reporti
+ (token-e (parse-protobuf "syntax = \"proto3\"; package foo;"
+                          lex-protobuf (lambda (e loc) e)))  ; => (begin-protobuf proto3 (package foo))
+ ```
++
++An option value can be a string, a number, a boolean, an identifier or a
++message literal, which reads as the symbol `aggregate`. An option name can be
++a custom option, `(my.option).field`, read as a list. An empty statement, a
++stray `;`, reads as `|;|`. Identifiers can start with `_`, and a type name
++with a dot: `.package.Type`.
+diff --git a/src/std/encoding/protobuf/grammar.ss b/src/std/encoding/protobuf/grammar.ss
+index 3f5d353a6..c2aa0cfc1 100644
+--- a/src/std/encoding/protobuf/grammar.ss
++++ b/src/std/encoding/protobuf/grammar.ss
+@@ -12,6 +12,9 @@ TopStatement <- Import
+              |  Package
+              |  Option
+              |  TopDefinition
++             |  EmptyStatement
++
++EmptyStatement <- ';'
+ 
+ Import <- 'import' (ImportOption $1)? (String $2) ';'
+        => ['@import $1 $2]
+@@ -25,12 +28,14 @@ Package <- 'package' (Ident $1) ';'
+ Option <- 'option' (OptionName $1) '=' (Constant $2) ';'
+        => ['option $1 $2]
+ 
+-OptionName <- Ident
+-           |  '(' (Ident $1) ')' (OptionNameTail $2)?
+-           => [$1 $2]
++OptionName <- (OptionNamePart $1) (OptionNamePart $2)*
++           => (if (null? $2) $1 [$1 $2 ...])
+ 
+-OptionNameTail <- '.' (Ident $1)
+-               => $1
++OptionNamePart <- Ident
++               |  '(' (Ident $1) ')'
++               => [$1]
++               |  '.' '(' (Ident $1) ')'
++               => [$1]
+ 
+ TopDefinition <- Message
+               |  Enum
+@@ -40,14 +45,16 @@ TopDefinition <- Message
+ Message <- 'message' (Ident $1) '{' (MessageBody $2)* '}'
+         => ['message $1 $2 ...]
+ 
+-MessageBody <- MessageField
++MessageBody <- Option
++            |  Message
++            |  Enum
++            |  Extend
+             |  OneOf
+             |  Map
+-            |  Enum
+-            |  Option
+-            |  Message
+             |  Extensions
+             |  Reserved
++            |  EmptyStatement
++            |  MessageField
+ 
+ MessageField <- (MessageFieldLabel $1)? (Ident $2) (Ident $3) '=' (Int $4) (FieldOptions $5)? ';'
+              => ['field $1 $2 $3 $4 $5]
+@@ -59,22 +66,26 @@ MessageFieldLabel <- 'required'
+ FieldOptions <- '[' (FieldOptionSet $1) (FieldOptionRest $2)? ']'
+              => (cons $1 (or $2 []))
+ 
+-FieldOptionSet <- (Ident $1) '=' (Constant $2)
++FieldOptionSet <- (OptionName $1) '=' (Constant $2)
+                => (cons $1 $2)
+ 
+ FieldOptionRest <- ',' (FieldOptionSet $1) (FieldOptionRest $2)?
+                 => (cons $1 (or $2 []))
+ 
+-OneOf <- 'oneof' (Ident $1) '{' (OneOfField $2)* '}'
++OneOf <- 'oneof' (Ident $1) '{' (OneOfBody $2)* '}'
+       => ['oneof $1 $2 ...]
+ 
+-OneOfField <- (Ident $1) (Ident $2) '=' (Constant $3) ';'
++OneOfBody <- Option
++          |  EmptyStatement
++          |  OneOfField
++
++OneOfField <- (Ident $1) (Ident $2) '=' (Int $3) (FieldOptions $4)? ';'
+            => ['field $1 $2 $3]
+ 
+ Map <- 'map' '<' (Ident $1) ',' (Ident $2) '>' (Ident $3) '=' (Int $4) (FieldOptions $5)? ';'
+     => ['map $1 $2 $3 $4 $5]
+ 
+-Extensions <- 'extensions' (Ranges $1) ';'
++Extensions <- 'extensions' (Ranges $1) (FieldOptions $2)? ';'
+            => ['extensions $1 ...]
+ 
+ Ranges <- (Range $1) (MoreRanges $2)*
+@@ -106,6 +117,8 @@ Enum <- 'enum' (Ident $1) '{' (EnumBody $2)* '}'
+      => ['enum $1 $2 ...]
+ 
+ EnumBody <- Option
++         |  Reserved
++         |  EmptyStatement
+          |  EnumField
+ 
+ EnumField <- (Ident $1) '=' (Int $2) (FieldOptions $3)? ';'
+@@ -114,7 +127,8 @@ EnumField <- (Ident $1) '=' (Int $2) (FieldOptions $3)? ';'
+ Extend <- 'extend' (Ident $1) '{' (ExtendBody $2)* '}'
+        => ['extend $1 $2 ...]
+ 
+-ExtendBody <- MessageField
++ExtendBody <- EmptyStatement
++           |  MessageField
+ 
+ Service <- 'service' (Ident $1) '{' (ServiceBody $2)* '}'
+         => ['service $1 $2 ...]
+@@ -122,12 +136,20 @@ Service <- 'service' (Ident $1) '{' (ServiceBody $2)* '}'
+ ServiceBody <- Option
+             |  Rpc
+             |  Stream
++            |  EmptyStatement
+ 
+ Rpc <- 'rpc' (Ident $1) '(' (StreamLit $2)? (Ident $3) ')'
+              'returns' '(' (StreamLit $4)? (Ident $5) ')'
+-             ';'
++             RpcEnd
+     => ['rpc $1 [$2 $3] [$4 $5]]
+ 
++RpcEnd <- ';'
++       |  '{' (RpcBody $1)* '}'
++       => $1
++
++RpcBody <- Option
++        |  EmptyStatement
++
+ StreamLit <- 'stream'
+ 
+ Stream <- 'stream' (Ident $1) '(' (Ident $2) ',' (Ident $3) ')' ';'
+@@ -135,12 +157,29 @@ Stream <- 'stream' (Ident $1) '(' (Ident $2) ',' (Ident $3) ')' ';'
+ 
+ Constant <- String
+          |  Int
++         |  Float
+          |  Boolean
++         |  Ident
++         |  Aggregate
++
++;; a message literal (text format) as an option value; read and ignored
++Aggregate <- '{' (AggregateItem $1)* '}'
++          => 'aggregate
++
++AggregateItem <- Aggregate
++              |  Ident
++              |  String
++              |  Int
++              |  Float
++              |  Boolean
++              |  Special
+ 
+ Ident     <- %
+ String    <- %
+ Int       <- %
++Float     <- %
+ Boolean   <- %
++Special   <- %
+ 
+ EOF <- $$
+ 
+@@ -151,10 +190,17 @@ EOF <- $$
+ /[*]([^*]|([*][^/]))*[*]/       -> $
+ true                            -> (Boolean #t)
+ false                           -> (Boolean #f)
+-[a-zA-Z][a-zA-Z0-9_.]*          -> (Ident (string->symbol @@))
+-[(){}[\]<>=,.\;]                -> (Special (string->symbol @@))
++[.]?[a-zA-Z_][a-zA-Z0-9_.]*     -> (Ident (string->symbol @@))
++[-+](inf|nan)                   -> (Ident (string->symbol @@))
++[{}]                            -> (Brace (string->symbol @@))
++[()[\]<>=,.:\;]                -> (Special (string->symbol @@))
+ "[^"]*"                         -> (String (substring @@ 1 (1- (string-length @@))))
+ '[^']*'                         -> (String (substring @@ 1 (1- (string-length @@))))
+ 0[xX][0-9a-fA-F]+               -> (Int (string->number (substring @@ 2 (string-length @@)) 16))
+ 0[0-7]+                         -> (Int (string->number (substring @@ 1 (string-length @@)) 8))
+ [-+]?[0-9]+                     -> (Int (string->number @@))
++[-+]?[0-9]+[.][0-9]*            -> (Float (string->number @@))
++[-+]?[.][0-9]+                  -> (Float (string->number @@))
++[-+]?[0-9]+[eE][-+]?[0-9]+      -> (Float (string->number @@))
++[-+]?[0-9]+[.][0-9]*[eE][-+]?[0-9]+ -> (Float (string->number @@))
++[-+]?[.][0-9]+[eE][-+]?[0-9]+   -> (Float (string->number @@))
+diff --git a/src/std/encoding/protobuf/lang-test.ss b/src/std/encoding/protobuf/lang-test.ss
+index a21fa255b..c88a89797 100644
+--- a/src/std/encoding/protobuf/lang-test.ss
++++ b/src/std/encoding/protobuf/lang-test.ss
+@@ -4,7 +4,8 @@
+ (import :std/test
+         :std/io
+         ./io
+-        "potpourri-test.proto")
++        "potpourri-test.proto"
++        "parse-test.proto")
+ (export lang-test)
+ 
+ (def (round-trip obj write-e read-e)
+@@ -15,4 +16,12 @@
+     (test-case "a schema module loads and runs"
+       (let (a (A a: 1 b: "x"))
+         (check (round-trip a BufferedWriter-write-A BufferedReader-read-A)
+-               => a)))))
++               => a)))
++
++    (test-case "options, empty statements and names are read"
++      (let (obj (Options _under: 7 other: (Other _name: "o") other2: (Other _name: "p")
++                         choice: (cons number: 5) values: [1.5 2.5]))
++        (check (round-trip obj BufferedWriter-write-Options BufferedReader-read-Options)
++               => obj))
++      (check (round-trip 'LEVEL_HIGH BufferedWriter-write-Level BufferedReader-read-Level)
++             => 'LEVEL_HIGH))))
+diff --git a/src/std/encoding/protobuf/lang.ss b/src/std/encoding/protobuf/lang.ss
+index 409b63a8c..e2333e302 100644
+--- a/src/std/encoding/protobuf/lang.ss
++++ b/src/std/encoding/protobuf/lang.ss
+@@ -62,12 +62,13 @@
+                     nested)))))
+       (_ r)))
+ 
++  (def (field-form? defn)
++    (syntax-case defn (field)
++      ((field . _) #t)
++      (_ #f)))
++
+   (def (simplify-enum-body body)
+-    (filter (lambda (defn)
+-              (syntax-case defn (field)
+-                ((field . _) #t)
+-                (_ #f)))
+-            body))
++    (filter field-form? body))
+ 
+   (def (simplify-message-body id body)
+     (let lp ((rest body) (nested []) (fields []) (subst []))
+@@ -98,8 +99,9 @@
+             (lp rest nested (cons hd fields) subst))
+            ((map . _)
+             (lp rest nested (cons hd fields) subst))
+-           ((oneof . _)
+-            (lp rest nested (cons hd fields) subst))
++           ((oneof oneof-id oneof-body ...)
++            (with-syntax ((oneof-fields (filter field-form? #'(oneof-body ...))))
++              (lp rest nested (cons (syntax/loc hd (oneof oneof-id . oneof-fields)) fields) subst)))
+            (_ (lp rest nested fields subst))))
+         (else
+          (values
+@@ -140,7 +142,9 @@
+          (let (new-map
+                (syntax/loc hd
+                  (map key-type new-value-type id key options)))
+-           (cons new-map r))))))
++           (cons new-map r))))
++      ;; options, reservations and the like; dropped when the body is simplified
++      (_ (cons hd r))))
+ 
+ 
+   (def (apply-subst subst id)
+@@ -163,6 +167,61 @@
+          (syntax/loc hd
+            (field new-type id key))))))
+ 
++  ;; Resolve type names by the protobuf scoping rules: drop the leading dot of a
++  ;; fully qualified name, and the package qualifier of a name defined in this
++  ;; module. A name from another module resolves through its imports.
++  (def (resolve-local-types pkg defs)
++    (def locals
++      (map (lambda (defn)
++             (syntax-case defn ()
++               ((_ id . _) (symbol->string (stx-e #'id)))))
++           defs))
++
++    (def pkg-prefix
++      (and pkg (string-append (symbol->string (stx-e pkg)) ".")))
++
++    (def (local-name name)
++      (and pkg-prefix
++           (string-prefix? pkg-prefix name)
++           (let (rest (substring name (string-length pkg-prefix) (string-length name)))
++             (and (member rest locals) rest))))
++
++    (def (resolve-type type)
++      (let* ((str (symbol->string (stx-e type)))
++             (absolute? (string-prefix? "." str))
++             (name (if absolute? (substring str 1 (string-length str)) str))
++             (scopes (if absolute? [""] (package-scopes (and pkg (symbol->string (stx-e pkg))))))
++             (local (ormap (lambda (scope)
++                             (local-name (if (equal? scope "") name (string-append scope "." name))))
++                           scopes)))
++        (cond
++         (local (stx-identifier type local))
++         (absolute? (stx-identifier type name))
++         (else type))))
++
++    (def (resolve-field hd)
++      (syntax-case hd (field oneof map)
++        ((field specifier type id key options)
++         (with-syntax ((type (resolve-type #'type)))
++           (syntax/loc hd (field specifier type id key options))))
++        ((field type id key)
++         (with-syntax ((type (resolve-type #'type)))
++           (syntax/loc hd (field type id key))))
++        ((oneof id oneof-field ...)
++         (with-syntax (((oneof-field ...) (map resolve-field #'(oneof-field ...))))
++           (syntax/loc hd (oneof id oneof-field ...))))
++        ((map key-type value-type id key options)
++         (with-syntax ((value-type (resolve-type #'value-type)))
++           (syntax/loc hd (map key-type value-type id key options))))))
++
++    (map (lambda (defn)
++           (syntax-case defn (message)
++             ((message id field ...)
++              (with-syntax (((field ...) (map resolve-field #'(field ...))))
++                (syntax/loc defn (message id field ...))))
++             (_ defn)))
++         defs))
++
+   (def (order-defs defs)
+     (def (->xdef defn)
+       (syntax-case defn (message enum)
+@@ -288,6 +347,7 @@
+      (let* (((values pkg imports defs)
+              (parse-body #'(body ...)))
+             (defs (simplify-defs defs))
++            (defs (resolve-local-types pkg defs))
+             (defs (order-defs defs))
+             (do-def (map (cut expand-def (stx-e #'proto-syntax) <>) defs))
+             (do-import (map expand-import imports))
+diff --git a/src/std/encoding/protobuf/macros.md b/src/std/encoding/protobuf/macros.md
+index adb951313..3e1000848 100644
+--- a/src/std/encoding/protobuf/macros.md
++++ b/src/std/encoding/protobuf/macros.md
+@@ -27,6 +27,7 @@ original declarations as the source.
+ | [`defpackage`](#defpackage) | Bind a schema package so its declarations can be referred to by name. |
+ | [`defscalar-type`](#defscalar-type) | Register a scalar name and its binary I/O operations at expansion time. |
+ | [`protobuf-in`](#protobuf-in) | Use `(import (protobuf-in path))` to import the Protocol Buffers definitions from a module. |
++| [`package-scopes`](#package-scopes) | The scopes of a package name, innermost first. |
+ | [`check-duplicate-keys!`](#check-duplicate-keys) | Reject repeated keys in a declaration during expansion. |
+ | [`syntax-local-type`](#syntax-local-type) | Look up the type description bound to an identifier in the current expansion context. |
+ 
+@@ -133,6 +134,16 @@ Use `(import (protobuf-in path))` to import the Protocol Buffers definitions fro
+ 
+ ### Procedures
+ 
++#### package-scopes
++
++```scheme def
++(def (package-scopes pkg))
++```
++
++For expansion: the scopes in which a name used in package `pkg`, a string,
++is looked up, innermost first. `(package-scopes "a.b")` is `("a.b" "a" "")`,
++and `(package-scopes #f)` is `("")`.
++
+ #### check-duplicate-keys!
+ 
+ ```scheme def
+diff --git a/src/std/encoding/protobuf/macros.ss b/src/std/encoding/protobuf/macros.ss
+index 0df877d09..41f7416a4 100644
+--- a/src/std/encoding/protobuf/macros.ss
++++ b/src/std/encoding/protobuf/macros.ss
+@@ -21,6 +21,16 @@
+         (raise-syntax-error #f "Not defined as a protobuf type" id))
+       t))
+ 
++  ;; the scopes of a package name, innermost first: "a.b" => ("a.b" "a" "")
++  (def (package-scopes pkg)
++    (if pkg
++      (let lp ((scope pkg) (r []))
++        (let (dot (string-rindex scope #\.))
++          (if dot
++            (lp (substring scope 0 dot) (cons scope r))
++            (reverse (cons* "" scope r)))))
++      [""]))
++
+   (def (check-duplicate-keys! keys where)
+     (let lp ((rest keys))
+       (match rest
+diff --git a/src/std/encoding/protobuf/parse-test.proto b/src/std/encoding/protobuf/parse-test.proto
+new file mode 100644
+index 000000000..c8d27631a
+--- /dev/null
++++ b/src/std/encoding/protobuf/parse-test.proto
+@@ -0,0 +1,41 @@
++#lang :std/encoding/protobuf/lang
++// Statements and option values the parser accepts and the expander ignores.
++syntax = "proto3";
++;
++package parse_test;
++
++option (my.file_opt).sub = { name: "x" list: [1, 2] nested { flag: true } };
++option java_package = "test.parse";
++
++message Options {
++  option (message_opt) = 1.5e3;
++  ;
++  int32 _under = 1 [(logger.name) = "under", default = -2.5, ctype = CORD];
++  .parse_test.Other other = 2;
++  parse_test.Other other2 = 3;
++  oneof choice {
++    option (oneof_opt) = true;
++    string text = 4 [deprecated = true];
++    int32 number = 5 [(x.y) = { a: 1 b: "c" }];
++  }
++  repeated float values = 6 [packed = true, (z) = inf];
++  extend Other { int32 ext = 100; }
++};
++
++message Other {
++  string _name = 1;
++}
++
++enum Level {
++  reserved 3;
++  LEVEL_LOW = 0 [(enum_value_opt) = { a: .5 }];
++  LEVEL_HIGH = 1;
++  ;
++}
++
++service Service {
++  rpc Call (.parse_test.Options) returns (Other) {
++    option (google.api.http) = { get: "/v1/call" };
++  }
++  rpc Plain (Other) returns (Other);
++}
+-- 
+2.56.1
+

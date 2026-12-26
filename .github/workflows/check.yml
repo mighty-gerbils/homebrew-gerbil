@@ -1,0 +1,50 @@
+# Build v0.19.1-staging of https://git.cons.io/mighty-gerbils/gerbil with the patches of
+# branch protobuf-parser (fixes to the .proto parser, imports and modules of
+# :std/encoding/protobuf), and run the std/encoding tests.
+name: check
+on:
+  push:
+    branches: ["check/protobuf-parse"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: 3c8c82e3ba9e8fe72ab019f30e34375ea247d58f
+  GERBIL_BUILD_CORES: 3
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps time zlib1g-dev
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git checkout -q "$COMMIT"
+          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do git apply "$patch"; done
+          git status --short
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j3
+      - name: Test std/encoding
+        working-directory: /var/tmp/gerbil
+        run: ./build.sh test std/encoding/...
+      - name: A compiled protobuf module from gxi
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./run.sh gxi -e '(import :std/encoding/protobuf/google/protobuf/timestamp :std/encoding/protobuf/google/protobuf/duration)' \
+            -e '(displayln (Timestamp seconds: 1) " " (Duration nanos: 2))'
+      - name: Doc signatures of the protobuf pages
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: ./run.sh gxi doc/check-signatures.ss src/std/encoding/protobuf.md src/std/encoding/protobuf/*.md

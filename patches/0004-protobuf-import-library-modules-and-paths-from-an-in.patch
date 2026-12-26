@@ -1,0 +1,163 @@
+From 582c6723fcb4c5b0983e82d0a645e96c6fa86627 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:50:23 -0700
+Subject: [PATCH 4/5] protobuf: import library modules, and paths from an
+ include root
+
+- import ":lib/path" failed with "Bad template syntax; expected
+  identifier": the path was made an identifier with stx-identifier, whose
+  context must be an identifier, and it was a string.
+- An import path not found next to the importing file is looked up in the
+  directories above it, as protoc does with an include root: in LiveKit's
+  schemas, agent/livekit_agent_session.proto imports logger/options.proto.
+---
+ src/std/encoding/protobuf.md                  | 11 +++++++++
+ .../include-test/root-import-test.proto       | 12 ++++++++++
+ src/std/encoding/protobuf/lang-test.ss        | 17 ++++++++++++--
+ src/std/encoding/protobuf/lang.ss             | 23 +++++++++++++++----
+ .../encoding/protobuf/lib-import-test.proto   | 11 +++++++++
+ 5 files changed, 68 insertions(+), 6 deletions(-)
+ create mode 100644 src/std/encoding/protobuf/include-test/root-import-test.proto
+ create mode 100644 src/std/encoding/protobuf/lib-import-test.proto
+
+diff --git a/src/std/encoding/protobuf.md b/src/std/encoding/protobuf.md
+index a310b3cab..495f8b85c 100644
+--- a/src/std/encoding/protobuf.md
++++ b/src/std/encoding/protobuf.md
+@@ -93,6 +93,17 @@ This will expand to roughly the following code:
+ ...
+ ```
+ 
++## Imports
++
++- `import "other.proto";` imports the types of `other.proto`. The path is
++  looked up next to the importing file, then in each directory above it, as
++  protoc looks it up in an include root: `agent/session.proto` can import
++  `logger/options.proto` from the directory above `agent`.
++- `import ":lib/path";` imports a library module, such as a schema compiled
++  into a package of yours.
++- `import "google/protobuf/timestamp.proto";` imports a
++  [well-known type](#well-known-types) from the library.
++
+ ## Well-known types
+ 
+ The library has the well-known types of protobuf v36.1 as protobuf modules:
+diff --git a/src/std/encoding/protobuf/include-test/root-import-test.proto b/src/std/encoding/protobuf/include-test/root-import-test.proto
+new file mode 100644
+index 000000000..6957d857c
+--- /dev/null
++++ b/src/std/encoding/protobuf/include-test/root-import-test.proto
+@@ -0,0 +1,12 @@
++#lang :std/encoding/protobuf/lang
++// "parse-test.proto" is in the directory above this one: an import not found
++// next to the importing file is looked for above it, as in an include root.
++syntax = "proto3";
++
++package include_test;
++
++import "parse-test.proto";
++
++message Wrapper {
++  parse_test.Other other = 1;
++}
+diff --git a/src/std/encoding/protobuf/lang-test.ss b/src/std/encoding/protobuf/lang-test.ss
+index 502646ab6..b73a925e0 100644
+--- a/src/std/encoding/protobuf/lang-test.ss
++++ b/src/std/encoding/protobuf/lang-test.ss
+@@ -7,11 +7,14 @@
+         (only-in :std/encoding/protobuf/google/protobuf/struct
+                  Struct Struct-fields ListValue Value Value-kind
+                  BufferedWriter-write-Struct BufferedReader-read-Struct)
++        (only-in :std/encoding/protobuf/google/protobuf/duration Duration)
+         (only-in :std/encoding/protobuf/google/protobuf/timestamp
+                  Timestamp BufferedWriter-write-Timestamp BufferedReader-read-Timestamp)
+         "potpourri-test.proto"
+         "parse-test.proto"
+-        "types-test.proto")
++        "types-test.proto"
++        "lib-import-test.proto"
++        "include-test/root-import-test.proto")
+ (export lang-test)
+ 
+ (def (round-trip obj write-e read-e)
+@@ -62,4 +65,14 @@
+              (data (Struct fields: (hash ("k" (Value kind: (cons list_value: list))))))
+              (back (round-trip data BufferedWriter-write-Struct BufferedReader-read-Struct)))
+         (check (Value-kind (hash-ref (Struct-fields back) "k"))
+-               => (cons list_value: list))))))
++               => (cons list_value: list))))
++
++    (test-case "a library module path as an import"
++      (let (timeout (Timeout after: (Duration seconds: 2 nanos: 1)))
++        (check (round-trip timeout BufferedWriter-write-Timeout BufferedReader-read-Timeout)
++               => timeout)))
++
++    (test-case "an import from a directory above"
++      (let (wrapper (Wrapper other: (Other _name: "w")))
++        (check (round-trip wrapper BufferedWriter-write-Wrapper BufferedReader-read-Wrapper)
++               => wrapper)))))
+diff --git a/src/std/encoding/protobuf/lang.ss b/src/std/encoding/protobuf/lang.ss
+index a088dc204..cdd5da0a4 100644
+--- a/src/std/encoding/protobuf/lang.ss
++++ b/src/std/encoding/protobuf/lang.ss
+@@ -305,13 +305,16 @@
+          (syntax/loc expr
+            (begin do-import do-export))))))
+ 
+-  ;; the well-known types of "google/protobuf/*.proto" come with the library
++  ;; ":lib/path" is a library module; the well-known types of
++  ;; "google/protobuf/*.proto" come with the library; any other path is
++  ;; relative to the importing file's directory or, as protoc's include roots
++  ;; usually are, to the closest directory above it that has it.
+   (def (expand-import-path stx-path)
+     (def wkt-prefix "google/protobuf/")
+     (let (path (stx-e stx-path))
+       (cond
+-       ((eq? (string-ref path 0) #\:) ; library path
+-        (stx-identifier stx-path path))
++       ((string-prefix? ":" path)
++        (datum->syntax #f (string->symbol path) (stx-source stx-path)))
+        ((and (string-prefix? wkt-prefix path)
+              (string-suffix? ".proto" path))
+         (datum->syntax #f
+@@ -320,7 +323,19 @@
+                           (substring path (string-length wkt-prefix)
+                                      (- (string-length path) (string-length ".proto")))))
+           (stx-source stx-path)))
+-       (else stx-path))))
++       (else
++        (let (full (core-resolve-path stx-path))
++          (if (file-exists? full)
++            stx-path
++            (let lp ((dir (path-directory full)))
++              (let ((candidate (path-expand path dir))
++                    (parent (path-directory (path-strip-trailing-directory-separator dir))))
++                (cond
++                 ((file-exists? candidate)
++                  (datum->syntax #f candidate (stx-source stx-path)))
++                 ((equal? parent dir)
++                  stx-path)
++                 (else (lp parent)))))))))))
+ 
+   (def (expand-pkg pkg defs)
+     (def (->id defn)
+diff --git a/src/std/encoding/protobuf/lib-import-test.proto b/src/std/encoding/protobuf/lib-import-test.proto
+new file mode 100644
+index 000000000..2269c1b19
+--- /dev/null
++++ b/src/std/encoding/protobuf/lib-import-test.proto
+@@ -0,0 +1,11 @@
++#lang :std/encoding/protobuf/lang
++// A library module path as an import.
++syntax = "proto3";
++
++package lib_import_test;
++
++import ":std/encoding/protobuf/google/protobuf/duration";
++
++message Timeout {
++  google.protobuf.Duration after = 1;
++}
+-- 
+2.56.1
+

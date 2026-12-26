@@ -1,0 +1,398 @@
+From 45b12163ac5d6e1f8ba80ea6c85ff40476bffec7 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:51:13 -0700
+Subject: [PATCH 5/5] protobuf: scope types by package, and import modules of
+ one package together
+
+- A type of another module of the same package needed its package prefix:
+  protobuf-in imported only package.Type. It now takes the importing
+  module's package and imports each type also by the name it has from
+  there, by protobuf's scoping: Type from the same package or a package
+  nested in it, and the rest of the name from an enclosing package of its
+  own (agent.Session in livekit for livekit.agent.Session).
+- Every protobuf module exported its package name as a binding, so Gerbil
+  code that imported two modules of one package failed with an import
+  conflict. The module binds it as %protobuf-package, outside of its
+  exports, and protobuf-in resolves it in the module.
+---
+ src/std/encoding/protobuf.md                  |  9 ++-
+ src/std/encoding/protobuf/lang-test.ss        | 26 +++++--
+ src/std/encoding/protobuf/lang.md             |  4 +-
+ src/std/encoding/protobuf/lang.ss             | 38 ++++++----
+ src/std/encoding/protobuf/macros.md           |  6 ++
+ src/std/encoding/protobuf/macros.ss           | 73 +++++++++++++------
+ .../protobuf/same-package-a-test.proto        |  8 ++
+ .../protobuf/same-package-b-test.proto        | 14 ++++
+ .../protobuf/same-package-c-test.proto        | 11 +++
+ .../protobuf/same-package-d-test.proto        | 11 +++
+ 10 files changed, 155 insertions(+), 45 deletions(-)
+ create mode 100644 src/std/encoding/protobuf/same-package-a-test.proto
+ create mode 100644 src/std/encoding/protobuf/same-package-b-test.proto
+ create mode 100644 src/std/encoding/protobuf/same-package-c-test.proto
+ create mode 100644 src/std/encoding/protobuf/same-package-d-test.proto
+
+diff --git a/src/std/encoding/protobuf.md b/src/std/encoding/protobuf.md
+index 495f8b85c..0007c51fb 100644
+--- a/src/std/encoding/protobuf.md
++++ b/src/std/encoding/protobuf.md
+@@ -93,7 +93,7 @@ This will expand to roughly the following code:
+ ...
+ ```
+ 
+-## Imports
++## Imports and packages
+ 
+ - `import "other.proto";` imports the types of `other.proto`. The path is
+   looked up next to the importing file, then in each directory above it, as
+@@ -103,6 +103,13 @@ This will expand to roughly the following code:
+   into a package of yours.
+ - `import "google/protobuf/timestamp.proto";` imports a
+   [well-known type](#well-known-types) from the library.
++- A type of another module is visible by its full name, `package.Type`.
++  From the same package, or from one nested in it, it is visible as `Type`;
++  from an enclosing package, by the rest of its name: in package `livekit`,
++  `livekit.agent.Session` is also `agent.Session`.
++- A module defines and exports its messages and enums by their names in the
++  module, with nested ones as `Outer.Inner`. Its package is not one of its
++  bindings, so Gerbil code can import several modules of one package.
+ 
+ ## Well-known types
+ 
+diff --git a/src/std/encoding/protobuf/lang-test.ss b/src/std/encoding/protobuf/lang-test.ss
+index b73a925e0..76fe0f620 100644
+--- a/src/std/encoding/protobuf/lang-test.ss
++++ b/src/std/encoding/protobuf/lang-test.ss
+@@ -4,17 +4,19 @@
+ (import :std/test
+         :std/io
+         ./io
+-        (only-in :std/encoding/protobuf/google/protobuf/struct
+-                 Struct Struct-fields ListValue Value Value-kind
+-                 BufferedWriter-write-Struct BufferedReader-read-Struct)
+-        (only-in :std/encoding/protobuf/google/protobuf/duration Duration)
+-        (only-in :std/encoding/protobuf/google/protobuf/timestamp
+-                 Timestamp BufferedWriter-write-Timestamp BufferedReader-read-Timestamp)
++        ;; modules of one package import together
++        :std/encoding/protobuf/google/protobuf/duration
++        :std/encoding/protobuf/google/protobuf/struct
++        :std/encoding/protobuf/google/protobuf/timestamp
+         "potpourri-test.proto"
+         "parse-test.proto"
+         "types-test.proto"
+         "lib-import-test.proto"
+-        "include-test/root-import-test.proto")
++        "include-test/root-import-test.proto"
++        "same-package-a-test.proto"
++        "same-package-b-test.proto"
++        "same-package-c-test.proto"
++        "same-package-d-test.proto")
+ (export lang-test)
+ 
+ (def (round-trip obj write-e read-e)
+@@ -75,4 +77,12 @@
+     (test-case "an import from a directory above"
+       (let (wrapper (Wrapper other: (Other _name: "w")))
+         (check (round-trip wrapper BufferedWriter-write-Wrapper BufferedReader-read-Wrapper)
+-               => wrapper)))))
++               => wrapper)))
++
++    (test-case "types of the same package and of enclosing packages"
++      (let (branch (Branch a: (Leaf n: 1) a2: (Leaf n: 2) a3: (Leaf n: 3) a4: (Leaf n: 4)))
++        (check (round-trip branch BufferedWriter-write-Branch BufferedReader-read-Branch)
++               => branch))
++      (let (outer (Outer c: (Inner a: (Leaf n: 5))))
++        (check (round-trip outer BufferedWriter-write-Outer BufferedReader-read-Outer)
++               => outer)))))
+diff --git a/src/std/encoding/protobuf/lang.md b/src/std/encoding/protobuf/lang.md
+index 65d6f0b1a..f630d0b14 100644
+--- a/src/std/encoding/protobuf/lang.md
++++ b/src/std/encoding/protobuf/lang.md
+@@ -41,7 +41,9 @@ See also [Protocol Buffers](../protobuf.md).
+ 
+ Expand the declarations read from a schema in their package context.
+ The module defines its enums, then declares all of its messages, then defines
+-them, so a message can refer to any message of the module.
++them, so a message can refer to any message of the module. It binds its
++package where [`protobuf-in`](macros.md#protobuf-in) finds it, outside of its
++exports.
+ 
+ #### Grammar keywords
+ 
+diff --git a/src/std/encoding/protobuf/lang.ss b/src/std/encoding/protobuf/lang.ss
+index cdd5da0a4..9da999410 100644
+--- a/src/std/encoding/protobuf/lang.ss
++++ b/src/std/encoding/protobuf/lang.ss
+@@ -14,9 +14,17 @@
+         (import: :gerbil/core)
+         (for-syntax read-module-body))
+ 
+-(defrules begin-module%% ()
+-  ((_ . body)
+-   (%%begin-module (export #t) . body)))
++(begin-syntax
++  ;; Each protobuf module binds its package here, outside of the exports, so
++  ;; modules of one package can be imported together; protobuf-in finds it.
++  (def (protobuf-package-id stx)
++    (stx-identifier (stx-car stx) protobuf-package-binding)))
++
++(defsyntax (begin-module%% stx)
++  (syntax-case stx ()
++    ((_ . body)
++     (with-syntax ((pkg-binding (protobuf-package-id stx)))
++       #'(%%begin-module (export (except-out #t pkg-binding)) . body)))))
+ 
+ (defsyntax (begin-protobuf stx)
+   (def (parse-body body)
+@@ -288,12 +296,13 @@
+           (syntax/loc defn
+             (defmessage-impl id . expanded-body))]))))
+ 
+-  (def (expand-import expr)
++  (def (expand-import pkg expr)
+     (syntax-case expr (public weak)
+       ((_ #f path)
+-       (with-syntax ((path (expand-import-path #'path)))
++       (with-syntax ((path (expand-import-path #'path))
++                     (pkg pkg))
+          (syntax/loc expr
+-           (import (protobuf-in path)))))
++           (import (protobuf-in path pkg)))))
+       ((_ public path)
+        (with-syntax* ((path (expand-import-path #'path))
+                       (do-import
+@@ -337,14 +346,15 @@
+                   stx-path)
+                  (else (lp parent)))))))))))
+ 
+-  (def (expand-pkg pkg defs)
++  (def (expand-pkg stx pkg defs)
+     (def (->id defn)
+       (syntax-case defn ()
+         ((_ id . _) #'id)))
+-    (with-syntax ((pkg-id pkg)
+-                  (def-ids (map ->id defs)))
+-      (syntax/loc pkg
+-        (defpackage pkg-id . def-ids))))
++    (with-syntax ((pkg-binding (protobuf-package-id stx))
++                  (pkg-id pkg)
++                  ((def-id ...) (map ->id defs)))
++      #'(defsyntax pkg-binding
++          (make-package id: 'pkg-id types: [(quote-syntax def-id) ...]))))
+ 
+   (syntax-case stx ()
+     ((_ proto-syntax body ...)
+@@ -353,12 +363,12 @@
+             (defs (simplify-defs defs))
+             (defs (resolve-local-types pkg defs))
+             (do-defs (map (cut expand-def (stx-e #'proto-syntax) <>) defs))
+-            (do-import (map expand-import imports))
+-            (do-pkg (if pkg [(expand-pkg pkg defs)] [])))
++            (do-import (map (cut expand-import pkg <>) imports))
++            (do-pkg (expand-pkg stx pkg defs)))
+        ['begin do-import ...
+                (map car do-defs) ...
+                (apply append (map cdr do-defs)) ...
+-               do-pkg ...]))))
++               do-pkg]))))
+ 
+ (defrules @import ())
+ (defrules weak ())
+diff --git a/src/std/encoding/protobuf/macros.md b/src/std/encoding/protobuf/macros.md
+index 01371f6fa..054c39e56 100644
+--- a/src/std/encoding/protobuf/macros.md
++++ b/src/std/encoding/protobuf/macros.md
+@@ -158,9 +158,15 @@ Register a scalar name and its binary I/O operations at expansion time.
+ 
+ ```scheme def
+ (protobuf-in path)
++(protobuf-in path pkg)
+ ```
+ 
+ Use `(import (protobuf-in path))` to import the Protocol Buffers definitions from a module.
++It imports the types of each protobuf module that `path` exports, prefixed with
++its package, `package.Type`. With the package `pkg` of the importing module,
++it imports them also by the names they have from there: `Type` from the same
++package or a package nested in it, and the rest of the name from an enclosing
++package of theirs. A module that is not a protobuf module is imported whole.
+ 
+ ### Procedures
+ 
+diff --git a/src/std/encoding/protobuf/macros.ss b/src/std/encoding/protobuf/macros.ss
+index 36f883b9c..afb51ff17 100644
+--- a/src/std/encoding/protobuf/macros.ss
++++ b/src/std/encoding/protobuf/macros.ss
+@@ -21,6 +21,9 @@
+         (raise-syntax-error #f "Not defined as a protobuf type" id))
+       t))
+ 
++  ;; the module binding of a protobuf module's package; see protobuf-in
++  (def protobuf-package-binding '%protobuf-package)
++
+   ;; the scopes of a package name, innermost first: "a.b" => ("a.b" "a" "")
+   (def (package-scopes pkg)
+     (if pkg
+@@ -662,16 +665,19 @@
+    (defsyntax id
+      (make-package id: 'id types: [(quote-syntax type-id) ...]))))
+ 
++;; Imports the types of a protobuf module, prefixed with its package name, and
++;; with the package names they can be referred to by from package pkg: none in
++;; the same package or an enclosing one, the relative name from an enclosing
++;; package of theirs.
+ (defsyntax-for-import (protobuf-in stx)
+-  (def (expand-pkgs path imports)
++  (def (import-contexts imports)
+     (let lp ((rest imports) (r []))
+       (match rest
+         ([in . rest]
+          (cond
+           ((module-import? in)
+-           (if (pkg-import? in)
+-             (lp rest (cons (expand-pkg-import path in) r))
+-             (lp rest r)))
++           (let (ctx (module-export-context (module-import-source in)))
++             (lp rest (if (memq ctx r) r (cons ctx r)))))
+           ((import-set? in)
+            (lp (foldl cons rest (import-set-imports in)) r))
+           (else
+@@ -679,27 +685,52 @@
+         (else
+          (reverse r)))))
+ 
+-  (def (pkg-import? in)
+-    (let* ((out (module-import-source in))
+-           (bind (core-resolve-module-export out)))
++  ;; the package binding is not exported; resolve it in the module itself
++  (def (context-package ctx)
++    (let (bind (core-resolve-module-export
++                (make-module-export ctx protobuf-package-binding 0 protobuf-package-binding #f)))
+       (and (syntax-binding? bind)
+            (let (e (syntax-binding-e bind))
+              (and (expander? e)
+-                  (package? (expander-e e)))))))
++                  (package? (expander-e e))
++                  (expander-e e))))))
++
++  (def (import-prefixes scopes pkg-id)
++    (if pkg-id
++      (let (pkg (symbol->string pkg-id))
++        (filter-map
++         (lambda (scope)
++           (cond
++            ((equal? scope pkg) "")
++            ((equal? scope "") (string-append pkg "."))
++            ((string-prefix? (string-append scope ".") pkg)
++             (string-append (substring pkg (1+ (string-length scope)) (string-length pkg)) "."))
++            (else #f)))
++         scopes))
++      [""]))
+ 
+-  (def (expand-pkg-import path in)
+-    (let* ((out (module-import-source in))
+-           (bind (core-resolve-module-export out))
+-           (pkg (expander-e (syntax-binding-e bind))))
+-      (with-syntax ((path path)
+-                    (prefix (make-symbol (package-id pkg) "."))
+-                    ((type ...) (package-types pkg)))
+-        #'(prefix-in (only-in path type ...) prefix))))
++  (def (expand-pkg-import path scopes pkg)
++    (if (null? (package-types pkg))
++      []
++      (map (lambda (prefix-str)
++             (with-syntax ((path path)
++                           (prefix (string->symbol prefix-str))
++                           ((type ...) (package-types pkg)))
++               (if (equal? prefix-str "")
++                 #'(only-in path type ...)
++                 #'(prefix-in (only-in path type ...) prefix))))
++           (import-prefixes scopes (package-id pkg)))))
++
++  (def (expand path pkg-id)
++    (let* ((imports (core-expand-import-source path))
++           (pkgs (filter-map context-package (import-contexts imports)))
++           (scopes (package-scopes (and pkg-id (symbol->string pkg-id)))))
++      (if (null? pkgs)
++        path
++        (cons 'begin: (apply append (map (cut expand-pkg-import path scopes <>) pkgs))))))
+ 
+   (syntax-case stx ()
+     ((_ path)
+-     (let* ((imports (core-expand-import-source #'path))
+-            (pkgs (expand-pkgs #'path imports)))
+-       (if (null? pkgs)
+-         #'path
+-         (cons 'begin: pkgs))))))
++     (expand #'path #f))
++    ((_ path pkg)
++     (expand #'path (stx-e #'pkg)))))
+diff --git a/src/std/encoding/protobuf/same-package-a-test.proto b/src/std/encoding/protobuf/same-package-a-test.proto
+new file mode 100644
+index 000000000..6dbafa08c
+--- /dev/null
++++ b/src/std/encoding/protobuf/same-package-a-test.proto
+@@ -0,0 +1,8 @@
++#lang :std/encoding/protobuf/lang
++syntax = "proto3";
++
++package same_package.test;
++
++message Leaf {
++  int32 n = 1;
++}
+diff --git a/src/std/encoding/protobuf/same-package-b-test.proto b/src/std/encoding/protobuf/same-package-b-test.proto
+new file mode 100644
+index 000000000..ae0a2ce4e
+--- /dev/null
++++ b/src/std/encoding/protobuf/same-package-b-test.proto
+@@ -0,0 +1,14 @@
++#lang :std/encoding/protobuf/lang
++// A type of the same package from another file needs no qualifier.
++syntax = "proto3";
++
++package same_package.test;
++
++import "same-package-a-test.proto";
++
++message Branch {
++  Leaf a = 1;
++  test.Leaf a2 = 2;
++  same_package.test.Leaf a3 = 3;
++  .same_package.test.Leaf a4 = 4;
++}
+diff --git a/src/std/encoding/protobuf/same-package-c-test.proto b/src/std/encoding/protobuf/same-package-c-test.proto
+new file mode 100644
+index 000000000..83a89ba7c
+--- /dev/null
++++ b/src/std/encoding/protobuf/same-package-c-test.proto
+@@ -0,0 +1,11 @@
++#lang :std/encoding/protobuf/lang
++// A type of an enclosing package resolves without its qualifier too.
++syntax = "proto3";
++
++package same_package.test.inner;
++
++import "same-package-a-test.proto";
++
++message Inner {
++  Leaf a = 1;
++}
+diff --git a/src/std/encoding/protobuf/same-package-d-test.proto b/src/std/encoding/protobuf/same-package-d-test.proto
+new file mode 100644
+index 000000000..aed33381c
+--- /dev/null
++++ b/src/std/encoding/protobuf/same-package-d-test.proto
+@@ -0,0 +1,11 @@
++#lang :std/encoding/protobuf/lang
++// A type of a nested package resolves relative to the enclosing one.
++syntax = "proto3";
++
++package same_package;
++
++import "same-package-c-test.proto";
++
++message Outer {
++  test.inner.Inner c = 1;
++}
+-- 
+2.56.1
+

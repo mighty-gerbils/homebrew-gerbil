@@ -1,0 +1,83 @@
+From bcc4cc5e53f3ba0ac2accdeb29548195d5e13894 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:48:11 -0700
+Subject: [PATCH 1/5] protobuf: give protobuf modules the core prelude
+
+A protobuf module's prelude was :std/encoding/protobuf/lang alone, but the
+code the expander makes for its definitions refers to core bindings in the
+module's context: from source, gxi failed with "Reference to unbound
+identifier lambda", and a compiled module's .ssi with "list". So a protobuf
+module could be used only by a module compiled with it in the same run.
+
+The prelude now re-exports :gerbil/core, but for string and map, which stay
+the scalar type and the field declaration.
+---
+ src/std/encoding/protobuf/lang-test.ss | 18 ++++++++++++++++++
+ src/std/encoding/protobuf/lang.md      |  1 +
+ src/std/encoding/protobuf/lang.ss      |  7 +++++--
+ 3 files changed, 24 insertions(+), 2 deletions(-)
+ create mode 100644 src/std/encoding/protobuf/lang-test.ss
+
+diff --git a/src/std/encoding/protobuf/lang-test.ss b/src/std/encoding/protobuf/lang-test.ss
+new file mode 100644
+index 000000000..a21fa255b
+--- /dev/null
++++ b/src/std/encoding/protobuf/lang-test.ss
+@@ -0,0 +1,18 @@
++;;; © Gerbil contributors
++;;; :std/encoding/protobuf/lang unit-tests: schemas as modules
++
++(import :std/test
++        :std/io
++        ./io
++        "potpourri-test.proto")
++(export lang-test)
++
++(def (round-trip obj write-e read-e)
++  (unmarshal-protobuf (marshal-protobuf obj write-e) read-e))
++
++(def lang-test
++  (test-suite "test :std/encoding/protobuf/lang"
++    (test-case "a schema module loads and runs"
++      (let (a (A a: 1 b: "x"))
++        (check (round-trip a BufferedWriter-write-A BufferedReader-read-A)
++               => a)))))
+diff --git a/src/std/encoding/protobuf/lang.md b/src/std/encoding/protobuf/lang.md
+index ad4778bdc..423f84f79 100644
+--- a/src/std/encoding/protobuf/lang.md
++++ b/src/std/encoding/protobuf/lang.md
+@@ -22,6 +22,7 @@ resulting module like any other library.
+ 
+ | Module | Re-exported bindings |
+ | --- | --- |
++| `:gerbil/core` | The core prelude, but for `string` and `map`, which are the scalar type and the field declaration. |
+ | [`:std/encoding/protobuf/macros`](macros.md) | [`bool`](macros.md#scalar-types), [`bytes`](macros.md#scalar-types), [`check-duplicate-keys!`](macros.md#check-duplicate-keys), [`defenum`](macros.md#defenum), [`defmessage`](macros.md#defmessage), [`defpackage`](macros.md#defpackage), [`defscalar-type`](macros.md#defscalar-type), [`double`](macros.md#scalar-types), [`enum-type`](macros.md#enum-type) |
+ | [`:std/encoding/protobuf/macros`](macros.md) | [`fixed32`](macros.md#scalar-types), [`fixed64`](macros.md#scalar-types), [`float`](macros.md#scalar-types), [`int32`](macros.md#scalar-types), [`int64`](macros.md#scalar-types), [`message-type`](macros.md#message-type), [`message-type-info`](macros.md#message-type-info), [`protobuf-in`](macros.md#protobuf-in), [`scalar-type`](macros.md#scalar-type) |
+ | [`:std/encoding/protobuf/macros`](macros.md) | [`sfixed32`](macros.md#scalar-types), [`sfixed64`](macros.md#scalar-types), [`sint32`](macros.md#scalar-types), [`sint64`](macros.md#scalar-types), [`string`](macros.md#scalar-types), [`syntax-local-type`](macros.md#syntax-local-type), [`type`](macros.md#type), [`uint32`](macros.md#scalar-types), [`uint64`](macros.md#scalar-types) |
+diff --git a/src/std/encoding/protobuf/lang.ss b/src/std/encoding/protobuf/lang.ss
+index bc900a33e..409b63a8c 100644
+--- a/src/std/encoding/protobuf/lang.ss
++++ b/src/std/encoding/protobuf/lang.ss
+@@ -2,14 +2,17 @@
+ ;;; © vyzo
+ ;;; Protobuf language prelude
+ 
++;; A protobuf module has the core prelude too, but for string and map: the
++;; code the expander makes for its definitions refers to it.
+ (import ./macros
++        (except-in :gerbil/core string map)
+         (for-syntax :std/text/parser/base
+                     ./grammar))
+ (export (except-out #t begin-module%%)
+         (rename: begin-module%% %%begin-module)
+         (import: ./macros)
+-        load-module
+-        (for-syntax read-module-body load-module))
++        (import: :gerbil/core)
++        (for-syntax read-module-body))
+ 
+ (defrules begin-module%% ()
+   ((_ . body)
+-- 
+2.56.1
+
