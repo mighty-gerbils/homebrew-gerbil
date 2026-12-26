@@ -1,0 +1,1180 @@
+From 06f4003f9f381b6694eab8d1bfc5e5fb5050ac32 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 15:34:12 -0700
+Subject: [PATCH] httpd: ETag, Last-Modified and 304 for static files;
+ Cache-Control by path
+
+The file handlers send an ETag and a Last-Modified with each file, and
+answer a GET or HEAD that has the representation already with 304 Not
+Modified: If-None-Match by weak comparison, else If-Modified-Since in any
+HTTP-date format. Each coding has its own tag, for a precompressed copy and
+for the server's own gzip or deflate. Responses get Cache-Control: no-cache
+unless the handler is given another value; gxhttpd and the dynamic mux set
+it by path with --cache-control, so hashed assets can be immutable.
+---
+ src/std/net/http/server.md                    |  21 +-
+ src/std/net/http/server/encoding.md           |  24 ++
+ src/std/net/http/server/encoding.ss           |  13 +-
+ src/std/net/http/server/file-test.ss          | 200 +++++++++++-
+ src/std/net/http/server/handlers/directory.md |   4 +-
+ src/std/net/http/server/handlers/directory.ss |  12 +-
+ src/std/net/http/server/handlers/file.md      |  65 +++-
+ src/std/net/http/server/handlers/file.ss      | 297 ++++++++++++++----
+ src/std/net/http/server/mux/dynamic-test.ss   |  43 ++-
+ src/std/net/http/server/mux/dynamic.md        |  15 +
+ src/std/net/http/server/mux/dynamic.ss        |  44 ++-
+ src/std/net/http/server/request.ss            |   7 -
+ src/tools/gxhttpd.md                          |  19 ++
+ src/tools/gxhttpd/config.ss                   |   1 +
+ src/tools/gxhttpd/opt.ss                      |   2 +
+ 15 files changed, 676 insertions(+), 91 deletions(-)
+
+diff --git a/src/std/net/http/server.md b/src/std/net/http/server.md
+index ce3fe9481..816d84ada 100644
+--- a/src/std/net/http/server.md
++++ b/src/std/net/http/server.md
+@@ -364,13 +364,15 @@ Match the path itself or the path followed by a slash and a suffix. For example,
+ #### new-caching-file-handler
+ 
+ ```scheme def
+-(def (new-caching-file-handler (path : :string))
++(def (new-caching-file-handler (path : :string)
++                               cache-control: (cache-control : (Maybe :string) := "no-cache"))
+   => RequestHandler)
+ ```
+ 
+ Cache the original file in memory up to 32 KiB. Each request checks the
+ device, inode, size and modification time. Replacing a file with an older
+-release invalidates the cache too.
++release invalidates the cache too. The validators and `cache-control:` are
++those of [`new-file-handler`](#new-file-handler).
+ 
+ Like `new-file-handler`, this handler can serve a [precompressed
+ copy](server/handlers/file.md#precompressed-copies). It remembers which
+@@ -407,7 +409,9 @@ Pass a procedure of two arguments, a request and response handler.
+ #### new-directory-handler
+ 
+ ```scheme def
+-(def (new-directory-handler (rpath : :string) (path : :string))
++(def (new-directory-handler (rpath : :string)
++                            (path  : :string)
++                            cache-control: (cache-control : (Maybe :string) := "no-cache"))
+   => RequestHandler)
+ ```
+ 
+@@ -418,7 +422,8 @@ The rest of the request path names a file below that directory. Its components
+ are used literally: `~` isn't expanded, percent escapes aren't decoded, and
+ repeated slashes count as one. A path with a `..` component, or one that doesn't
+ name an existing file, gets a 404 response. Symbolic links are followed, also
+-when they lead out of the directory.
++when they lead out of the directory. Each file is served as
++[`new-file-handler`](#new-file-handler) serves it, with `cache-control:`.
+ 
+ #### new-directory-listing-handler
+ 
+@@ -432,13 +437,19 @@ This procedure is currently unimplemented.
+ #### new-file-handler
+ 
+ ```scheme def
+-(def (new-file-handler (path : :string))
++(def (new-file-handler (path : :string)
++                       cache-control: (cache-control : (Maybe :string) := "no-cache"))
+   => RequestHandler)
+ ```
+ 
+ Determine the response media type from the file path. Send a precompressed
+ copy beside the file, such as `app.js.br`, when the request accepts its coding;
+ see [precompressed copies](server/handlers/file.md#precompressed-copies).
++Each response has an `ETag` and a `Last-Modified`, and a GET or HEAD request
++that has the file already gets `304 Not Modified`; see
++[validators](server/handlers/file.md#validators-and-304-not-modified).
++`cache-control:` is the `Cache-Control` field of the responses, or `#f` for
++none.
+ 
+ #### new-http-server
+ 
+diff --git a/src/std/net/http/server/encoding.md b/src/std/net/http/server/encoding.md
+index 8942cfdeb..2f124aefe 100644
+--- a/src/std/net/http/server/encoding.md
++++ b/src/std/net/http/server/encoding.md
+@@ -50,6 +50,8 @@ The rules are:
+ 
+ | Binding | Description |
+ | --- | --- |
++| [`compress-codings`](#compress-codings) | The codings the server compresses with. |
++| [`compress-threshold`](#compress-threshold) | The size above which the server compresses a body. |
+ | [`negotiate-content-coding`](#negotiate-content-coding) | Choose the coding of a response. |
+ | [`request-accept-encoding`](#request-accept-encoding) | The codings a request accepts, with their qualities. |
+ 
+@@ -57,6 +59,28 @@ See also [HTTP server](../server.md).
+ 
+ ## Reference
+ 
++### Constants
++
++#### compress-codings
++
++```scheme def
++(def compress-codings ["gzip" "deflate"])
++```
++
++The codings the response handler compresses a body with as it sends it, in
++its order of preference, when the handler sets no `Content-Encoding`.
++
++#### compress-threshold
++
++```scheme def
++(def compress-threshold 4096)
++```
++
++The response handler compresses a body given whole to `write!` when it is
++longer than this many bytes, and a body streamed with `begin!` at any length.
++The [file handlers](handlers/file.md#validators-and-304-not-modified) use these
++two constants to give each coding of a file its own entity tag.
++
+ ### Procedures
+ 
+ #### negotiate-content-coding
+diff --git a/src/std/net/http/server/encoding.ss b/src/std/net/http/server/encoding.ss
+index 1af0952dc..6462fe3d6 100644
+--- a/src/std/net/http/server/encoding.ss
++++ b/src/std/net/http/server/encoding.ss
+@@ -3,7 +3,18 @@
+ ;;; content coding negotiation: Accept-Encoding, RFC 9110 §12.5.3
+ (import :std/string/misc)
+ (export request-accept-encoding
+-        negotiate-content-coding)
++        negotiate-content-coding
++        compress-codings
++        compress-threshold)
++
++;; The codings the server compresses a body with as it sends it, in its order
++;; of preference.
++(def compress-codings
++  ["gzip" "deflate"])
++
++;; The size in bytes above which the server compresses a body given whole;
++;; it compresses a body it streams at any size.
++(def compress-threshold 4096)
+ 
+ ;; The quality of a qvalue in thousandths, 0 to 1000, or #f when it is not
+ ;; one: "0" or "1", then optionally "." and up to three digits, at most 1.
+diff --git a/src/std/net/http/server/file-test.ss b/src/std/net/http/server/file-test.ss
+index afba7e377..f548063f1 100644
+--- a/src/std/net/http/server/file-test.ss
++++ b/src/std/net/http/server/file-test.ss
+@@ -11,6 +11,7 @@
+   :std/net/http/server
+   :std/string/misc
+   :std/test
++  :std/time/calendar
+   :std/time/timeout)
+ (export
+   file-test)
+@@ -39,20 +40,27 @@
+ ;; GET path with the given fields over its own connection, closed by the
+ ;; server after the response: the fields of the head, and the body as it came
+ (def (get path . fields)
++  (apply request "GET" path fields))
++
++;; a request with the method for path, as get makes it
++(def (request method path . fields)
+   (let (client (tcp-connect (InetAddress localhost4 port) (IOTimeout 2)))
+     (try
+      (Socket-set-input-timeout! client (timeout->deadline (IOTimeout 5)))
+      (let ((reader (open-buffered-reader (StreamSocket-reader client)))
+            (writer (open-buffered-writer (StreamSocket-writer client))))
+        (writer.write-string-utf8
+-        (string-append "GET " path " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
++        (string-append method " " path " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+                        (string-join (map (cut string-append <> "\r\n") fields) "")
+                        "\r\n"))
+        (writer.flush)
+        (let* ((head (read-head reader))
+               (body (read-rest reader)))
+          [head
+-          (if (member "Transfer-Encoding: chunked" head) (dechunk body) body)]))
++          (if (and (member "Transfer-Encoding: chunked" head)
++                   (not (equal? method "HEAD")))
++            (dechunk body)
++            body)]))
+      (finally (Socket-close client)))))
+ 
+ ;; the lines of the head, without their CRLF
+@@ -104,6 +112,18 @@
+ ;; written whole with write!, which compresses above 4 KB
+ (def medium (make-u8vector 10000 66))
+ 
++;; the directory of with-site
++(def site-dir (make-parameter #f))
++
++(def (in-site name)
++  (path-expand name (site-dir)))
++
++;; the IMF-fixdate of a time in seconds
++(def (http-date seconds)
++  (let (tm (make-tm-fields))
++    (gmtime! (inexact->exact (floor seconds)) tm)
++    (strftime "%a, %d %b %Y %H:%M:%S GMT" tm)))
++
+ ;; a directory of files and their copies, served at / for the time of exercise
+ (def (with-site exercise)
+   (call-with-temporary-directory "gerbil-file-test-"
+@@ -124,7 +144,8 @@
+       ;; the brotli copy of stale.js was made before stale.js changed
+       (let (time (seconds->time 946684800.))
+         (file-last-access-and-modification-times-set! (in-dir "stale.js.br") time time))
+-      (with-file-server dir exercise))))
++      (parameterize ((site-dir dir))
++        (with-file-server dir exercise)))))
+ 
+ (def file-test
+   (test-suite "file handlers"
+@@ -290,4 +311,175 @@
+               (check (coding-of "Accept-Encoding: gzip;q=2") => "identity")
+               (check (coding-of "Accept-Encoding: br") => "identity")
+               (check (coding-of) => "identity")))
+-          ["/medium.txt" "/big.txt"]))))))
++          ["/medium.txt" "/big.txt"]))))
++
++    (test-case "a response has the validators of the file, and no-cache"
++      (with-site
++       (lambda ()
++        (let* ((head (car (get "/plain.css")))
++               (etag (field head "ETag"))
++               (mtime (time->seconds (file-last-modification-time (in-site "plain.css")))))
++          (check (car head) => "HTTP/1.1 200 OK")
++          (check (string-prefix? "\"" etag) => #t)
++          (check (string-suffix? "\"" etag) => #t)
++          (check (field head "Last-Modified") => (http-date mtime))
++          (check (field head "Cache-Control") => "no-cache")
++          (check (field (car (get "/plain.css")) "ETag") => etag)))))
++
++    (test-case "If-None-Match with the tag, in a list, weak or * gets 304"
++      (with-site
++       (lambda ()
++        (let* ((head (car (get "/plain.css")))
++               (etag (field head "ETag")))
++          (for-each
++            (lambda (value)
++              (let ((values head body) (apply values (get "/plain.css" (string-append "If-None-Match: " value))))
++                (check (car head) => "HTTP/1.1 304 Not Modified")
++                (check (field head "ETag") => etag)
++                (check (field head "Last-Modified") => (field (car (get "/plain.css")) "Last-Modified"))
++                (check (field head "Cache-Control") => "no-cache")
++                (check (field head "Content-Type") => #f)
++                (check (field head "Content-Length") => #f)
++                (check body => #u8())))
++            [etag
++             (string-append "\"other\", " etag)
++             (string-append "W/\"other\",W/" etag)
++             "*"])
++          (check (car (car (get "/plain.css" "If-None-Match: \"other\"" (string-append "If-None-Match: " etag))))
++                 => "HTTP/1.1 304 Not Modified")))))
++
++    (test-case "a tag that is not the file's gets the file, whatever If-Modified-Since says"
++      (with-site
++       (lambda ()
++        (let* ((head (car (get "/plain.css")))
++               (etag (field head "ETag"))
++               (last-modified (field head "Last-Modified")))
++          (for-each
++            (lambda (value)
++              (let ((values head body) (apply values (get "/plain.css" (string-append "If-None-Match: " value)
++                                                         (string-append "If-Modified-Since: " last-modified))))
++                (check (car head) => "HTTP/1.1 200 OK")
++                (check (utf8->string body) => "plain")))
++            ["\"other\"" (substring etag 1 (fx1- (string-length etag))) (string-append etag "x") "\"unterminated"])))))
++
++    (test-case "If-Modified-Since not before the modification time gets 304"
++      (with-site
++       (lambda ()
++        (let* ((head (car (get "/plain.css")))
++               (last-modified (field head "Last-Modified"))
++               (mtime (time->seconds (file-last-modification-time (in-site "plain.css")))))
++          (def (status-of since)
++            (car (car (get "/plain.css" (string-append "If-Modified-Since: " since)))))
++          (check (status-of last-modified) => "HTTP/1.1 304 Not Modified")
++          (check (status-of (http-date (+ mtime 3600))) => "HTTP/1.1 304 Not Modified")
++          (check (status-of (http-date (- mtime 3600))) => "HTTP/1.1 200 OK")
++          (check (status-of "yesterday") => "HTTP/1.1 200 OK")
++          ;; the obsolete formats
++          (let (tm (make-tm-fields))
++            (gmtime! (+ (inexact->exact (floor mtime)) 60) tm)
++            (check (status-of (strftime "%A, %d-%b-%y %H:%M:%S GMT" tm)) => "HTTP/1.1 304 Not Modified")
++            (check (status-of (strftime "%a %b %e %H:%M:%S %Y" tm)) => "HTTP/1.1 304 Not Modified"))
++          (let ((values head body) (apply values (get "/plain.css" (string-append "If-Modified-Since: " last-modified))))
++            (check (field head "ETag") => (field (car (get "/plain.css")) "ETag"))
++            (check (field head "Last-Modified") => last-modified)
++            (check body => #u8()))))))
++
++    (test-case "HEAD gets the validators, and 304 like GET; other methods ignore them"
++      (with-site
++       (lambda ()
++        (let* ((head (car (get "/plain.css")))
++               (etag (field head "ETag")))
++          (let ((values head body) (apply values (request "HEAD" "/plain.css")))
++            (check (car head) => "HTTP/1.1 200 OK")
++            (check (field head "ETag") => etag)
++            (check (field head "Content-Length") => "5")
++            (check body => #u8()))
++          (let ((values head body) (apply values (request "HEAD" "/plain.css" (string-append "If-None-Match: " etag))))
++            (check (car head) => "HTTP/1.1 304 Not Modified")
++            (check body => #u8()))
++          (check (car (car (request "POST" "/plain.css" "Content-Length: 0" (string-append "If-None-Match: " etag))))
++                 => "HTTP/1.1 200 OK")))))
++
++    (test-case "each coding has its own tag, and varies in 304 too"
++      (with-site
++       (lambda ()
++        (def (etag-of path coding)
++          (let (head (car (if coding (get path (string-append "Accept-Encoding: " coding)) (get path))))
++            (check (field head "Content-Encoding") => (or coding "identity"))
++            (field head "ETag")))
++        (let ((tags (map (cut etag-of "/app.js" <>) ["br" "zstd" "gzip" #f]))
++              (medium-tags (map (cut etag-of "/medium.txt" <>) ["gzip" "deflate" #f]))
++              (big-tags (map (cut etag-of "/big.txt" <>) ["gzip" "deflate" #f])))
++          (for-each (lambda (tags)
++                      (for-each (lambda (tag) (check (length (filter (cut equal? tag <>) tags)) => 1))
++                                tags))
++                    [tags medium-tags big-tags])
++          (check (string-suffix? "-br\"" (car tags)) => #t)
++          (check (string-suffix? "-gzip\"" (car medium-tags)) => #t)
++          ;; the tag of the brotli copy does not match the file itself
++          (let (head (car (get "/app.js" "Accept-Encoding: br" (string-append "If-None-Match: " (list-ref tags 3)))))
++            (check (car head) => "HTTP/1.1 200 OK")
++            (check (field head "Content-Encoding") => "br"))
++          (let (head (car (get "/app.js" "Accept-Encoding: br" (string-append "If-None-Match: " (car tags)))))
++            (check (car head) => "HTTP/1.1 304 Not Modified")
++            (check (field head "Vary") => "Accept-Encoding")
++            (check (field head "Content-Encoding") => #f))
++          (let (head (car (get "/medium.txt" "Accept-Encoding: gzip" (string-append "If-None-Match: " (car medium-tags)))))
++            (check (car head) => "HTTP/1.1 304 Not Modified")
++            (check (field head "Vary") => "Accept-Encoding"))
++          (check (car (car (get "/medium.txt" (string-append "If-None-Match: " (car medium-tags)))))
++                 => "HTTP/1.1 200 OK")
++          ;; a small file without copies does not vary
++          (let* ((etag (field (car (get "/plain.css")) "ETag"))
++                 (head (car (get "/plain.css" "Accept-Encoding: gzip" (string-append "If-None-Match: " etag)))))
++            (check (car head) => "HTTP/1.1 304 Not Modified")
++            (check (field head "Vary") => #f))))))
++
++    (test-case "a changed file gets a new tag, and the old one gets the file"
++      (call-with-temporary-directory "gerbil-file-test-"
++        (lambda (dir)
++          (def page (path-expand "page.html" dir))
++          (def (write-page! text seconds)
++            (write-bytes! page (string->utf8 text))
++            (let (time (seconds->time seconds))
++              (file-last-access-and-modification-times-set! page time time)))
++          (for-each
++            (lambda (handler)
++              (write-page! "release 1" 1700000000.)
++              (with-mux-server (new-static-mux path: "/page.html" handler)
++                (lambda ()
++                  (let* ((head (car (get "/page.html")))
++                         (etag (field head "ETag"))
++                         (last-modified (field head "Last-Modified")))
++                    (check (car (car (get "/page.html" (string-append "If-None-Match: " etag))))
++                           => "HTTP/1.1 304 Not Modified")
++                    (write-page! "release 2" 1700000100.)
++                    (let ((values head body)
++                          (apply values (get "/page.html" (string-append "If-None-Match: " etag))))
++                      (check (car head) => "HTTP/1.1 200 OK")
++                      (check (equal? (field head "ETag") etag) => #f)
++                      (check (utf8->string body) => "release 2"))
++                    (check (car (car (get "/page.html" (string-append "If-Modified-Since: " last-modified))))
++                           => "HTTP/1.1 200 OK")))))
++            [(new-file-handler page) (new-caching-file-handler page)]))))
++
++    (test-case "the Cache-Control option, also in 304 responses"
++      (call-with-temporary-directory "gerbil-file-test-"
++       (lambda (dir)
++        (def plain (path-expand "plain.css" dir))
++        (write-bytes! plain (string->utf8 "plain"))
++        (with-mux-server
++         (new-static-mux
++          path: "/immutable.css" (new-caching-file-handler plain
++                                                           cache-control: "public, max-age=31536000, immutable")
++          path: "/none.css" (new-file-handler plain cache-control: #f)
++          rest: "/dir" (new-directory-handler "/dir" dir cache-control: "max-age=60"))
++         (lambda ()
++          (let* ((head (car (get "/immutable.css")))
++                 (etag (field head "ETag")))
++            (check (field head "Cache-Control") => "public, max-age=31536000, immutable")
++            (check (field (car (get "/immutable.css" (string-append "If-None-Match: " etag))) "Cache-Control")
++                   => "public, max-age=31536000, immutable"))
++          (check (field (car (get "/none.css")) "Cache-Control") => #f)
++          (check (field (car (get "/none.css")) "ETag") => (field (car (get "/immutable.css")) "ETag"))
++          (check (field (car (get "/dir/plain.css")) "Cache-Control") => "max-age=60"))))))))
+diff --git a/src/std/net/http/server/handlers/directory.md b/src/std/net/http/server/handlers/directory.md
+index 7c34a8603..e64550467 100644
+--- a/src/std/net/http/server/handlers/directory.md
++++ b/src/std/net/http/server/handlers/directory.md
+@@ -32,7 +32,9 @@ See also [HTTP request handlers](../handlers.md).
+ #### new-directory-handler
+ 
+ ```scheme def
+-(def (new-directory-handler (rpath : :string) (path : :string))
++(def (new-directory-handler (rpath : :string)
++                            (path  : :string)
++                            cache-control: (cache-control : (Maybe :string) := "no-cache"))
+   => RequestHandler)
+ ```
+ 
+diff --git a/src/std/net/http/server/handlers/directory.ss b/src/std/net/http/server/handlers/directory.ss
+index 5d1a5f245..d82b796e8 100644
+--- a/src/std/net/http/server/handlers/directory.ss
++++ b/src/std/net/http/server/handlers/directory.ss
+@@ -14,12 +14,15 @@
+ (defstruct directory-handler
+   ((path :- :string) ; the directory path
+    (rpath :- :string) ; the base request path
+-   (rpath/ :- :string))) ; that base request path with trailing slash
++   (rpath/ :- :string) ; that base request path with trailing slash
++   (cache-control :- (Maybe :string)))) ; the Cache-Control of the files
+ 
+-(def (new-directory-handler (rpath : :string) (path : :string))
++(def (new-directory-handler (rpath : :string)
++                            (path  : :string)
++                            cache-control: (cache-control : (Maybe :string) := "no-cache"))
+   => RequestHandler
+   (RequestHandler
+-   (make-directory-handler path rpath (string-append rpath "/"))))
++   (make-directory-handler path rpath (string-append rpath "/") cache-control)))
+ 
+ (def (new-directory-listing-handler (path : :string))
+   => RequestHandler
+@@ -30,7 +33,8 @@
+    (handle-request!
+     (lambda (self req res)
+       (def (serve-file path)
+-        (using (handler (new-file-handler path) : RequestHandler)
++        (using (handler (new-file-handler path cache-control: self.cache-control)
++                        : RequestHandler)
+           (handler.handle-request! req res)))
+       (def (serve-dir path)
+         (let (index (path-expand "index.html" path))
+diff --git a/src/std/net/http/server/handlers/file.md b/src/std/net/http/server/handlers/file.md
+index cde3c9b9a..071533b9f 100644
+--- a/src/std/net/http/server/handlers/file.md
++++ b/src/std/net/http/server/handlers/file.md
+@@ -63,6 +63,62 @@ with gzip or deflate as it sends them. It includes `Vary: Accept-Encoding`
+ whenever the encoding can change, even if the request gets the original
+ bytes. A request with only `gzip;q=0` gets neither a copy nor compression.
+ 
++## Validators and 304 Not Modified
++
++Each response of both handlers has the validators of what it sends
++([RFC 9110 §8.8](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8)):
++
++- `Last-Modified`, the modification time of the file, or of the copy sent.
++- `ETag`, a strong entity tag made of the inode, size and modification time
++  of the file or copy, in hexadecimal, as in `"4a2f01-1c3-5f1e2d3c4b5a6"`.
++  Each coding has its own tag: the brotli copy's ends in `-br`, and when the
++  server compresses the file as it sends it, its tag ends in `-gzip` or
++  `-deflate`. The tags of a file change when another file replaces it.
++
++A GET or HEAD request that has the representation already gets `304 Not
++Modified`, with no body, its `ETag`, `Last-Modified` and `Cache-Control`, and
++`Vary: Accept-Encoding` when the 200 response has it:
++
++- when one of its `If-None-Match` fields is `*` or lists the tag, by weak
++  comparison: `W/"…"` matches `"…"`
++  ([§13.1.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.2));
++- else, without `If-None-Match`, when its `If-Modified-Since` is not before
++  the modification time, in whole seconds. The date may be in any of the three
++  HTTP formats ([§13.1.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.3)).
++
++Other methods ignore the conditions. The handlers do not support range
++requests, so `If-Range` and `Range` are ignored too.
++
++| Request for `app.js` | Response |
++| --- | --- |
++| no condition | 200, with `ETag` and `Last-Modified` |
++| `If-None-Match` with the tag of the response | 304 |
++| `If-None-Match` with the tag of the gzip copy, when brotli is sent | 200 |
++| `If-None-Match: *` | 304 |
++| `If-Modified-Since` with the `Last-Modified` of the response | 304 |
++| both, and the tag does not match | 200 |
++
++## Cache-Control
++
++A handler sends `Cache-Control: no-cache` unless it is given another value with
++`cache-control:`. A browser keeps the file and asks whether it changed each
++time it uses it; a 304 answers when it did not. Without the field, a browser
++could use a file that has a `Last-Modified` for a while without asking, and
++miss an edit. `cache-control: #f` sends no field.
++
++Files whose names change when their contents do, such as the bundle of an
++application with a hash in its name, never need to be asked about:
++
++```scheme
++(new-static-mux
++ rest: "/app" (new-directory-handler "/app" "www/app"
++                cache-control: "public, max-age=31536000, immutable")
++ dir: "" "www")
++```
++
++`gerbil httpd` sets it by path with `--cache-control`; see
++[gxhttpd](../../../../../tools/gxhttpd.md#caching).
++
+ ## Exports
+ 
+ | Binding | Description |
+@@ -86,7 +142,8 @@ See also [HTTP request handlers](../handlers.md).
+ #### new-caching-file-handler
+ 
+ ```scheme def
+-(def (new-caching-file-handler (path : :string))
++(def (new-caching-file-handler (path : :string)
++                               cache-control: (cache-control : (Maybe :string) := "no-cache"))
+   => RequestHandler)
+ ```
+ 
+@@ -103,8 +160,10 @@ different release with a newer timestamp than the original.
+ #### new-file-handler
+ 
+ ```scheme def
+-(def (new-file-handler (path : :string))
++(def (new-file-handler (path : :string)
++                       cache-control: (cache-control : (Maybe :string) := "no-cache"))
+   => RequestHandler)
+ ```
+ 
+-See [`new-file-handler`](../../server.md#new-file-handler) in the HTTP request handlers reference.
++`cache-control:` is the [`Cache-Control`](#cache-control) of the responses, or
++`#f` for none. See [`new-file-handler`](../../server.md#new-file-handler) in the HTTP request handlers reference.
+diff --git a/src/std/net/http/server/handlers/file.ss b/src/std/net/http/server/handlers/file.ss
+index ed8017100..2203f7372 100644
+--- a/src/std/net/http/server/handlers/file.ss
++++ b/src/std/net/http/server/handlers/file.ss
+@@ -6,6 +6,7 @@
+         :std/io
+         :std/io/bio/cache
+         :std/net/mime/file
++        :std/time/calendar
+         ../encoding
+         ../interface
+         ../status
+@@ -15,9 +16,17 @@
+ 
+ (def cache-threshold 32768)
+ 
++;; The Cache-Control of a handler that is not given one: a cache may keep the
++;; file, but asks whether it changed before each use. Without the field, a
++;; browser would use a file that has a Last-Modified for a while without asking.
++(def default-cache-control "no-cache")
++
+ (defstruct file-handler
+   ((path    :- :string)
+-   (headers :- (AList :string :string))))
++   ;; the fields of a 200 response: Content-Type, and Cache-Control
++   (headers :- (AList :string :string))
++   ;; the fields of a 304 response besides the validators: Cache-Control
++   (cache-headers :- (AList :string :string))))
+ 
+ (defstruct cached-contents
+   ((content :- :u8vector)
+@@ -30,23 +39,42 @@
+    (time    :- :real))
+   final: #t)
+ 
++;; The validators of the file as it is, not compressed, when info describes it
++(defstruct file-validators
++  ((info          :- :file-info)
++   (etag          :- :string)
++   (last-modified :- :string))
++  final: #t)
++
+ (defstruct (caching-file-handler file-handler)
+-  ((cache   :- (Maybe cached-contents))
+-   (listing :- (Maybe copy-listing))))
++  ((cache      :- (Maybe cached-contents))
++   (listing    :- (Maybe copy-listing))
++   (validators :- (Maybe file-validators))))
+ 
+-(def (new-file-handler (path : :string))
++(def (new-file-handler (path : :string)
++                       cache-control: (cache-control : (Maybe :string) := default-cache-control))
+   => RequestHandler
+-  (RequestHandler
+-   (make-file-handler path (file-headers path))))
++  (let (cache-headers (cache-control-headers cache-control))
++    (RequestHandler
++     (make-file-handler path (file-headers path cache-headers) cache-headers))))
+ 
+-(def (new-caching-file-handler (path : :string))
++(def (new-caching-file-handler (path : :string)
++                               cache-control: (cache-control : (Maybe :string) := default-cache-control))
+   => RequestHandler
+-  (RequestHandler
+-   (make-caching-file-handler path (file-headers path) #f #f)))
++  (let (cache-headers (cache-control-headers cache-control))
++    (RequestHandler
++     (make-caching-file-handler path (file-headers path cache-headers) cache-headers #f #f #f))))
+ 
+-(def (file-headers (path : :string))
++(def (cache-control-headers (cache-control : (Maybe :string)))
+   => (AList :string :string)
+-  [(cons "Content-Type" (mime-file-type path))])
++  (if cache-control
++    [(cons "Cache-Control" cache-control)]
++    []))
++
++(def (file-headers (path          : :string)
++                   (cache-headers : (AList :string :string)))
++  => (AList :string :string)
++  (cons (cons "Content-Type" (mime-file-type path)) cache-headers))
+ 
+ ;; A deployment can replace a file with an older one, even across devices
+ ;; when a symlink points at a different release.
+@@ -149,24 +177,199 @@
+           (writer.close))))
+     (res.write! OK headers (read-file-u8vector path))))
+ 
+-;; Send a precompressed copy of the file, among its fresh copies, when there is
+-;; one the request accepts, and return #t; otherwise return #f, with the headers for the file itself.
+-(def (send-precompressed! (res     : ResponseHandler)
+-                          (req     : Request)
+-                          (copies  : (List :list))
+-                          (headers : (AList :string :string)))
++(def (file-info-mtime info)
++  => :real
++  (time->seconds (file-info-last-modification-time info)))
++
++;; The preferred format of an HTTP-date, IMF-fixdate, and the obsolete ones
++;; that a recipient accepts too: RFC 850's and asctime's. RFC 9110 §5.6.7.
++(def http-date-formats
++  ["%a, %d %b %Y %H:%M:%S GMT"
++   "%A, %d-%b-%y %H:%M:%S GMT"
++   "%a %b %e %H:%M:%S %Y"])
++
++;; The IMF-fixdate of a time in seconds since the epoch.
++(def (http-date (seconds : :real))
++  => :string
++  (let (tm (make-tm-fields))
++    (gmtime! (inexact->exact (floor seconds)) tm)
++    (strftime (car http-date-formats) tm)))
++
++;; The time of an HTTP-date in any of its formats, in seconds since the
++;; epoch, or #f when str is not one.
++(def (parse-http-date (str : :string))
++  => (Maybe :integer)
++  (ormap (lambda (format)
++           (let (tm (make-tm-fields))
++             (and (eqv? (strptime! str format tm) (string-length str))
++                  (timegm tm))))
++         http-date-formats))
++
++;; The entity tag of the file that info describes, sent in coding, or as it
++;; is when coding is #f: its inode, size and modification time in
++;; microseconds, in hexadecimal, and the coding. Each representation of the
++;; file has its own tag, as a strong tag must.
++(def (file-etag info (coding : (Maybe :string)))
++  => :string
++  (string-append
++   "\"" (number->string (file-info-inode info) 16)
++   "-" (number->string (file-info-size info) 16)
++   "-" (number->string (inexact->exact (floor (* (file-info-mtime info) 1000000))) 16)
++   (if coding (string-append "-" coding) "")
++   "\""))
++
++(def (make-validators info)
++  => file-validators
++  (file-validators info (file-etag info #f) (http-date (file-info-mtime info))))
++
++;; The validators of the file as it is, kept while the file stays the same.
++(def (cached-validators (self : caching-file-handler) info)
++  => file-validators
++  (let (validators self.validators)
++    (if (and validators (same-file-version? (file-validators-info validators) info))
++      validators
++      (let (validators (make-validators info))
++        (set! self.validators validators)
++        validators))))
++
++;; Whether an If-None-Match field value is * or lists etag, one of our strong
++;; tags, by weak comparison: a W/ prefix makes no difference. RFC 9110
++;; §8.8.3 and §13.1.2. A malformed member matches nothing, nor do the members
++;; after it.
++(def (etag-listed? (value : :string) (etag : :string))
++  => :boolean
++  (let ((end (string-length value))
++        (len (string-length etag)))
++    (let loop ((i 0))
++      (and (fx< i end)
++           (let (char (string-ref value i))
++             (cond
++              ((memv char '(#\space #\tab #\,))
++               (loop (fx1+ i)))
++              ((eqv? char #\*) #t)
++              (else
++               (let (start (if (and (eqv? char #\W)
++                                    (fx< (fx1+ i) end)
++                                    (eqv? (string-ref value (fx1+ i)) #\/))
++                             (fx+ i 2)
++                             i))
++                 (and (fx< start end)
++                      (eqv? (string-ref value start) #\")
++                      (let (close (string-index value #\" (fx1+ start)))
++                        (and close
++                             (let (next (fx1+ close))
++                               (and (or (fx= next end)
++                                        (memv (string-ref value next) '(#\space #\tab #\,)))
++                                    (or (and (fx= (fx- next start) len)
++                                             (string=? (substring value start next) etag))
++                                        (loop next)))))))))))))))
++
++;; Whether a GET or HEAD request has the representation with these
++;; validators already, so that 304 Not Modified answers it: an If-None-Match
++;; field lists its entity tag, or, without If-None-Match, If-Modified-Since
++;; is not before its modification time. RFC 9110 §13.1.2, §13.1.3, §13.2.2.
++(def (not-modified? (req           : Request)
++                    (etag          : :string)
++                    (last-modified : :string)
++                    (mtime         : :real))
++  => :boolean
++  (let (method req.method)
++    (and (or (string=? method "GET") (string=? method "HEAD"))
++         (let loop ((rest req.headers) (none-match? #f) (since #f))
++           (match rest
++             ([["If-None-Match" . value] . rest]
++              (or (etag-listed? value etag)
++                  (loop rest #t since)))
++             ([["If-Modified-Since" . value] . rest]
++              (loop rest none-match? (or since value)))
++             ([_ . rest]
++              (loop rest none-match? since))
++             (else
++              (and (not none-match?)
++                   since
++                   (or (string=? since last-modified)
++                       (let (time (parse-http-date since))
++                         (and time (<= (floor mtime) time)))))))))))
++
++;; The validator fields of a response, and Vary when it varies with
++;; Accept-Encoding, before the fields in rest.
++(def (validator-headers (etag          : :string)
++                        (last-modified : :string)
++                        (vary?         : :boolean)
++                        (rest          : (AList :string :string)))
++  => (AList :string :string)
++  (cons* (cons "ETag" etag)
++         (cons "Last-Modified" last-modified)
++         (if vary?
++           (cons (cons "Vary" "Accept-Encoding") rest)
++           rest)))
++
++;; Answer a request for the file that info describes, which has the fresh
++;; precompressed copies in copies and the validators given when it is sent
++;; as it is: with the copy that the request accepts, else with the file
++;; itself, which send-original! sends given the headers; or with 304 Not
++;; Modified when the request has that representation already. The server
++;; may compress the file itself as it sends it, so the tag of the file has
++;; the coding the server uses. The response varies with Accept-Encoding when
++;; its coding could have been another, a 304 response too.
++(def (serve-file! (self           : file-handler)
++                  (req            : Request)
++                  (res            : ResponseHandler)
++                  info
++                  (copies         : (List :list))
++                  (validators     : file-validators)
++                  (send-original! : :procedure))
++  (def (respond! etag last-modified mtime vary? headers send!)
++    (if (not-modified? req etag last-modified mtime)
++      (res.write! Not-Modified
++                  (validator-headers etag last-modified vary? self.cache-headers)
++                  #u8())
++      (send! (validator-headers etag last-modified vary? headers))))
+   (let ((values copy coding copy-info any?) (precompressed-variant copies req))
+-    (cond
+-     (copy
+-      (send-file! res copy copy-info
+-                  (cons* (cons "Content-Encoding" coding)
+-                         (cons "Vary" "Accept-Encoding")
+-                         headers))
+-      (values #t headers))
+-     (any?
+-      (values #f (cons (cons "Vary" "Accept-Encoding") headers)))
+-     (else
+-      (values #f headers)))))
++    (if copy
++      (let (mtime (file-info-mtime copy-info))
++        (respond! (file-etag copy-info coding) (http-date mtime) mtime #t
++                  (cons (cons "Content-Encoding" coding) self.headers)
++                  (lambda (headers) (send-file! res copy copy-info headers))))
++      (let* ((compressible? (> (file-info-size info) compress-threshold))
++             (coding (and compressible?
++                          (negotiate-content-coding
++                           (request-accept-encoding req.headers)
++                           compress-codings))))
++        (respond! (if coding
++                    (file-etag info coding)
++                    (file-validators-etag validators))
++                  (file-validators-last-modified validators)
++                  (file-info-mtime info)
++                  (or any? compressible?)
++                  self.headers
++                  send-original!)))))
++
++;; Send the file itself, from the cache when it is small, reading it again
++;; when the cache does not have it as info describes it.
++(def (send-cached! (self    : caching-file-handler)
++                   (res     : ResponseHandler)
++                   info
++                   (headers : (AList :string :string)))
++  (if (> (file-info-size info) cache-threshold)
++    (begin
++      ;; don't cache
++      (when self.cache
++        (set! self.cache #f))
++      (send-file! res self.path info headers))
++    (let (cached self.cache)
++      (if (and cached (same-file-version? cached.info info))
++        (res.write! OK headers cached.content)
++        ;; A deployment may replace the file while we read it.
++        ;; Cache the bytes only if both observations agree.
++        (let* ((content (read-file-u8vector self.path))
++               (after (file-info-if-present self.path)))
++          (set! self.cache
++            (and after
++                 (= (u8vector-length content) (file-info-size info))
++                 (same-file-version? info after)
++                 (cached-contents content info)))
++          (res.write! OK headers content))))))
+ 
+ ;; TODO handle ranges
+ (implement RequestHandler
+@@ -182,13 +385,10 @@
+           (using (handler Forbidden-handler : RequestHandler)
+             (handler.handle-request! req res)))
+          (else
+-          (let ((values sent? headers)
+-                (send-precompressed!
+-                 res req
+-                 (fresh-copies (present-copies self.path precompressed-codings) info)
+-                 self.headers))
+-            (unless sent?
+-              (send-file! res self.path info headers)))))))))
++          (serve-file! self req res info
++                       (fresh-copies (present-copies self.path precompressed-codings) info)
++                       (make-validators info)
++                       (lambda (headers) (send-file! res self.path info headers)))))))))
+   (caching-file-handler
+    (handle-request!
+     (lambda (self req res)
+@@ -201,26 +401,7 @@
+           (using (handler Forbidden-handler : RequestHandler)
+             (handler.handle-request! req res)))
+          (else
+-          (let ((values sent? headers)
+-                (send-precompressed! res req (cached-fresh-copies self info) self.headers))
+-            (cond
+-             (sent? (void))
+-             ((> (file-info-size info) cache-threshold)
+-              ;; don't cache
+-              (when self.cache
+-                (set! self.cache #f))
+-              (send-file! res self.path info headers))
+-             (else
+-              (let (cached self.cache)
+-                (if (and cached (same-file-version? cached.info info))
+-                  (res.write! OK headers cached.content)
+-                  ;; A deployment may replace the file while we read it.
+-                  ;; Cache the bytes only if both observations agree.
+-                  (let* ((content (read-file-u8vector self.path))
+-                         (after (file-info-if-present self.path)))
+-                    (set! self.cache
+-                      (and after
+-                           (= (u8vector-length content) (file-info-size info))
+-                           (same-file-version? info after)
+-                           (cached-contents content info)))
+-                    (res.write! OK headers content))))))))))))))
++          (serve-file! self req res info
++                       (cached-fresh-copies self info)
++                       (cached-validators self info)
++                       (lambda (headers) (send-cached! self res info headers))))))))))
+diff --git a/src/std/net/http/server/mux/dynamic-test.ss b/src/std/net/http/server/mux/dynamic-test.ss
+index e0b2e6bde..da0aef212 100644
+--- a/src/std/net/http/server/mux/dynamic-test.ss
++++ b/src/std/net/http/server/mux/dynamic-test.ss
+@@ -41,12 +41,12 @@ GERBIL
+ 
+ ;; a server of the dynamic mux of dir, for the time of exercise, which gets
+ ;; the server's URL
+-(def (with-dynamic-server dir exercise)
++(def (with-dynamic-server dir exercise cache-control: (cache-control []))
+   (let* ((log (stderr-log-sink))
+          (server
+           (new-http-server
+            (ServerConfig
+-            mux: (new-dynamic-mux (DynamicConfig root: dir))
++            mux: (new-dynamic-mux (DynamicConfig root: dir cache-control: cache-control))
+             log: log
+             listen: ["inet4:127.0.0.1:20032"]))))
+     (LogSink-set-level! log ERROR)
+@@ -65,6 +65,14 @@ GERBIL
+       (utf8->string (client.Request-content req))]
+      (finally (client.Request-close req)))))
+ 
++;; the Cache-Control of a GET of url
++(def (get-cache-control url)
++  (let (req (client.http-get url))
++    (try
++     (check (client.Request-status req) => 200)
++     (aget "Cache-Control" (client.Request-headers req))
++     (finally (client.Request-close req)))))
++
+ (def dynamic-mux-test
+   (test-suite "dynamic HTTP mux"
+     (test-case "longest configured mount, including the root"
+@@ -134,4 +142,33 @@ GERBIL
+               (check (get (string-append url "/v1/") #f) => [200 #f "v1"])
+               (check (get (string-append url "/") #f) => [200 #f "root"])
+               (check (get (string-append url "/v1/app.js") #f) => [200 #f "app"])
+-              (check (get (string-append url "/v1/none") #f) => [404 #f ""]))))))))
++              (check (get (string-append url "/v1/none") #f) => [404 #f ""]))))))
++
++    (test-case "the Cache-Control of the nearest configured path, else no-cache"
++      (call-with-temporary-directory "dynamic-mux-"
++        (lambda (dir)
++          (for-each (cut create-directory* <>)
++                    (map (cut path-expand <> dir) ["app/sub" "raw" "docs"]))
++          (for-each (lambda (name) (write-file-string (path-expand name dir) name))
++                    ["index.html" "app.js" "app/x.js" "app/sub/y.js" "raw/z.txt" "docs/index.html"])
++          (with-dynamic-server dir
++            (lambda (url)
++              (def (cache-control path) (get-cache-control (string-append url path)))
++              (check (cache-control "/") => "no-cache")
++              (check (cache-control "/app.js") => "no-cache")
++              (check (cache-control "/app/x.js") => "public, max-age=31536000, immutable")
++              (check (cache-control "/app/sub/y.js") => "public, max-age=31536000, immutable")
++              (check (cache-control "/raw/z.txt") => #f)
++              (check (cache-control "/docs/") => "max-age=60"))
++            cache-control: [(cons "/app/" "public, max-age=31536000, immutable")
++                            (cons "/raw" #f)
++                            (cons "/docs" "max-age=60")]))))
++
++    (test-case "cache-control entries are checked, and an old configuration has none"
++      (check-exception (new-dynamic-mux (DynamicConfig cache-control: [(cons "/.." "no-store")]))
++                       true)
++      (check-exception (new-dynamic-mux (DynamicConfig cache-control: [(cons "/" 60)]))
++                       true)
++      (check-exception (new-dynamic-mux (DynamicConfig cache-control: ["/"]))
++                       true)
++      (check (ServerMux? (new-dynamic-mux (DynamicConfig cache-control: #f))) => #t))))
+diff --git a/src/std/net/http/server/mux/dynamic.md b/src/std/net/http/server/mux/dynamic.md
+index 9e504bf83..c2c89f2fc 100644
+--- a/src/std/net/http/server/mux/dynamic.md
++++ b/src/std/net/http/server/mux/dynamic.md
+@@ -33,6 +33,8 @@ See also [HTTP request routing](../mux.md).
+   ((root            : :string := (current-directory))
+    (handlers        : List    := [])
+    (enable-servlets : :boolean := #f)
++   ;; (path . Cache-Control) entries; the value is a string, or #f for none
++   (cache-control   :? List    := [])
+    (cache-ttl       : :real   := 120.)
+    (cache-max-size  : :fixnum := 16384)
+    (app             : :t      := #f)))
+@@ -41,6 +43,19 @@ See also [HTTP request routing](../mux.md).
+ Configures the document root, handler selection and cache lifetime of a dynamic
+ multiplexer. Servlets are disabled by default.
+ 
++Files are served by [caching file handlers](../handlers/file.md), with their
++validators. `cache-control:` sets their `Cache-Control` by path: a file gets
++the value of its own path, else that of the nearest directory above it that
++has an entry, else `no-cache`. A value of `#f` sends no field.
++
++```scheme
++(DynamicConfig root: "www"
++               cache-control: [(cons "/app" "public, max-age=31536000, immutable")])
++```
++
++`new-dynamic-mux` raises an error for an entry that is not a path and a
++string or `#f`, and for a path outside the root.
++
+ A request for a directory serves its `index.html`, or `403 Forbidden` when it
+ has none. When the request path lacks the trailing slash, as in `/docs`, the
+ response is instead `301 Moved Permanently` with `Location: docs/`, so that
+diff --git a/src/std/net/http/server/mux/dynamic.ss b/src/std/net/http/server/mux/dynamic.ss
+index faaa08f7d..18b5e0224 100644
+--- a/src/std/net/http/server/mux/dynamic.ss
++++ b/src/std/net/http/server/mux/dynamic.ss
+@@ -15,6 +15,8 @@
+   ((root            : :string := (current-directory))
+    (handlers        : List    := [])
+    (enable-servlets : :boolean := #f)
++   ;; (path . Cache-Control) entries; the value is a string, or #f for none
++   (cache-control   :? List    := [])
+    (cache-ttl       : :real   := 120.)
+    (cache-max-size  : :fixnum := 16384)
+    (app             : :t      := #f)))
+@@ -32,6 +34,7 @@
+                         (root :- :string)
+                         (handlers :- HashTable)
+                         (servlets :- HashTable)
++                        (cache-control :- HashTable)
+                         (mx :- :mutex)
+                         (cache :- HashTable)
+                         (cache-ttl :- :real)
+@@ -51,6 +54,16 @@
+     (set! self.cache-ttl (inexact cfg.cache-ttl))
+     (set! self.cache-max-size cfg.cache-max-size)
+     (set! self.handlers (make-hash-table-string))
++    (set! self.cache-control (make-hash-table-string))
++    ;; A configuration written before the field existed has #f.
++    (for (entry (or cfg.cache-control []))
++      (let (server-path (and (pair? entry)
++                             (string? (car entry))
++                             (or (not (cdr entry)) (string? (cdr entry)))
++                             (server-request-path (car entry))))
++        (unless server-path
++          (raise-bad-argument new-dynamic-mux "(path . Cache-Control) entry within the root" entry))
++        (hash-put! self.cache-control server-path (cdr entry))))
+     (when cfg.enable-servlets
+       (set! self.servlets (make-hash-table-string))
+       (set! self.mx (make-mutex 'mux-loader)))
+@@ -139,7 +152,9 @@
+                       (file-cache-entry file-path expire now
+                                         (find-servlet-handler self.servlets self.mx file-path self.cfg))
+                       (file-cache-entry file-path expire now
+-                                        (file-handler file-path path)))
++                                        (file-handler file-path path
++                                                      (find-cache-control self.cache-control
++                                                                          server-path))))
+                     (not-found-cache-entry expire))))))))
+       (hash-put! self.cache path entry)
+       (&cache-entry-handler entry))))
+@@ -175,19 +190,24 @@
+ ;; A directory is served as its index.html when the request path ends in a
+ ;; slash. Without the slash, relative links in the page would resolve against
+ ;; the parent directory, so the request is redirected to the path with one.
+-(def (file-handler (path         : :string)
+-                   (request-path : :string))
++(def (file-handler (path          : :string)
++                   (request-path  : :string)
++                   (cache-control : (Maybe :pair)))
+   => RequestHandler
++  (def (caching-file-handler path)
++    (if cache-control
++      (new-caching-file-handler path cache-control: (cdr cache-control))
++      (new-caching-file-handler path)))
+   (let (info (file-info path #t))
+     (cond
+      ((not (eq? (file-info-type info) 'directory))
+-      (new-caching-file-handler path))
++      (caching-file-handler path))
+      ((not (string-suffix? "/" request-path))
+       (directory-redirect-handler request-path))
+      (else
+       (let (index-html-path (path-expand "index.html" path))
+         (if (file-exists? index-html-path)
+-          (new-caching-file-handler index-html-path)
++          (caching-file-handler index-html-path)
+           Forbidden-handler))))))
+ 
+ ;; Redirects to the directory with a trailing slash. The Location is the last
+@@ -211,6 +231,20 @@
+                        headers)
+                      #u8()))))))
+ 
++;; The configured Cache-Control entry of the files at server-path: that of
++;; the path, else that of the nearest directory above it, else #f, for the
++;; file handlers' own.
++(def (find-cache-control (tab : HashTable) (server-path : :string))
++  => (Maybe :pair)
++  (let loop ((path server-path))
++    (cond
++     ((hash-key? tab path)
++      (cons path (hash-ref tab path)))
++     ((fx> (string-length path) 1)
++      (let (slash (string-rindex path #\/))
++        (loop (if (fxzero? slash) "/" (substring path 0 slash)))))
++     (else #f))))
++
+ (def (find-handler tab server-path)
+   (let loop ((path server-path))
+     (or (hash-get tab path)
+diff --git a/src/std/net/http/server/request.ss b/src/std/net/http/server/request.ss
+index ac454d662..f6ae0bd6d 100644
+--- a/src/std/net/http/server/request.ss
++++ b/src/std/net/http/server/request.ss
+@@ -263,13 +263,6 @@
+   (set! self.acted how)
+   (set! self.status code))
+ 
+-(def compress-threshold 4096)
+-
+-;; The codings the server compresses a body with as it is sent, in its order
+-;; of preference.
+-(def compress-codings
+-  ["gzip" "deflate"])
+-
+ ;; A handler that sets Content-Encoding has encoded the body itself, as a file
+ ;; handler does with a precompressed copy: the server leaves it as it is.
+ (def (content-encoding? (headers : (AList :string :string)))
+diff --git a/src/tools/gxhttpd.md b/src/tools/gxhttpd.md
+index 834f9466f..133c9c24f 100644
+--- a/src/tools/gxhttpd.md
++++ b/src/tools/gxhttpd.md
+@@ -40,6 +40,24 @@ with gzip or deflate if the browser accepts that coding. Large JavaScript, such
+ is the case for copies: brotli makes it a tenth of its size, but is too slow to
+ run on each request. See [precompressed copies](../std/net/http/server/handlers/file.md#precompressed-copies).
+ 
++### Caching
++
++Each file is sent with an `ETag` and a `Last-Modified`, and a browser that
++has it already gets `304 Not Modified` without the file. By default the
++worker sends `Cache-Control: no-cache`: the browser asks on each use, so an
++edit shows at once. Give files whose names change with their contents, such
++as hashed bundles, a long lifetime instead:
++
++```sh
++gerbil httpd config -c site.conf \
++  --cache-control '(("/app" . "public, max-age=31536000, immutable"))'
++```
++
++Each entry pairs a path with a `Cache-Control` value, or with `#f` for no
++field. A file gets the value of its own path, else that of the nearest
++directory above it that has one, else `no-cache`; an entry for `/` changes
++the default. See [validators](../std/net/http/server/handlers/file.md#validators-and-304-not-modified).
++
+ ## Configuration
+ 
+ Place `-g` (global environment) or `-G dir` (explicit `GERBIL_PATH`)
+@@ -54,6 +72,7 @@ use `config --print`. The settings for the site are as follows.
+ | `--root dir` | Content root for files served by the worker. |
+ | `--listen list` | Scheme list of HTTP or TLS listen addresses. |
+ | `--handlers list` | Scheme list of `(path . module)` entries. |
++| `--cache-control list` | Scheme list of `(path . value)` entries; see [caching](#caching). |
+ | `--enable-servlets` | Interpret `.ss` servlets in the content root. |
+ 
+ For a compiled handler such as `--handlers '(("/posts" . :site/blog))'`,
+diff --git a/src/tools/gxhttpd/config.ss b/src/tools/gxhttpd/config.ss
+index 73757bf49..8e9161684 100644
+--- a/src/tools/gxhttpd/config.ss
++++ b/src/tools/gxhttpd/config.ss
+@@ -47,6 +47,7 @@
+     (when .?backlog (set! cfg.backlog .backlog))
+     (when .?response-buffer (set! cfg.response-buffer .response-buffer))
+     (when .?handlers (set! cfg.mux.handlers .handlers))
++    (when .?cache-control (set! cfg.mux.cache-control .cache-control))
+     (when .?enable-servlets (set! cfg.mux.enable-servlets #t))
+     (when .?log-dir (set! cfg.log-dir .log-dir))
+     (when .?reuse-port (set! cfg.reuse-port #t)))
+diff --git a/src/tools/gxhttpd/opt.ss b/src/tools/gxhttpd/opt.ss
+index 8e461f54c..fdb54dac4 100644
+--- a/src/tools/gxhttpd/opt.ss
++++ b/src/tools/gxhttpd/opt.ss
+@@ -51,5 +51,7 @@
+     (option 'root "--root" help: "content root directory")
+     (option 'listen "--listen" value: string->object help: "list of HTTP or TLS listen addresses")
+     (option 'handlers "--handlers" value: string->object help: "list of (path . module) entries")
++    (option 'cache-control "--cache-control" value: string->object
++      help: "list of (path . Cache-Control) entries for files under the paths")
+     (flag 'enable-servlets "--enable-servlets" help: "interpret .ss servlets in the content root")
+     help: "edit or print the worker configuration"))
+-- 
+2.56.1
+
