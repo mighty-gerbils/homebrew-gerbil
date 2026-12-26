@@ -1,9 +1,8 @@
 class GerbilScheme < Formula
   desc "Opinionated dialect of Scheme designed for Systems Programming"
   homepage "https://cons.io"
-  url "https://git.cons.io/mighty-gerbils/gerbil.git",
-      tag:      "v0.19",
-      revision: "c8f2fb01f81b3c050af3cc884d0db3d6a54fb35c"
+  url "https://git.cons.io/mighty-gerbils/gerbil/releases/download/v0.19/gerbil-v0.19.tar.gz"
+  sha256 "be3a05dca0c354d45171256ae23c87b23911a350b17f1ee8fe0cca1e74a592de"
   license any_of: ["LGPL-2.1-or-later", "Apache-2.0"]
   head "https://git.cons.io/mighty-gerbils/gerbil.git", branch: "master"
 
