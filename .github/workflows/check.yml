@@ -2,6 +2,7 @@
 # expander as macro code, #1752, only the code that runs to JavaScript, a cache on the disk),
 # applied as patches over v0.19.1-staging, and over js-module-trim (#1732, with #1660), whose
 # trim decides what of :std ends up in a bundle; js-module-trim alone to compare.
+# Second run: the pushed PR branches, rebased on v0.19.1-staging 3c98785b3 and #1752 880fca870.
 # The build with target js, build.sh, then the npm packages' build and tests.
 name: check loader-compile-cache
 on:
@@ -18,9 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: staging+cache, branch: v0.19.1-staging, commit: 3c8c82e3ba9e8fe72ab019f30e34375ea247d58f, patches: patches }
-          - { name: trim+cache, branch: js-module-trim, commit: a4f3c72ed934d4ceb50b22aff1d7ecf5532118fe, patches: patches-trim }
-          - { name: trim, branch: js-module-trim, commit: a4f3c72ed934d4ceb50b22aff1d7ecf5532118fe, patches: '' }
+          - { name: types-macros, branch: js-loader-types-macros, commit: ee59c69494d3892a3aa983bfab66f2f686f452ba, patches: '' }
+          - { name: cache-stack, branch: js-loader-cache, commit: f8e1249a1c8e8a95ea042f7c6fc4447054bc560c, patches: '' }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
