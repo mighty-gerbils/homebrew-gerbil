@@ -49,7 +49,8 @@ jobs:
           tail -40 "$GITHUB_WORKSPACE/logs/build.log"
       - name: Protobuf enum module under import-module with eval
         if: ${{ !cancelled() }}
-        run: sh repro/run.sh "$HOME/gerbil" 2>&1 | tee "$GITHUB_WORKSPACE/logs/repro.log"
+        run: |
+          sh repro/run.sh "$HOME/gerbil" 2>&1 | tee "$GITHUB_WORKSPACE/logs/repro.log"
       - name: interpreter tests
         if: ${{ !cancelled() }}
         run: |
@@ -67,7 +68,8 @@ jobs:
           ./build.sh test std/encoding/protobuf/... 2>&1 | tee "$GITHUB_WORKSPACE/logs/test-protobuf.log"
       - name: Results
         if: ${{ !cancelled() }}
-        run: grep -iE 'passed|failed|FAILURE|ERROR|REPRO' logs/*.log | tail -80 || :
+        run: |
+          grep -iE 'passed|failed|FAILURE|ERROR|REPRO' logs/*.log | tail -80 || :
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
