@@ -32,8 +32,12 @@ fi
 build core $m core
 grep -i -A6 'os_io\.[ch].*\(warning\|error\)' "$logs"/*.log | head -150
 failed=0
-t="timeout 300"; $t true || t=
+# A native Windows program doesn't end with the timeout command, and it keeps a pipe open.
 for i in 1 2 3 4 5; do
-  time $t make -C tests test-raw-devices 2>&1 | tee -a "$logs/raw.log" || failed=1
+  make -C tests test-raw-devices > "$logs/raw$i.log" 2>&1 & pid=$!
+  (sleep 200; echo "TIMEOUT" >> "$logs/raw$i.log"; taskkill //F //IM raw-devices.exe || pkill raw-devices) > /dev/null 2>&1 & killer=$!
+  wait $pid || failed=1
+  kill $killer; cat "$logs/raw$i.log"
+  if grep -q TIMEOUT "$logs/raw$i.log"; then failed=1; break; fi
 done
 exit $failed

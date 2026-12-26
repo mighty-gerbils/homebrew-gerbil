@@ -801,10 +801,10 @@ index f9631ee8..29855365 100644
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
-index 00000000..bef59672
+index 00000000..b109875f
 --- /dev/null
 +++ b/tests/raw-devices.scm
-@@ -0,0 +1,781 @@
+@@ -0,0 +1,816 @@
 +;;; Waiting for input and output on raw devices, which are opened from
 +;;; a file descriptor.  The program does the I/O itself.
 +
@@ -917,6 +917,11 @@ index 00000000..bef59672
 +  return n;
 +}
 +
++static int new_pair (int *fds)
++{
++  return 0; /* there is no socketpair */
++}
++
 +static void ignore_invalid_parameter (const wchar_t *expression,
 +                                      const wchar_t *function,
 +                                      const wchar_t *file,
@@ -989,6 +994,15 @@ index 00000000..bef59672
 +static int new_pipe (int *fds)
 +{
 +  if (pipe (fds) != 0)
++    return 0;
++  nonblocking (fds[0]);
++  nonblocking (fds[1]);
++  return 1;
++}
++
++static int new_pair (int *fds)
++{
++  if (socketpair (AF_UNIX, SOCK_STREAM, 0, fds) != 0)
 +    return 0;
 +  nonblocking (fds[0]);
 +  nonblocking (fds[1]);
@@ -1129,6 +1143,7 @@ index 00000000..bef59672
 +((c-lambda () void "setup"))
 +
 +(define new-pipe      (c-lambda () bool "___result = new_pipe (fds);"))
++(define new-pair      (c-lambda () bool "___result = new_pair (fds);"))
 +(define fd-ref        (c-lambda (int) int "___result = fds[___arg1];"))
 +(define fd-open?      (c-lambda (int) bool "is_open"))
 +(define open-file     (c-lambda (char-string) int "open_file"))
@@ -1317,7 +1332,7 @@ index 00000000..bef59672
 +         (wfd (fd-ref 1)))
 +    (proc (open-raw rfd in) (open-raw wfd out))))
 +
-+(define (call-with-sockets proc)
++(define (call-with-connection proc)
 +  (let* ((lfd (listen-socket))
 +         (l (open-raw lfd in))
 +         (fd1 (new-socket))
@@ -1328,6 +1343,16 @@ index 00000000..bef59672
 +      (check "connect" (eqv? 0 (connect-waiting s1)))
 +      (close-port l)
 +      (proc s1 (open-raw fd2 inout)))))
++
++;; Local sockets are preferred, because the space for the output of a TCP
++;; connection can change at any time.
++
++(define (call-with-sockets proc)
++  (if (new-pair)
++      (let* ((fd1 (fd-ref 0))
++             (fd2 (fd-ref 1)))
++        (proc (open-raw fd1 inout) (open-raw fd2 inout)))
++      (call-with-connection proc)))
 +
 +;; Watch for a wait that blocks the whole program.
 +
@@ -1492,6 +1517,16 @@ index 00000000..bef59672
 +            (< (- (cpu-time) cpu) 0.25)))
 +   (close-port s1)
 +   (close-port s2)))
++
++(println "connection")
++
++(call-with-connection
++ (lambda (s1 s2)
++   (later 0.1 (write-some s1 (u8vector 1 2 3)))
++   (check "connection: input" (equal? (read-waiting s2 10) (u8vector 1 2 3)))
++   (later 0.1 (close-port s2))
++   (check "connection: end of file" (equal? (read-waiting s1 10) (u8vector)))
++   (close-port s1)))
 +
 +(println "refused connection")
 +
