@@ -1,0 +1,50 @@
+# A build of a branch of https://git.cons.io/mighty-gerbils/gerbil, and its tests.
+name: check
+on:
+  push:
+    branches: ["check/*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  # The whole build within 8 GB, without swap, on one core
+  small:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - run: |
+          git clone --branch "${GITHUB_REF_NAME#check/}" https://git.cons.io/mighty-gerbils/gerbil.git "$RUNNER_TEMP/gerbil"
+          make -C "$RUNNER_TEMP/gerbil/dist/container" debian docker=docker jobs=1 \
+              build_args="--memory=8g --memory-swap=8g"
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 3
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps time zlib1g-dev
+          git clone --branch "${GITHUB_REF_NAME#check/}" https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+      - working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j3
+      - name: Memory and graph of the discovery
+        working-directory: /var/tmp/gerbil/src/std
+        run: |
+          find . -name '*.ss' ! -name '*-test.ss' ! -name 'build*' ! -path '*test-support*' | sed 's|^\./|'"$PWD"'/|' | sort > /tmp/files
+          ../../run.sh /usr/bin/time -v gxc -deps -o /tmp/graph $(cat /tmp/files) 2>&1 | grep -v '^\*\*\* WARN' | tail -25 || true
+      - name: Test the compiler and std/make
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./build.sh test std/make-test.ss
+          ./build.sh test gerbil/test/...
