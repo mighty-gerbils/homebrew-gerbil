@@ -5,6 +5,10 @@
 #   gh workflow run doc-branch.yml -R mighty-gerbils/homebrew-gerbil --ref check/doc-branch -f ref=<ref>
 name: doc-branch
 on:
+  # a push builds the default ref; it also makes the workflow known, which workflow_dispatch
+  # needs on a branch other than the default one
+  push:
+    branches: ["check/doc-branch"]
   workflow_dispatch:
     inputs:
       ref:
