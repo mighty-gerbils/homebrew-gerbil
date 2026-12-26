@@ -1,0 +1,225 @@
+From fc4e5b737c2ffcdd399fff10a370e7772b7fb30c Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 06:01:46 -0700
+Subject: [PATCH 1/4] gerbil-loader, gerbil-scheme: the types for the expander
+ are macro code
+
+A module with types has <id>~0~types: the types that the expander uses,
+loaded from the .ssi with (%#begin-syntax (load-module "<id>~0~types")).
+They run in phase 1, with the macros. gerbil-loader took code for
+macros by the pattern ~[1-9]\d*$, which doesn't match ~0~types, and
+std.mjs took the last number of the path as the phase, 0. So both put
+the types with the code that runs: into every bundle of gerbil-loader,
+and into each std/<path>.js instead of std/<path>.macros.js.
+
+phaseOf in gerbil-scheme/src/modules.js (exported by gerbil-scheme/module)
+gives <id>~N~types the phase N + 1, also for several sections
+(~0~types-2) and a module inside another (<id>~<name>~0~types). Both
+use it.
+
+Nothing that runs loads the types: no code of phase 0 in the
+compiled standard library names them. The expander still gets them,
+from std/<path>.macros.js, which it loads when it needs a module, as
+for eval and the REPL. dist/std's code for running goes from 72.0 to
+51.1 MB.
+---
+ src/gerbil/js/AGENTS.md                      |  3 ++-
+ src/gerbil/js/gerbil-loader/src/compile.js   |  7 ++++---
+ src/gerbil/js/gerbil-loader/test/test.mjs    | 16 ++++++++++++++++
+ src/gerbil/js/gerbil-scheme/src/module.d.ts  |  2 +-
+ src/gerbil/js/gerbil-scheme/src/module.js    |  2 +-
+ src/gerbil/js/gerbil-scheme/src/modules.d.ts |  3 +++
+ src/gerbil/js/gerbil-scheme/src/modules.js   | 16 ++++++++++++++++
+ src/gerbil/js/gerbil-scheme/std.mjs          | 12 ++++--------
+ src/gerbil/js/gerbil-scheme/test/test.mjs    |  6 ++++++
+ src/gerbil/js/types-test.ts                  |  3 ++-
+ 10 files changed, 55 insertions(+), 15 deletions(-)
+
+diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
+index 4d5e7ebde..548dc2da8 100644
+--- a/src/gerbil/js/AGENTS.md
++++ b/src/gerbil/js/AGENTS.md
+@@ -42,7 +42,8 @@ Don't reopen these without asking.
+ - `gerbil.compile` gives `{ id, exports, files, modules }`. `files` are the `.ssi` and `.ssxi`
+   files by path, and `modules` the functions. `gerbil.load` writes the files to `/gerbil/lib`
+   and adds the functions as `<path>.o1`; then `(import :x)` runs them when needed.
+-- Code with a suffix `~1` to `~9` is for macros, and isn't needed at run time.
++- Code with a suffix `~1` to `~9` is for macros, and isn't needed at run time. Neither are the
++  types for the expander, `~0~types`, which run in phase 1 (`phaseOf` in `gerbil-scheme/src/modules.js`).
+ - Scheme lists become arrays, and arrays become vectors.
+ - A module that isn't in `/gerbil/lib` can come from the option `library` of `createGerbil`, an
+   asynchronous function. `__find-library-module` in `runtime/loader.ss` and
+diff --git a/src/gerbil/js/gerbil-loader/src/compile.js b/src/gerbil/js/gerbil-loader/src/compile.js
+index 95710aabe..1a503d166 100644
+--- a/src/gerbil/js/gerbil-loader/src/compile.js
++++ b/src/gerbil/js/gerbil-loader/src/compile.js
+@@ -3,7 +3,7 @@
+ import fs from 'fs';
+ import path from 'path';
+ import { createGerbil } from 'gerbil-scheme';
+-import { modulesSource } from 'gerbil-scheme/module';
++import { modulesSource, phaseOf } from 'gerbil-scheme/module';
+ 
+ let gerbil;                             // a promise; all the files share this compiler
+ let output = '';                        // the messages of the compiler
+@@ -17,8 +17,9 @@ export const loadPathOption = (option) =>
+   (option ?? (process.env.GERBIL_LOADPATH ?? '').split(path.delimiter))
+     .filter((dir) => dir).map((dir) => path.resolve(dir));
+ 
+-// is this the code of a later phase, for macros? JavaScript only needs the rest
+-const isForMacros = (modulePath) => /~[1-9]\d*$/.test(modulePath);
++// is this the code of a later phase, for macros, such as foo~1 or the types foo~0~types?
++// JavaScript only needs the rest
++const isForMacros = (modulePath) => phaseOf(modulePath) > 0;
+ 
+ const withoutMacros = (code) =>
+   Object.fromEntries(Object.entries(code).filter(([name]) => !isForMacros(name)));
+diff --git a/src/gerbil/js/gerbil-loader/test/test.mjs b/src/gerbil/js/gerbil-loader/test/test.mjs
+index 073dcafa4..2cf992dce 100644
+--- a/src/gerbil/js/gerbil-loader/test/test.mjs
++++ b/src/gerbil/js/gerbil-loader/test/test.mjs
+@@ -92,6 +92,22 @@ await test('struct', [7, true, false], async () => {
+ });
+ await test('error', /PAIR|NUMBER|Argument/, () => basic.add1('x'));
+ 
++// the code for macros, basic~1, and the types for the expander, basic~0~types, which run in
++// phase 1 too, aren't in what the loader gives the bundler
++await test('without the code for macros', [true, false, false], async () => {
++  const { code } = await webpack('basic.ss');
++  return [code.includes('"basic~0"'), code.includes('"basic~1"'), code.includes('~0~types')];
++});
++await test('a bundle without the types', [false, 13], async () => {
++  const { rolldown } = await import('rolldown');
++  write('bundle.mjs', "import { fib } from './basic.ss'; export const n = await fib(7);\n");
++  const build = await rolldown({ input: path.join(tmp, 'bundle.mjs'), plugins: [plugin()],
++                                 external: [/^gerbil-scheme/] });
++  const { output } = await build.write({ file: path.join(tmp, 'bundle.out.mjs'), format: 'es' });
++  return [output.some((chunk) => chunk.code?.includes('~0~types')),
++          (await import(path.join(tmp, 'bundle.out.mjs'))).n];
++});
++
+ // a package, with modules that import each other in both ways, and macros
+ write('app/gerbil.pkg', '(package: my/app)\n');
+ write('app/main.ss', `
+diff --git a/src/gerbil/js/gerbil-scheme/src/module.d.ts b/src/gerbil/js/gerbil-scheme/src/module.d.ts
+index 82f5c737e..b13710916 100644
+--- a/src/gerbil/js/gerbil-scheme/src/module.d.ts
++++ b/src/gerbil/js/gerbil-scheme/src/module.d.ts
+@@ -1,2 +1,2 @@
+ export { toModule } from 'gambit-scheme/module';
+-export { modulesSource, toModules } from './modules.js';
++export { modulesSource, phaseOf, toModules } from './modules.js';
+diff --git a/src/gerbil/js/gerbil-scheme/src/module.js b/src/gerbil/js/gerbil-scheme/src/module.js
+index 2e3389fdb..db5b9e1e3 100644
+--- a/src/gerbil/js/gerbil-scheme/src/module.js
++++ b/src/gerbil/js/gerbil-scheme/src/module.js
+@@ -1,3 +1,3 @@
+ // For the output of the native compilers: toModule is for gsc, toModules for gxc
+ export { toModule } from 'gambit-scheme/module';
+-export { modulesSource, toModules } from './modules.js';
++export { modulesSource, phaseOf, toModules } from './modules.js';
+diff --git a/src/gerbil/js/gerbil-scheme/src/modules.d.ts b/src/gerbil/js/gerbil-scheme/src/modules.d.ts
+index e35b98a15..f7c5903ba 100644
+--- a/src/gerbil/js/gerbil-scheme/src/modules.d.ts
++++ b/src/gerbil/js/gerbil-scheme/src/modules.d.ts
+@@ -23,3 +23,6 @@ export function modulesSource(compiled: CompiledCode): string;
+ 
+ /** Turn the output of gxc and gsc into the source of a JavaScript module. */
+ export function toModules(compiled: CompiledCode): string;
++
++/** The phase of a module's code, by its path: 0 for the code that runs, more for macros. */
++export function phaseOf(path: string): number;
+diff --git a/src/gerbil/js/gerbil-scheme/src/modules.js b/src/gerbil/js/gerbil-scheme/src/modules.js
+index 3699a812d..64b9c48b7 100644
+--- a/src/gerbil/js/gerbil-scheme/src/modules.js
++++ b/src/gerbil/js/gerbil-scheme/src/modules.js
+@@ -10,6 +10,22 @@
+ 
+ import { functionSource, toModule } from 'gambit-scheme/module';
+ 
++/**
++ * The phase of a module's code, by its path: 0 is the code that runs, the rest is for macros.
++ * gerbil/foo and gerbil/foo~0 run, gerbil/foo~1 is for macros, and so are the types for the
++ * expander, gerbil/foo~0~types, which run with the macros of phase 0, in phase 1. A module
++ * inside another, gerbil/foo~bar~1, has its own. A file can have several sections of types,
++ * gerbil/foo~0~types-2.
++ * @param {string} path
++ * @returns {number}
++ */
++export function phaseOf(path) {
++  const parts = path.split('~').slice(1);
++  const types = /^types(-\d+)?$/.test(parts.at(-1)) && /^\d+$/.test(parts.at(-2));
++  const phase = parts.filter((part) => /^\d+$/.test(part)).pop();
++  return phase === undefined ? 0 : Number(phase) + (types ? 1 : 0);
++}
++
+ /**
+  * @param {object} compiled
+  * @param {Record<string, string>} compiled.files
+diff --git a/src/gerbil/js/gerbil-scheme/std.mjs b/src/gerbil/js/gerbil-scheme/std.mjs
+index a80385fbd..8ee1ac96b 100644
+--- a/src/gerbil/js/gerbil-scheme/std.mjs
++++ b/src/gerbil/js/gerbil-scheme/std.mjs
+@@ -6,17 +6,13 @@ import fs from 'fs';
+ import path from 'path';
+ import { functionSource, toModule } from '../gambit/gambit-scheme/dist/module.js';
+ import { minify } from '../gambit/gambit-scheme/minify.mjs';
++import { phaseOf } from './src/modules.js';
+ 
+ const isTest = (id) => /-test$/.test(id);
+ 
+-// The phase of a compiled file: <id>.js has none, <id>~<phase>.js, <id>~<phase>~types.js and,
+-// for a module inside another, <id>~<name>~<phase>.js have the number after a ~.
+-// A pattern with an optional (?:~.*?)? before (?:~(\d+))? lets the first take the ~1
+-// and leaves the phase undefined, so macro code was taken for runtime code.
+-export const phaseOf = (name) => {
+-  const phase = name.split('~').slice(1).filter((part) => /^\d+$/.test(part)).pop();
+-  return phase === undefined ? 0 : Number(phase);
+-};
++// The phase of a compiled file, from its path (src/modules.js). Matching it with a pattern such
++// as (?:~.*?)?(?:~(\d+))? doesn't work: the first part takes the ~1 and leaves the phase
++// undefined, so macro code was taken for runtime code.
+ 
+ // the compiled modules: id -> { ssi, ssxi, code: phase -> path }
+ function findModules(lib) {
+diff --git a/src/gerbil/js/gerbil-scheme/test/test.mjs b/src/gerbil/js/gerbil-scheme/test/test.mjs
+index 0c1198dcb..8b18ad79f 100644
+--- a/src/gerbil/js/gerbil-scheme/test/test.mjs
++++ b/src/gerbil/js/gerbil-scheme/test/test.mjs
+@@ -124,6 +124,12 @@ await test('library without the expander', 'YWJj', async () => {
+     '(load-module "std/encoding/base64") (std/encoding/base64#u8vector->base64-string (string->utf8 "abc"))');
+ });
+ await test('runtime error', Error, () => runtime.eval('(car 1)'));
++// the types of a module are for the expander, as its macros: in <path>.macros.js only
++await test('types with the macros', [false, true], async () => [
++  'std/encoding/base64~0~types' in (await import('gerbil-scheme/std/encoding/base64')).default.modules,
++  'std/encoding/base64~0~types' in
++    (await import('gerbil-scheme/std/encoding/base64.macros')).default.modules
++]);
+ 
+ // A load or a fetch that failed is done again, and fetches at the same time ask once
+ const base64 = async () => (await import('gerbil-scheme/std/encoding/base64')).default;
+diff --git a/src/gerbil/js/types-test.ts b/src/gerbil/js/types-test.ts
+index 96a0dd527..871ce35d5 100644
+--- a/src/gerbil/js/types-test.ts
++++ b/src/gerbil/js/types-test.ts
+@@ -6,7 +6,7 @@ import plugin from './gambit/gambit-loader/dist/vite.js';
+ import { createGerbil, type Gerbil } from './gerbil-scheme/dist/index.js';
+ import { createGerbil as createRuntime } from './gerbil-scheme/dist/runtime.js';
+ import { addExpander } from './gerbil-scheme/dist/expander.js';
+-import { toModules } from './gerbil-scheme/dist/module.js';
++import { phaseOf, toModules } from './gerbil-scheme/dist/module.js';
+ import { gerbil as shared } from './gerbil-scheme/dist/shared.js';
+ import gerbilLoader from './gerbil-loader/dist/index.js';
+ import gerbilPlugin from './gerbil-loader/dist/vite.js';
+@@ -22,6 +22,7 @@ gerbilLoader.call({}, '');
+ gerbilPlugin().name.length;
+ const fib = (await shared.import({ files: {}, modules: {}, id: 'a', exports: {} })).fib;
+ (await gerbil.compileFile('a.ss')).sources;
++const phase: number = phaseOf('a~0~types');
+ plugin({ gsc: 'gsc' }).name.length;
+ loader.call({}, '');
+ // @ts-expect-error
+-- 
+2.56.1
+

@@ -1,0 +1,131 @@
+From ca46d6f3a55c98f051fdb86a2406834c96bf4ae9 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Fri, 25 Dec 2026 11:18:51 -0700
+Subject: [PATCH 2/4] gerbil-loader: compile a module's imports before it
+
+The optimizer only learns what a module provides, such as the entry of a
+function without its keywords (`name__%`), by compiling that module; it
+keeps that in memory. gerbil-scheme's compileFile compiled exactly the file
+it was given, and bundlers ask for an importer before its imports. So a
+module that imports a sibling .ss was compiled before the sibling, without
+its information: keyword calls went through keyword-dispatch, and other
+inlining across modules was lost. The result depended on the order of the
+files.
+
+It was also stale the other way round: when an import changed, only the
+expander reloaded it, and the importer was compiled again with what the
+optimizer had from the old version of the import.
+
+Now compileFile expands the file, compiles the local files that it imports
+first, unless they are compiled already for their current source, and then
+the file. A file's version changes with its text and with that of anything
+it imports, so a changed import is compiled again before its importers. The results
+are kept by path and version, so the bundler's later request for an import
+that was compiled this way doesn't compile it again.
+
+The test compiles an importer before its import, checks that it calls the
+entry without keywords, runs it, and changes the import so that it has no
+keywords anymore.
+---
+ src/gerbil/js/gerbil-loader/test/test.mjs  | 21 ++++++++++++
+ src/gerbil/js/gerbil-scheme/src/compile.js | 37 ++++++++++++++++++----
+ 2 files changed, 52 insertions(+), 6 deletions(-)
+
+diff --git a/src/gerbil/js/gerbil-loader/test/test.mjs b/src/gerbil/js/gerbil-loader/test/test.mjs
+index 2cf992dce..e4109c154 100644
+--- a/src/gerbil/js/gerbil-loader/test/test.mjs
++++ b/src/gerbil/js/gerbil-loader/test/test.mjs
+@@ -147,6 +147,27 @@ write('app/util/macros.ss', `
+ `);
+ await test('a repaired import', true, async () =>
+   (await webpack('app/main.ss')).code.includes('"repaired"'));
++// a bundler compiles a file before those that it imports; the optimizer must still know them
++write('kw/gerbil.pkg', '(package: kw)\n');
++write('kw/cell.ss', `
++(export cell-set!)
++(def (cell-set! v i x style: (style #f)) (vector-set! v i (list x style)))
++`);
++write('kw/sheet.ss', `
++(import "cell")
++(export go)
++(def (go x s) (let (v (make-vector 1 #f)) (cell-set! v 0 x style: s) (vector-ref v 0)))
++`);
++await test('an import is compiled first', true, async () =>
++  (await webpack('kw/sheet.ss')).code.includes('kw/cell#cell-set!__%'));
++await test('and runs', [1, 'bold'], async () => (await build('kw/sheet.ss')).go(1, 'bold'));
++write('kw/cell.ss', `
++(export cell-set!)
++(def (cell-set! v i x . rest) (vector-set! v i (cons x rest)))
++`);
++await test('a changed import is compiled again', false, async () =>
++  (await webpack('kw/sheet.ss')).code.includes('kw/cell#cell-set!__%'));
++
+ write('bad.ss', '(export f) (def (f) (if))');
+ await test('compile error', /bad\.ss/, () => webpack('bad.ss'));
+ 
+diff --git a/src/gerbil/js/gerbil-scheme/src/compile.js b/src/gerbil/js/gerbil-scheme/src/compile.js
+index ba88a0309..6dac1f3e1 100644
+--- a/src/gerbil/js/gerbil-scheme/src/compile.js
++++ b/src/gerbil/js/gerbil-scheme/src/compile.js
+@@ -60,19 +60,45 @@ function trackSources({ fs, reloadSource }) {
+         new Map(imports.map((path) => [path, sources.get(path).version]));
+     }
+   }
+-  return { refresh, record };
++  const version = (path) => sources.get(path)?.version ?? 0;
++  return { refresh, record, version };
+ }
+ 
+ /** Add compile and compileFile to a Gerbil from runtime.js that has the expander. */
+-export async function createCompiler({ fs, load, compiler }) {
++export async function createCompiler({ fs, load, eval: evaluate, compiler }) {
+   const { compileFile: compileToScheme, reloadSource, moduleInfo } = compiler;
+   const [gambit] = await Promise.all([createGambit(), load(compilerModules)]);
+-  const { refresh, record } = trackSources({ fs, reloadSource });
++  const { refresh, record, version } = trackSources({ fs, reloadSource });
++  const compiled = new Map();           // path -> { version, optimize, result }
+ 
+-  async function compileNow(file, { optimize = true } = {}) {
++  // The optimizer only knows what a module has, such as the entry of a function without
++  // its keywords, after compiling it, and doesn't forget it. So compile the files that a
++  // file imports before it, unless they are compiled as they are now.
++  async function compileNow(file, options = {}) {
++    const { optimize = true } = options;
++    if (await refresh(file) === 0) {    // new: expand it for js, as compileToScheme would
++      const root = packageRoot(fs, file);
++      if (root) await evaluate(`(unless (member ${JSON.stringify(root)} (load-path))
++                                  (add-load-path! ${JSON.stringify(root)}))`);
++      await reloadSource(file);
++    }
++    const [, sources] = await moduleInfo(file);
++    record(sources);
++    const before = compiled.get(file);
++    if (before?.version === version(file) && before.optimize === optimize) return before.result;
++    if (optimize) {
++      for (const other of sources.find(([path]) => path === file).slice(2)) {
++        await compileNow(other, options);
++      }
++    }
++    const result = await compileOne(file, optimize);
++    compiled.set(file, { version: version(file), optimize, result });
++    return result;
++  }
++
++  async function compileOne(file, optimize) {
+     const files = {};
+     const scheme = {};
+-    await refresh(file);
+     try {
+       await compileToScheme(file, packageRoot(fs, file), OUTPUT, optimize);
+     } finally {
+@@ -86,7 +112,6 @@ export async function createCompiler({ fs, load, compiler }) {
+       }
+     }
+     const [exports, sources] = await moduleInfo(file);
+-    record(sources);
+     const code = {};
+     for (const [path, text] of Object.entries(scheme)) {
+       code[path] = await gambit.compileToJs(text, path.replaceAll('/', '__'));
+-- 
+2.56.1
+

@@ -1,0 +1,834 @@
+From 8f16c657fc34ecba87322780a687fdf6db007f6d Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 06:24:44 -0700
+Subject: [PATCH 4/4] gerbil-loader: keep what it compiled for the next build
+
+Each new process of a bundler compiled the whole closure of local imports
+again: gerbil-scheme's compileFile expanded and compiled every file in
+memory, and nothing outlived the process. A module that imports a large
+one paid for the large one in every build and every start of the dev
+server.
+
+compileFile has the option cache, a directory on the disk (the option disk
+of createGerbil). After it compiles a file, it writes an entry there: what
+it gave (interfaces, Scheme, JavaScript, exports, the ids of the sources),
+the inputs and the keys of the entries of the files that it imports. The
+inputs are the files that Gerbil read or looked for on the disk meanwhile,
+by their SHA-256, or whether they are there: the source, the files that it
+includes, gerbil.pkg, and the places where an import could have been
+found. index.js gives Gerbil a node fs that records them (fs.js asks the
+disk for each read). What is read while a file is expanded belongs to the
+files that were expanded then, except for the sources of other modules,
+which count through the keys of the imports. The key of an entry is the
+hash of its inputs, the keys of its imports, the files of gerbil-scheme
+(by size and time) and the options.
+
+The next process takes a file from the cache when its inputs are as they
+were and its imports are there with the same keys, recursively. It writes
+the interfaces and the Scheme of all phases into /compile/cache/, at the
+end of the load path, imports the .ssi and puts the module into the
+expander's registry under the path of the source and its library path,
+so that relative and library imports of other files find it; load-module
+finds the code for macros there and interprets it, as the expander does
+with the macros of a source. The optimizer reads the .ssxi next to the
+.ssi. When a file changed, the files that it imported before are taken
+from the cache first, so only it is compiled. A file from the cache that
+changes later in the same process is expanded again, and its library path
+then names the new module.
+
+Gerbil's compiler and gsc are only loaded when something is compiled, so a
+build where everything comes from the cache doesn't load them.
+
+gerbil-loader uses node_modules/.cache/gerbil-loader of the package of the
+working directory, or GERBIL_LOADER_CACHE, or the option cache; false
+turns it off.
+
+A module that imports a copy of std/text/rx (61 kB): 65.9 s in the first
+process, 5.3 s in the next with the same output, 10.4 s after a change to
+the importer. Interfaces that can't be imported, such as those of
+before.
+---
+ src/gerbil/js/AGENTS.md                       |   8 +
+ src/gerbil/js/gerbil-loader/README.md         |  18 ++
+ src/gerbil/js/gerbil-loader/src/compile.js    |  29 ++-
+ src/gerbil/js/gerbil-loader/src/vite.d.ts     |   5 +
+ src/gerbil/js/gerbil-loader/test/cache.mjs    |  16 ++
+ src/gerbil/js/gerbil-loader/test/test.mjs     |  68 ++++++
+ src/gerbil/js/gerbil-scheme/README.md         |   7 +
+ .../js/gerbil-scheme/src/compile-cache.js     | 151 ++++++++++++
+ src/gerbil/js/gerbil-scheme/src/compile.js    | 225 +++++++++++++++---
+ src/gerbil/js/gerbil-scheme/src/index.d.ts    |   6 +
+ src/gerbil/js/gerbil-scheme/src/index.js      |  10 +-
+ src/gerbil/js/types-test.ts                   |   2 +
+ 12 files changed, 503 insertions(+), 42 deletions(-)
+ create mode 100644 src/gerbil/js/gerbil-loader/test/cache.mjs
+ create mode 100644 src/gerbil/js/gerbil-scheme/src/compile-cache.js
+
+diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
+index 548dc2da8..d0e6ab159 100644
+--- a/src/gerbil/js/AGENTS.md
++++ b/src/gerbil/js/AGENTS.md
+@@ -84,6 +84,14 @@ Don't reopen these without asking.
+ - Only node's timers have `hasRef` and may be unref'ed. In gjs, `unref` frees the timer, and
+   it crashes later during garbage collection.
+ - The expander caches modules by path. `gerbil-loader/src/compile.js` reloads changed ones.
++- The cache of `compileFile` (`gerbil-scheme/src/compile-cache.js`) has an entry for each file:
++  what compiling it gave, the files that Gerbil read or looked for on the disk meanwhile
++  (`recordingDisk` sees them, as `fs.js` asks the disk each time), and the keys of the entries of
++  its imports. A file from the cache is its `.ssi` in `/compile/cache/`, in the registry of the
++  expander under its path and `:<id>`; `load-module` finds the code of its phases there as
++  `.scm`, which the interpreter runs, as it runs the macros of a file that it expands. Where the
++  interface doesn't import (for now those of `#lang :std/encoding/protobuf/lang`, whose types
++  call `list`, which that prelude doesn't have, also in C), the file is compiled as before.
+ - The namespace of the compiler is `gxc#`, not `gerbil/compiler/driver#`.
+ - `module.js` takes every name that starts with `_` as one of Gambit's, so JavaScript in
+   `##inline-host-expression` can't use such names for its own variables.
+diff --git a/src/gerbil/js/gerbil-loader/README.md b/src/gerbil/js/gerbil-loader/README.md
+index d6ef69515..c618e6c98 100644
+--- a/src/gerbil/js/gerbil-loader/README.md
++++ b/src/gerbil/js/gerbil-loader/README.md
+@@ -68,6 +68,24 @@ gerbil({ loadPath: ['../gerbil-xlsx', '../gerbil-zip'] })   // vite and rollup
+ 
+ Without the option, the loader takes `GERBIL_LOADPATH`, separated by colons.
+ 
++## The cache
++
++The loader keeps what it compiles in `node_modules/.cache/gerbil-loader`, in the package of
++the working directory. The next build, or the next start of the dev server, takes a file
++from there instead of compiling it again, as long as it, the files that it imports or
++includes and gerbil-scheme are the same. When you change one file, only it and the files
++that import it are compiled again. Another directory, or none:
++
++```js
++gerbil({ cache: '.cache/gerbil' })                     // vite and rollup
++gerbil({ cache: false })
++{ loader: 'gerbil-loader', options: { cache: false } } // webpack
++```
++
++Without the option, the loader takes `GERBIL_LOADER_CACHE`, where `false` means none. Outside
++of a package, the cache is `gerbil-loader` in `XDG_CACHE_HOME` or `~/.cache`. Delete the
++directory to start over; a CI can keep it between runs.
++
+ ## What you get
+ 
+ - **Functions** return promises. You can give them JavaScript functions as callbacks.
+diff --git a/src/gerbil/js/gerbil-loader/src/compile.js b/src/gerbil/js/gerbil-loader/src/compile.js
+index cadd109ff..ad1dda722 100644
+--- a/src/gerbil/js/gerbil-loader/src/compile.js
++++ b/src/gerbil/js/gerbil-loader/src/compile.js
+@@ -1,6 +1,7 @@
+ // What the loaders for the bundlers have in common: compile a Gerbil file to a JavaScript
+ // module with the same exports
+ import fs from 'fs';
++import os from 'os';
+ import path from 'path';
+ import { createGerbil } from 'gerbil-scheme';
+ import { modulesSource, phaseOf } from 'gerbil-scheme/module';
+@@ -17,6 +18,25 @@ export const loadPathOption = (option) =>
+   (option ?? (process.env.GERBIL_LOADPATH ?? '').split(path.delimiter))
+     .filter((dir) => dir).map((dir) => path.resolve(dir));
+ 
++/**
++ * The directory to keep compiled files in, so that the next build doesn't compile them again:
++ * the option cache, or else GERBIL_LOADER_CACHE, or else node_modules/.cache/gerbil-loader in
++ * the package of the working directory, or else gerbil-loader in XDG_CACHE_HOME or ~/.cache;
++ * undefined without a cache, with false, '' or 'false'.
++ */
++export function cacheOption(option = process.env.GERBIL_LOADER_CACHE) {
++  if (option === false || option === '' || option === 'false') return undefined;
++  if (typeof option === 'string') return path.resolve(option);
++  for (let dir = process.cwd(); ; dir = path.dirname(dir)) {
++    if (fs.existsSync(path.join(dir, 'package.json'))) {
++      return path.join(dir, 'node_modules', '.cache', 'gerbil-loader');
++    }
++    if (path.dirname(dir) === dir) break;
++  }
++  const home = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
++  return path.join(home, 'gerbil-loader');
++}
++
+ // is this the code of a later phase, for macros, such as foo~1 or the types foo~0~types?
+ // JavaScript only needs the rest
+ const isForMacros = (modulePath) => phaseOf(modulePath) > 0;
+@@ -83,7 +103,7 @@ export { ${exports.join(', ')} };
+ `;
+ }
+ 
+-async function compileFile(file, dirs) {
++async function compileFile(file, dirs, cache) {
+   const log = (text) => { output += text; };
+   gerbil ??= createGerbil({ disk: fs, stdout: log, stderr: log });
+   output = '';
+@@ -93,7 +113,7 @@ async function compileFile(file, dirs) {
+       loadPath.add(dir);
+     }
+     // the bundle has no use for the code for macros: the expander here has them from the source
+-    const compiled = await (await gerbil).compileFile(file, { macros: false });
++    const compiled = await (await gerbil).compileFile(file, { macros: false, cache });
+     return {
+       code: moduleCode(file, compiled),
+       dependencies: Object.keys(compiled.sources).filter((other) => other !== file)
+@@ -108,13 +128,14 @@ let last = Promise.resolve();
+ /**
+  * Compile one file after the other, so that each gets its own messages.
+  * @param {string} file its path
+- * @param {{loadPath?: string[]}} [options] loadPath: see loadPathOption
++ * @param {{loadPath?: string[], cache?: string | false}} [options] loadPath: see
++ *   loadPathOption; cache: see cacheOption
+  * @returns {Promise<{code: string, dependencies: string[]}>} the source of the JavaScript
+  *   module, and the other files that it depends on, such as those with its macros
+  */
+ export function compile(file, options = {}) {
+   const dirs = loadPathOption(options.loadPath);
+-  const result = last.then(() => compileFile(file, dirs));
++  const result = last.then(() => compileFile(file, dirs, cacheOption(options.cache)));
+   last = result.catch(() => {});
+   return result;
+ }
+diff --git a/src/gerbil/js/gerbil-loader/src/vite.d.ts b/src/gerbil/js/gerbil-loader/src/vite.d.ts
+index b4deee977..7b4ba098a 100644
+--- a/src/gerbil/js/gerbil-loader/src/vite.d.ts
++++ b/src/gerbil/js/gerbil-loader/src/vite.d.ts
+@@ -6,6 +6,11 @@ export default function gerbil(options?: {
+   trim?: boolean | { modules?: boolean };
+   /** Directories of packages to import from; GERBIL_LOADPATH by default. */
+   loadPath?: string[];
++  /**
++   * The directory to keep compiled files in for the next build, false for none. By default
++   * GERBIL_LOADER_CACHE, or else node_modules/.cache/gerbil-loader.
++   */
++  cache?: string | false;
+ }): {
+   name: string;
+   transform(this: any, source: string, id: string):
+diff --git a/src/gerbil/js/gerbil-loader/test/cache.mjs b/src/gerbil/js/gerbil-loader/test/cache.mjs
+new file mode 100644
+index 000000000..753bdd10a
+--- /dev/null
++++ b/src/gerbil/js/gerbil-loader/test/cache.mjs
+@@ -0,0 +1,16 @@
++// © Gerbil contributors
++// For the tests of the cache, in a process of its own: compile files with the plugin for
++// vite and write files, in the order of the steps, and print the code for each file
++import fs from 'fs';
++import path from 'path';
++import plugin from 'gerbil-loader/vite';
++
++const { dir, cache, steps } = JSON.parse(process.argv[2]);
++const gerbil = plugin({ cache });
++const codes = [];
++for (const step of steps) {
++  if (step.write) fs.writeFileSync(path.join(dir, step.write), step.text);
++  else codes.push((await gerbil.transform.call({ addWatchFile() {} }, '', path.join(dir, step.file))).code);
++}
++console.log(JSON.stringify(codes));
++process.exit(0);
+diff --git a/src/gerbil/js/gerbil-loader/test/test.mjs b/src/gerbil/js/gerbil-loader/test/test.mjs
+index e4109c154..bb35690a8 100644
+--- a/src/gerbil/js/gerbil-loader/test/test.mjs
++++ b/src/gerbil/js/gerbil-loader/test/test.mjs
+@@ -14,6 +14,8 @@ const write = (name, text) => {
+   fs.mkdirSync(path.dirname(path.join(tmp, name)), { recursive: true });
+   fs.writeFileSync(path.join(tmp, name), text);
+ };
++// the cache of compiled files, see the tests of the cache at the end
++process.env.GERBIL_LOADER_CACHE = path.join(tmp, 'cache');
+ let failures = 0;
+ 
+ async function test(name, expected, run) {
+@@ -422,6 +424,72 @@ await test('trim, cutNames of the minified bundle', true, () =>
+ await test('trim, cutNames past an annotation', ['a', 'b'], () =>
+   [...cutNames('RTS.trimmed={cut:/* @__PURE__ */ "a,b".split(","),checked:!0}')]);
+ 
++
++// The cache: a later process takes what an earlier one compiled, as long as the files, those that
++// they import and include, and the compiler are the same
++const cache = path.join(tmp, 'cache-test');
++const inProcess = async (...steps) => JSON.parse((await promisify(execFile)(
++  process.execPath, [path.join(import.meta.dirname, 'cache.mjs'), JSON.stringify({ dir: tmp, cache, steps })],
++  { timeout: 300_000 })).stdout);
++// when the entry of a file was written
++const written = (name) => {
++  const dir = path.join(cache, 'v1');
++  for (const file of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
++    if (JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')).path === path.join(tmp, name)) {
++      return fs.statSync(path.join(dir, file)).mtimeMs;
++    }
++  }
++};
++const cell = (word) => `
++(export cell-set! from-cell data)
++(include "data.scm")
++(def (cell-set! v i x style: (style #f)) (vector-set! v i (list x style)))
++(defrules from-cell () ((_) '${word}))
++`;
++write('cached/gerbil.pkg', '(package: cached)\n');
++write('cached/data.scm', "(def data 'data-1)\n");
++write('cached/cell.ss', cell('one'));
++write('cached/sheet.ss', `
++(import "cell")
++(export go)
++(def (go x s)
++  (let (v (make-vector 1 #f))
++    (cell-set! v 0 x style: s)
++    [(vector-ref v 0) (symbol->string (from-cell)) (symbol->string data)]))
++`);
++const sheet = { file: 'cached/sheet.ss' };
++const [first] = await inProcess(sheet);
++await test('cache, the first process', [true, true], () =>
++  [first.includes('"one"'), first.includes('cached/cell#cell-set!__%')]);
++await test('cache, the next process takes it', [true, true], async () => {
++  const before = [written('cached/sheet.ss'), written('cached/cell.ss')];
++  const [code] = await inProcess(sheet);
++  return [code === first,
++          JSON.stringify([written('cached/sheet.ss'), written('cached/cell.ss')]) === JSON.stringify(before)];
++});
++await test('cache, and it runs', [[1, 'bold'], 'one', 'data-1'], async () =>
++  (await build('cached/sheet.ss', { cache })).go(1, 'bold'));
++await test('cache, a changed file, and its import from the cache', [true, true, true], async () => {
++  write('cached/sheet.ss', `${fs.readFileSync(path.join(tmp, 'cached/sheet.ss'), 'utf8')}(def unused 1)\n`);
++  const before = written('cached/cell.ss');
++  const [code] = await inProcess(sheet);
++  return [code !== first, code.includes('cached/cell#cell-set!__%'), written('cached/cell.ss') === before];
++});
++await test('cache, an import that changes in the same process', [true, true], async () => {
++  const [before, after] = await inProcess(sheet, { write: 'cached/cell.ss', text: cell('two') }, sheet);
++  return [before.includes('"one"'), after.includes('"two"')];
++});
++await test('cache, an import that changed before', [true, false], async () => {
++  write('cached/cell.ss', cell('three'));
++  const [code] = await inProcess(sheet);
++  return [code.includes('"three"'), code.includes('"two"')];
++});
++await test('cache, an included file that changed', [true, false], async () => {
++  write('cached/data.scm', "(def data 'data-2)\n");
++  const [, code] = await inProcess(sheet, { file: 'cached/cell.ss' });
++  return [code.includes('"data-2"'), code.includes('"data-1"')];
++});
++
+ // js-sync, in a process of its own, as a call that goes wrong can break the whole Gerbil
+ await test('js-sync', 'all ok', async () => {
+   const { stdout, stderr } = await promisify(execFile)(
+diff --git a/src/gerbil/js/gerbil-scheme/README.md b/src/gerbil/js/gerbil-scheme/README.md
+index b79742b4c..baaff0599 100644
+--- a/src/gerbil/js/gerbil-scheme/README.md
++++ b/src/gerbil/js/gerbil-scheme/README.md
+@@ -170,6 +170,13 @@ Gerbil's compiler makes Scheme, and the one in
+ [gambit-scheme](https://www.npmjs.com/package/gambit-scheme) turns that into JavaScript.
+ They are only loaded on the first call of `compile`.
+ 
++`compileFile(file, options)` compiles a file of `gerbil.fs`, and first the files that it
++imports, and returns the parts: the interfaces, the Scheme and the JavaScript. With
++`{ macros: false }`, the JavaScript is only the code that runs, as for a bundle. With a disk,
++`createGerbil({ disk: fs })`, and `{ cache: dir }`, it keeps what it compiles in `dir`: a
++later process takes a file and its imports from there, without compiling them, as long as
++they, the files that they include and gerbil-scheme are the same. gerbil-loader uses both.
++
+ ## Limits
+ 
+ - It is large: 1.4 MB for the runtime and 1 MB for the expander, compressed. Starting it
+diff --git a/src/gerbil/js/gerbil-scheme/src/compile-cache.js b/src/gerbil/js/gerbil-scheme/src/compile-cache.js
+new file mode 100644
+index 000000000..ed9f09f56
+--- /dev/null
++++ b/src/gerbil/js/gerbil-scheme/src/compile-cache.js
+@@ -0,0 +1,151 @@
++// © Gerbil contributors
++// The cache of compile.js on the disk: a later process takes a compiled file, and the files that
++// it imports, from there, instead of expanding and compiling them again.
++//
++// An entry is what compiling one file gave, and what that came from: the inputs, which are the
++// files that were read or looked for while it was expanded and compiled, and the keys of the
++// entries of the files that it imports. It holds while the inputs are as they were and the
++// entries of its imports hold, with the same keys. Each file has one entry for each compiler
++// and set of options; a new one replaces it.
++
++const FORMAT = 1;
++
++const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
++const sha256 = async (data) =>
++  hex(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? new TextEncoder().encode(data) : data));
++
++const kindOf = (stat) =>
++  (!stat ? null : stat.isFile() ? 'file' : stat.isDirectory() ? 'directory' : 'other');
++
++/**
++ * node's fs, which can record what Gerbil reads and looks for: the inputs of an entry.
++ * @param {object} disk node's fs
++ */
++export function recordingDisk(disk) {
++  let recording = false;
++  let seen = new Map();                 // path -> Uint8Array | kind | false: changed meanwhile
++  const note = (path, value) => {
++    if (!recording || typeof path !== 'string') return;
++    const before = seen.get(path);
++    if (before instanceof Uint8Array || before === false) {
++      if (value instanceof Uint8Array && !sameBytes(before, value)) seen.set(path, false);
++    } else {
++      seen.set(path, value);
++    }
++  };
++  const wrapped = Object.assign(Object.create(disk), {
++    statSync(path, options) {
++      let stat;
++      try { stat = disk.statSync(path, options); } catch (exn) { note(path, null); throw exn; }
++      note(path, kindOf(stat));
++      return stat;
++    },
++    readFileSync(path, ...rest) {
++      const data = disk.readFileSync(path, ...rest);
++      if (rest.length === 0) note(path, data);
++      return data;
++    }
++  });
++  return {
++    disk: wrapped,
++    /** Start recording, or not. */
++    record(on) { recording = on; seen = new Map(); },
++    /** What was read and looked for since the last take, path -> bytes, kind or false. */
++    take() { const result = seen; seen = new Map(); return result; }
++  };
++}
++
++function sameBytes(a, b) {
++  if (a === false || a.length !== b.length) return false;
++  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
++  return true;
++}
++
++/**
++ * The cache in a directory.
++ * @param {object} disk node's fs, not recording
++ * @param {string} dir
++ * @param {string} identity the compiler and the options; entries for another one don't count
++ */
++export function openCache(disk, dir, identity) {
++  const root = `${dir}/v${FORMAT}`;
++  const entryFile = async (path) => `${root}/${(await sha256(`${identity}\0${path}`)).slice(0, 40)}.json`;
++
++  // the inputs as they are kept: [path, { sha256 } | kind]; undefined if a file changed
++  async function inputs(seen) {
++    const result = [];
++    for (const [path, value] of [...seen].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
++      if (value === false) return undefined;
++      result.push([path, value instanceof Uint8Array ? { sha256: await sha256(value) } : value]);
++    }
++    return result;
++  }
++
++  // are the inputs as they were?
++  async function holds(kept) {
++    for (const [path, value] of kept) {
++      const stat = disk.statSync(path, { throwIfNoEntry: false });
++      if (value?.sha256) {
++        if (!stat?.isFile() || await sha256(disk.readFileSync(path)) !== value.sha256) return false;
++      } else if (kindOf(stat) !== value) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  return {
++    /**
++     * The entry of a file if its inputs are as they were, or with changed, also if not; its
++     * imports aren't checked.
++     */
++    async read(path, { changed = false } = {}) {
++      let entry;
++      try {
++        entry = JSON.parse(disk.readFileSync(await entryFile(path), 'utf8'));
++      } catch {
++        return undefined;
++      }
++      if (entry.format !== FORMAT || entry.identity !== identity || entry.path !== path) return undefined;
++      return changed || await holds(entry.inputs).catch(() => false) ? entry : undefined;
++    },
++
++    /**
++     * Keep what compiling a file gave.
++     * @param {string} path
++     * @param {Map} seen what was read and looked for, from recordingDisk
++     * @param {string[]} imports the files that it imports
++     * @param {Record<string, string>} importKeys their keys
++     * @param {object} result
++     * @returns {Promise<string | undefined>} the key, or undefined if a file changed meanwhile
++     */
++    async write(path, seen, imports, importKeys, result) {
++      const kept = await inputs(seen);
++      if (!kept) return undefined;
++      const key = await sha256(JSON.stringify([identity, path, kept, importKeys]));
++      const entry = { format: FORMAT, identity, path, key, inputs: kept, imports, importKeys, result };
++      const file = await entryFile(path);
++      const temporary = `${file}.${Math.random().toString(36).slice(2)}.tmp`;
++      try {
++        disk.mkdirSync(root, { recursive: true });
++        disk.writeFileSync(temporary, JSON.stringify(entry));
++        disk.renameSync(temporary, file);
++      } catch {
++        try { disk.unlinkSync(temporary); } catch {}
++        return undefined;               // the cache is only there to save time
++      }
++      return key;
++    }
++  };
++}
++
++/** A string for what the compiler is: its files, as they are, from their size and time. */
++export function compilerIdentity(disk, url, names) {
++  if (!disk || new URL(url).protocol !== 'file:') return undefined;
++  const parts = [];
++  for (const name of names) {
++    const stat = disk.statSync(decodeURIComponent(new URL(name, url).pathname), { throwIfNoEntry: false });
++    parts.push(`${name}:${stat ? `${stat.size}:${stat.mtimeMs}` : '-'}`);
++  }
++  return parts.join(' ');
++}
+diff --git a/src/gerbil/js/gerbil-scheme/src/compile.js b/src/gerbil/js/gerbil-scheme/src/compile.js
+index 49261dd51..36093b1aa 100644
+--- a/src/gerbil/js/gerbil-scheme/src/compile.js
++++ b/src/gerbil/js/gerbil-scheme/src/compile.js
+@@ -2,10 +2,11 @@
+ // in gambit-scheme turns that into JavaScript.
+ 
+ import { createGambit } from 'gambit-scheme';
+-import compilerModules from './compiler-modules.js';
+ import { phaseOf, toModules } from './modules.js';
++import { compilerIdentity, openCache } from './compile-cache.js';
+ 
+ const OUTPUT = '/compile/lib/';
++const CACHE = '/compile/cache/';    // what comes from the cache on the disk
+ 
+ // the paths of the files in a directory and the directories in it, relative to it
+ function listFiles(fs, dir, prefix = '') {
+@@ -61,64 +62,92 @@ function trackSources({ fs, reloadSource }) {
+     }
+   }
+   const version = (path) => sources.get(path)?.version ?? 0;
+-  return { refresh, record, version };
++  const versions = () => new Map([...sources].map(([path, { version }]) => [path, version]));
++  // a file from elsewhere than the expander, with its imports
++  function adopt(path, imports) {
++    sources.set(path, { text: fs.readFileSync(path), version: 1,
++                        imports: new Map(imports.map((path) => [path, version(path)])) });
++  }
++  return { refresh, record, version, versions, adopt };
+ }
+ 
+ /** Add compile and compileFile to a Gerbil from runtime.js that has the expander. */
+-export async function createCompiler({ fs, load, eval: evaluate, compiler }) {
++export async function createCompiler({ fs, load, eval: evaluate, compiler, disk }) {
+   const { compileFile: compileToScheme, reloadSource, moduleInfo } = compiler;
+-  const [gambit] = await Promise.all([createGambit(), load(compilerModules)]);
+-  const { refresh, record, version } = trackSources({ fs, reloadSource });
++  // Gambit's compiler and Gerbil's, loaded when something is compiled, not taken from the cache
++  let compilers;
++  const loadCompilers = () => compilers ??= Promise.all([
++    createGambit(), import('./compiler-modules.js').then((modules) => load(modules.default))
++  ]);
++  const restored = new Map();           // file -> its id, for those from the cache
++  const { refresh, record, version, adopt, versions } = trackSources({
++    fs,
++    async reloadSource(path) {
++      await reloadSource(path);
++      // the interface from the cache was also the module of its library path
++      if (restored.has(path)) await evaluate(`(hash-put! gx#__module-registry
++        (string->symbol ${JSON.stringify(`:${restored.get(path)}`)})
++        (hash-get gx#__module-registry ${JSON.stringify(path)}))`);
++    }
++  });
+   const compiled = new Map();           // path -> { version, optimize, macros, result }
++  const caches = new Map();             // `${optimize} ${directory}` -> cache
++  const keys = new Map();               // path -> { key, version }: its entry in the cache
++  const pending = new Map();            // path -> what was read while it was expanded
++  const interfaces = new Map();         // the .ssi of a file from the cache -> the file
++  const fromCache = (path) => interfaces.get(path) ?? path;
++  const moduleInfoOf = async (file) => {
++    const [exports, sources] = await moduleInfo(file);
++    return [exports, sources.map((paths) => [fromCache(paths[0]), paths[1], ...paths.slice(2).map(fromCache)])];
++  };
++  const identity = compilerIdentity(disk?.disk, import.meta.url, [
++    'gerbil.js', 'expander-modules.js', 'compiler-modules.js', 'compile.js', 'compile-cache.js',
++    'std/index.js'
++  ]);
+ 
+   // The optimizer only knows what a module has, such as the entry of a function without
+   // its keywords, after compiling it, and doesn't forget it. So compile the files that a
+   // file imports before it, unless they are compiled as they are now.
+   async function compileNow(file, options = {}) {
+     const { optimize = true, macros = true } = options;
++    // only for files on the disk: those in memory aren't recorded as inputs
++    const cache = options.cache && disk?.disk.existsSync(file) && cacheIn(options.cache, optimize);
++    if (cache && version(file) === 0) {
++      const result = await restore(cache, file, optimize, macros);
++      if (result) return result;
++      // it changed: the files that it imported before may still be there
++      for (const other of (await cache.read(file, { changed: true }))?.imports ?? []) {
++        if (version(other) === 0) await restore(cache, other, optimize, macros);
++      }
++    }
++    const before = versions();
++    disk?.take();
+     if (await refresh(file) === 0) {    // new: expand it for js, as compileToScheme would
+       const root = packageRoot(fs, file);
+       if (root) await evaluate(`(unless (member ${JSON.stringify(root)} (load-path))
+                                   (add-load-path! ${JSON.stringify(root)}))`);
+       await reloadSource(file);
+     }
+-    const [, sources] = await moduleInfo(file);
++    const [, sources] = await moduleInfoOf(file);
+     record(sources);
+-    const before = compiled.get(file);
+-    if (before?.version === version(file) && before.optimize === optimize) {
+-      return withMacros(before, macros);
+-    }
+-    if (optimize) {
+-      for (const other of sources.find(([path]) => path === file).slice(2)) {
+-        await compileNow(other, options);
+-      }
++    if (cache) expanded(before, disk.take());
++    const done = compiled.get(file);
++    if (done?.version === version(file) && done.optimize === optimize) return withMacros(done, macros);
++    const imports = sources.find(([path]) => path === file).slice(2);
++    if (optimize || cache) {
++      for (const other of imports) await compileNow(other, options);
+     }
++    disk?.take();
+     const result = await compileOne(file, optimize, macros);
+     compiled.set(file, { version: version(file), optimize, macros, result });
+-    return result;
+-  }
+-
+-  // what was compiled before, also with the code for macros if asked for
+-  async function withMacros(before, macros) {
+-    if (macros && !before.macros) {
+-      await toJs(before.result, true);
+-      before.macros = true;
+-    }
+-    return before.result;
+-  }
+-
+-  // compile the Scheme to JavaScript, without the code for macros unless asked to
+-  async function toJs(result, macros) {
+-    for (const [path, text] of Object.entries(result.scheme)) {
+-      if (path in result.code || (!macros && phaseOf(path) > 0)) continue;
+-      result.code[path] = await gambit.compileToJs(text, path.replaceAll('/', '__'));
+-    }
++    if (cache) await keep(cache, file, imports, result);
+     return result;
+   }
+ 
+   async function compileOne(file, optimize, macros) {
+     const files = {};
+     const scheme = {};
++    await loadCompilers();
+     try {
+       await compileToScheme(file, packageRoot(fs, file), OUTPUT, optimize);
+     } finally {
+@@ -131,12 +160,138 @@ export async function createCompiler({ fs, load, eval: evaluate, compiler }) {
+         else files[path] = text;
+       }
+     }
+-    const [exports, sources] = await moduleInfo(file);
+-    return toJs({
++    const [exports, sources] = await moduleInfoOf(file);
++    const result = {
+       files, code: {}, scheme, exports: Object.fromEntries(exports),
+       id: sources.find(([path]) => path === file)[1],
+       sources: Object.fromEntries(sources.map(([path, id]) => [path, id]))
+-    }, macros);
++    };
++    return toJs(result, macros);
++  }
++
++  // what was compiled before, also with the code for macros if asked for
++  async function withMacros(done, macros) {
++    if (macros && !done.macros) {
++      await toJs(done.result, true);
++      done.macros = true;
++    }
++    return done.result;
++  }
++
++  // compile the Scheme to JavaScript, without the code for macros unless asked to
++  async function toJs(result, macros) {
++    for (const [path, text] of Object.entries(result.scheme)) {
++      if (path in result.code || (!macros && phaseOf(path) > 0)) continue;
++      const [gambit] = await loadCompilers();
++      result.code[path] = await gambit.compileToJs(text, path.replaceAll('/', '__'));
++    }
++    return result;
++  }
++
++  // The cache, see compile-cache.js. What is read while a file is expanded belongs to the
++  // files that were expanded then, except for the other files of modules, which count as
++  // imports. What is read while it is compiled belongs to it.
++  function cacheIn(dir, optimize) {
++    if (!identity) return undefined;    // not on a disk
++    const key = `${optimize} ${dir}`;
++    if (!caches.has(key)) {
++      disk.record(true);
++      caches.set(key, openCache(disk.disk, dir, `${identity} optimize:${optimize}`));
++    }
++    return caches.get(key);
++  }
++
++  function expanded(before, seen) {
++    const now = versions();
++    for (const [path, version] of now) {
++      if (before.get(path) === version) continue;
++      pending.set(path, new Map([...seen].filter(([other]) => other === path || !now.has(other))));
++    }
++  }
++
++  async function keep(cache, file, imports, result) {
++    const seen = pending.get(file);
++    pending.delete(file);
++    if (!seen) return;
++    for (const [path, value] of disk.take()) if (!seen.has(path)) seen.set(path, value);
++    for (const path of seen.keys()) if (/^\/(compile|gerbil)(\/|$)/.test(path)) seen.delete(path);
++    const importKeys = {};
++    for (const other of imports) {
++      const kept = keys.get(other);
++      if (kept?.version !== version(other)) return;
++      importKeys[other] = kept.key;
++    }
++    const { files, code, scheme, exports, id, sources } = result;
++    const key = await cache.write(file, seen, imports, importKeys,
++                                  { files, code, scheme, exports, id, sources });
++    if (key) keys.set(file, { key, version: version(file) });
++  }
++
++  // a file and what it imports from the cache, if all are there as they are now
++  async function restore(cache, file, optimize, macros) {
++    const entries = new Map();
++    if (!await check(cache, file, entries) || !await install(file, entries, optimize)) return undefined;
++    return withMacros(compiled.get(file), macros);
++  }
++
++  // the entry of a file that holds, with those of its imports, or of one in this process
++  async function check(cache, file, entries) {
++    if (entries.has(file)) return entries.get(file);
++    entries.set(file, undefined);       // in a circle
++    let entry;
++    if (version(file) !== 0) {
++      const kept = keys.get(file);
++      entry = kept && await refresh(file) === kept.version ? { key: kept.key } : undefined;
++    } else {
++      entry = await cache.read(file);
++      for (const other of entry?.imports ?? []) {
++        if ((await check(cache, other, entries))?.key !== entry.importKeys[other]) {
++          entry = undefined;
++          break;
++        }
++      }
++    }
++    entries.set(file, entry);
++    return entry;
++  }
++
++  // give the expander the interface of a file from the cache, and the code of all phases,
++  // which load-module finds in CACHE (the end of the load path), after those of its imports
++  let cacheOnLoadPath = false;
++  async function install(file, entries, optimize) {
++    if (version(file) !== 0) return true;
++    const { result, imports, key } = entries.get(file);
++    for (const other of imports) if (!await install(other, entries, optimize)) return false;
++    try {
++      if (!cacheOnLoadPath) {
++        await evaluate(`(set-load-path! (append (load-path) (list ${JSON.stringify(CACHE)})))`);
++        cacheOnLoadPath = true;
++      }
++      const root = packageRoot(fs, file);
++      if (root) await evaluate(`(unless (member ${JSON.stringify(root)} (load-path))
++                                  (add-load-path! ${JSON.stringify(root)}))`);
++      for (const [path, text] of Object.entries(result.files)) fs.writeFileSync(CACHE + path, text);
++      for (const [path, text] of Object.entries(result.scheme)) fs.writeFileSync(`${CACHE}${path}.scm`, text);
++      // as the interface imports them by library path, also for files without a package
++      const library = (id) => `(string->symbol ${JSON.stringify(`:${id}`)})`;
++      const registered = imports.map((other) => `(unless (hash-get registry ${library(result.sources[other])})
++        (hash-put! registry ${library(result.sources[other])} (hash-get registry ${JSON.stringify(other)})))`);
++      const ssi = `${CACHE}${result.id}.ssi`;
++      await evaluate(`(let (registry gx#__module-registry)
++        ${registered.join('\n')}
++        (let (ctx (gx#import-module ${JSON.stringify(ssi)}))
++          (hash-put! registry ${JSON.stringify(file)} ctx)
++          (hash-put! registry ${library(result.id)} ctx)))`);
++      interfaces.set(ssi, file);
++      restored.set(file, result.id);
++    } catch {
++      return false;                     // then it is expanded and compiled
++    }
++    adopt(file, imports);
++    keys.set(file, { key, version: version(file) });
++    const macros = Object.keys(result.scheme).every((path) => path in result.code);
++    compiled.set(file, { version: version(file), optimize, macros, result });
++    return true;
+   }
+ 
+   // the compiler isn't reentrant, so compile one module after the other
+diff --git a/src/gerbil/js/gerbil-scheme/src/index.d.ts b/src/gerbil/js/gerbil-scheme/src/index.d.ts
+index 66b528371..15ff2ce82 100644
+--- a/src/gerbil/js/gerbil-scheme/src/index.d.ts
++++ b/src/gerbil/js/gerbil-scheme/src/index.d.ts
+@@ -10,6 +10,12 @@ export interface CompileOptions {
+    * import this one. On by default; without it, `code` only has the code that runs.
+    */
+   macros?: boolean;
++  /**
++   * A directory on the disk (the option `disk` of `createGerbil`) to keep what `compileFile`
++   * compiles in: a later Gerbil takes a file and the files that it imports from there, while
++   * they, what they include and the compiler are the same.
++   */
++  cache?: string;
+ }
+ 
+ export interface CompiledFile extends Required<CompiledCode> {
+diff --git a/src/gerbil/js/gerbil-scheme/src/index.js b/src/gerbil/js/gerbil-scheme/src/index.js
+index d2e6d157a..272b0a911 100644
+--- a/src/gerbil/js/gerbil-scheme/src/index.js
++++ b/src/gerbil/js/gerbil-scheme/src/index.js
+@@ -4,6 +4,7 @@
+ import { createGerbil as createRuntime } from './runtime.js';
+ import { addExpander } from './expander.js';
+ import { library } from './std/index.js';
++import { recordingDisk } from './compile-cache.js';
+ 
+ /**
+  * Start a new Gerbil.
+@@ -12,13 +13,16 @@ import { library } from './std/index.js';
+  *   compile: (code: string, name?: string, options?: object) => Promise<string>
+  *   compileFile: (file: string, options?: object) => Promise<object>
+  */
+-export async function createGerbil(options) {
+-  const gerbil = await createRuntime({ library, ...options });
++export async function createGerbil(options = {}) {
++  // with a disk, the compiler can keep what it compiled there (the option cache), and needs
++  // to know what it read
++  const disk = options.disk && recordingDisk(options.disk);
++  const gerbil = await createRuntime({ library, ...options, ...(disk && { disk: disk.disk }) });
+   await addExpander(gerbil);
+ 
+   let compiler;                         // a promise, as it is only loaded on first use
+   const loadCompiler = () =>
+-    compiler ??= import('./compile.js').then(({ createCompiler }) => createCompiler(gerbil));
++    compiler ??= import('./compile.js').then(({ createCompiler }) => createCompiler({ ...gerbil, disk }));
+   const { compiler: _, ...rest } = gerbil;
+   return {
+     ...rest,
+diff --git a/src/gerbil/js/types-test.ts b/src/gerbil/js/types-test.ts
+index 871ce35d5..138205017 100644
+--- a/src/gerbil/js/types-test.ts
++++ b/src/gerbil/js/types-test.ts
+@@ -23,6 +23,8 @@ gerbilPlugin().name.length;
+ const fib = (await shared.import({ files: {}, modules: {}, id: 'a', exports: {} })).fib;
+ (await gerbil.compileFile('a.ss')).sources;
+ const phase: number = phaseOf('a~0~types');
++(await gerbil.compileFile('a.ss', { macros: false, cache: '.cache' })).code;
++gerbilPlugin({ cache: false, loadPath: [] }).name.length;
+ plugin({ gsc: 'gsc' }).name.length;
+ loader.call({}, '');
+ // @ts-expect-error
+-- 
+2.56.1
+

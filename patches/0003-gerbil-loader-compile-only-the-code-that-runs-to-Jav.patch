@@ -1,0 +1,171 @@
+From 286362631e2d73e4c2db6485330dd274ed768163 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 06:06:16 -0700
+Subject: [PATCH 3/4] gerbil-loader: compile only the code that runs to
+ JavaScript
+
+gerbil-scheme's compileFile compiled every output of gxc to JavaScript
+with gsc: the code that runs, the code for macros (<id>~1, ...) and the
+types for the expander (<id>~0~types). gerbil-loader then threw the code
+for macros away, as a bundle has no use for it; its expander has the
+macros from the sources. Most of the time of gsc went to code that
+nobody used, about half of it for a module with many types.
+
+compileFile has the option macros, on by default. Without it, code only
+has what runs. A later compileFile of the same file with macros compiles
+the rest, from the Scheme that it kept. gerbil-loader asks for none.
+---
+ src/gerbil/js/gerbil-loader/src/compile.js |  3 +-
+ src/gerbil/js/gerbil-scheme/src/compile.js | 44 +++++++++++++++-------
+ src/gerbil/js/gerbil-scheme/src/index.d.ts |  5 +++
+ src/gerbil/js/gerbil-scheme/test/test.mjs  | 13 +++++++
+ 4 files changed, 50 insertions(+), 15 deletions(-)
+
+diff --git a/src/gerbil/js/gerbil-loader/src/compile.js b/src/gerbil/js/gerbil-loader/src/compile.js
+index 1a503d166..cadd109ff 100644
+--- a/src/gerbil/js/gerbil-loader/src/compile.js
++++ b/src/gerbil/js/gerbil-loader/src/compile.js
+@@ -92,7 +92,8 @@ async function compileFile(file, dirs) {
+       await (await gerbil).eval(`(add-load-path! ${JSON.stringify(dir)})`);
+       loadPath.add(dir);
+     }
+-    const compiled = await (await gerbil).compileFile(file);
++    // the bundle has no use for the code for macros: the expander here has them from the source
++    const compiled = await (await gerbil).compileFile(file, { macros: false });
+     return {
+       code: moduleCode(file, compiled),
+       dependencies: Object.keys(compiled.sources).filter((other) => other !== file)
+diff --git a/src/gerbil/js/gerbil-scheme/src/compile.js b/src/gerbil/js/gerbil-scheme/src/compile.js
+index 6dac1f3e1..49261dd51 100644
+--- a/src/gerbil/js/gerbil-scheme/src/compile.js
++++ b/src/gerbil/js/gerbil-scheme/src/compile.js
+@@ -3,7 +3,7 @@
+ 
+ import { createGambit } from 'gambit-scheme';
+ import compilerModules from './compiler-modules.js';
+-import { toModules } from './modules.js';
++import { phaseOf, toModules } from './modules.js';
+ 
+ const OUTPUT = '/compile/lib/';
+ 
+@@ -69,13 +69,13 @@ export async function createCompiler({ fs, load, eval: evaluate, compiler }) {
+   const { compileFile: compileToScheme, reloadSource, moduleInfo } = compiler;
+   const [gambit] = await Promise.all([createGambit(), load(compilerModules)]);
+   const { refresh, record, version } = trackSources({ fs, reloadSource });
+-  const compiled = new Map();           // path -> { version, optimize, result }
++  const compiled = new Map();           // path -> { version, optimize, macros, result }
+ 
+   // The optimizer only knows what a module has, such as the entry of a function without
+   // its keywords, after compiling it, and doesn't forget it. So compile the files that a
+   // file imports before it, unless they are compiled as they are now.
+   async function compileNow(file, options = {}) {
+-    const { optimize = true } = options;
++    const { optimize = true, macros = true } = options;
+     if (await refresh(file) === 0) {    // new: expand it for js, as compileToScheme would
+       const root = packageRoot(fs, file);
+       if (root) await evaluate(`(unless (member ${JSON.stringify(root)} (load-path))
+@@ -85,18 +85,38 @@ export async function createCompiler({ fs, load, eval: evaluate, compiler }) {
+     const [, sources] = await moduleInfo(file);
+     record(sources);
+     const before = compiled.get(file);
+-    if (before?.version === version(file) && before.optimize === optimize) return before.result;
++    if (before?.version === version(file) && before.optimize === optimize) {
++      return withMacros(before, macros);
++    }
+     if (optimize) {
+       for (const other of sources.find(([path]) => path === file).slice(2)) {
+         await compileNow(other, options);
+       }
+     }
+-    const result = await compileOne(file, optimize);
+-    compiled.set(file, { version: version(file), optimize, result });
++    const result = await compileOne(file, optimize, macros);
++    compiled.set(file, { version: version(file), optimize, macros, result });
+     return result;
+   }
+ 
+-  async function compileOne(file, optimize) {
++  // what was compiled before, also with the code for macros if asked for
++  async function withMacros(before, macros) {
++    if (macros && !before.macros) {
++      await toJs(before.result, true);
++      before.macros = true;
++    }
++    return before.result;
++  }
++
++  // compile the Scheme to JavaScript, without the code for macros unless asked to
++  async function toJs(result, macros) {
++    for (const [path, text] of Object.entries(result.scheme)) {
++      if (path in result.code || (!macros && phaseOf(path) > 0)) continue;
++      result.code[path] = await gambit.compileToJs(text, path.replaceAll('/', '__'));
++    }
++    return result;
++  }
++
++  async function compileOne(file, optimize, macros) {
+     const files = {};
+     const scheme = {};
+     try {
+@@ -112,15 +132,11 @@ export async function createCompiler({ fs, load, eval: evaluate, compiler }) {
+       }
+     }
+     const [exports, sources] = await moduleInfo(file);
+-    const code = {};
+-    for (const [path, text] of Object.entries(scheme)) {
+-      code[path] = await gambit.compileToJs(text, path.replaceAll('/', '__'));
+-    }
+-    return {
+-      files, code, scheme, exports: Object.fromEntries(exports),
++    return toJs({
++      files, code: {}, scheme, exports: Object.fromEntries(exports),
+       id: sources.find(([path]) => path === file)[1],
+       sources: Object.fromEntries(sources.map(([path, id]) => [path, id]))
+-    };
++    }, macros);
+   }
+ 
+   // the compiler isn't reentrant, so compile one module after the other
+diff --git a/src/gerbil/js/gerbil-scheme/src/index.d.ts b/src/gerbil/js/gerbil-scheme/src/index.d.ts
+index ba02c491b..66b528371 100644
+--- a/src/gerbil/js/gerbil-scheme/src/index.d.ts
++++ b/src/gerbil/js/gerbil-scheme/src/index.d.ts
+@@ -5,6 +5,11 @@ export type * from './runtime.js';
+ export interface CompileOptions {
+   /** On by default. */
+   optimize?: boolean;
++  /**
++   * Also compile the code for macros to JavaScript, which `load` needs to expand modules that
++   * import this one. On by default; without it, `code` only has the code that runs.
++   */
++  macros?: boolean;
+ }
+ 
+ export interface CompiledFile extends Required<CompiledCode> {
+diff --git a/src/gerbil/js/gerbil-scheme/test/test.mjs b/src/gerbil/js/gerbil-scheme/test/test.mjs
+index 8b18ad79f..e5d1dddd4 100644
+--- a/src/gerbil/js/gerbil-scheme/test/test.mjs
++++ b/src/gerbil/js/gerbil-scheme/test/test.mjs
+@@ -93,6 +93,19 @@ await test('not optimized', results(3), async () => {
+     await compile(sample(3), 'sample', { optimize: false })));
+   return other.eval(tests);
+ });
++// the code for macros when it is asked for, also later for a file that was compiled without
++const { phaseOf, toModules } = await import('gerbil-scheme/module');
++const forMacros = (compiled) => Object.keys(compiled.code).some((path) => phaseOf(path) > 0);
++const separate = await createGerbil();
++separate.fs.writeFileSync('/macros/sample.ss', sample(4));
++const withoutMacros = await separate.compileFile('/macros/sample.ss', { macros: false });
++await test('without the code for macros', false, () => forMacros(withoutMacros));
++await test('and with it', [true, results(4)], async () => {
++  const compiled = await separate.compileFile('/macros/sample.ss');
++  const other = await createGerbil();
++  await other.load(await importCode(toModules(compiled)));
++  return [forMacros(compiled), await other.eval(tests)];
++});
+ 
+ await test('library', ['{"a":[1,2]}', '2024-02-29', 'ba7816bf'], () => evaluate(`
+   (import :std/encoding/json :std/time/date :std/crypto/digest :std/encoding/hex)
+-- 
+2.56.1
+
