@@ -1,0 +1,44 @@
+# Install the bottles as people do, from git.cons.io.
+name: install
+on:
+  push:
+    branches: ["install/*"]
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, formula: gerbil-scheme}
+          - {os: macos-26, formula: gerbil-scheme}
+          - {os: macos-26, formula: gerbil-scheme-with-ssl}
+          - {os: macos-15-intel, formula: gerbil-scheme-with-ssl}
+          - {os: ubuntu-24.04, formula: gerbil-scheme}
+          - {os: ubuntu-24.04-arm, formula: gerbil-scheme}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_ANALYTICS: 1
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      F: mighty-gerbils/gerbil/${{ matrix.formula }}
+    steps:
+      - uses: Homebrew/actions/setup-homebrew@0b16b605ebbe8881267b416ec353d8c56db035f2 # 2026.12.16.1
+      - shell: bash -xeuo pipefail {0}
+        run: |
+          brew untap mighty-gerbils/gerbil 2>/dev/null || true
+          brew tap mighty-gerbils/gerbil https://git.cons.io/mighty-gerbils/homebrew-gerbil
+          git -C "$(brew --repository mighty-gerbils/gerbil)" fetch origin v0.19-bottles
+          git -C "$(brew --repository mighty-gerbils/gerbil)" checkout FETCH_HEAD
+          brew trust --formula "$F" || true
+          brew install --verbose "$F"
+          brew info --json=v2 "$F" | jq -e '.formulae[0].installed[0].poured_from_bottle'
+          brew test --verbose "$F"
+          gerbil version
+          mkdir "$RUNNER_TEMP/t"; cd "$RUNNER_TEMP/t"
+          echo '(import :std/crypto/digest) (export main) (def (main . a) (displayln "hello " (u8vector-length (sha256 (string->utf8 "x")))))' > hello.ss
+          GERBIL_PATH=$PWD/.gerbil gxc -exe -o hello hello.ss
+          test "$(./hello)" = "hello 32"
+          echo INSTALL-OK
