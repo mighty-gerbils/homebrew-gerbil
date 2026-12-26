@@ -1,4 +1,4 @@
-# gerbil#1770 at bc480e1 (branch gambit-seed-c on git.cons.io): the build
+# gerbil#1770 at 67412ac (branch gambit-seed-c on git.cons.io): the build
 # restores only the bootstrap C a build of ours wrote, recorded in
 # $(git rev-parse --git-path gerbil-seed-built). Exercise it with src/gambit
 # as a submodule: fresh build, rebuild (record + restore), refusals of a
@@ -13,7 +13,7 @@ defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  FIX: bc480e1962f78efac97b7a066995f4c7078334f0
+  FIX: 67412aca1cb89a472d34dd56821134c306fcf5e1
 jobs:
   fresh:
     name: fresh tree, rebuild, refusals
@@ -91,7 +91,7 @@ jobs:
           echo "exit: $code"
           cat /var/tmp/e1.log
           test $code -ne 0
-          grep -a -F "no build of ours wrote" /var/tmp/e1.log
+          grep -a -F "no recorded build of ours wrote" /var/tmp/e1.log
           grep -a -x -F "  $f" /var/tmp/e1.log
           tail -1 src/gambit/$f | grep -F 'hand edit 1'
           git -C src/gambit ls-files -t -- $f
@@ -109,7 +109,7 @@ jobs:
           echo "exit: $code"
           cat /var/tmp/e2.log
           test $code -ne 0
-          grep -a -F "no build of ours wrote" /var/tmp/e2.log
+          grep -a -F "no recorded build of ours wrote" /var/tmp/e2.log
           grep -a -x -F "  $f" /var/tmp/e2.log
           tail -2 src/gambit/$f
           tail -1 src/gambit/$f | grep -F 'hand edit 2'
@@ -131,6 +131,27 @@ jobs:
           git -C src/gambit diff --cached --name-only HEAD | grep -x -F $f
           tail -1 src/gambit/$f | grep -F 'hand edit 2'
           bash /var/tmp/seedstate.sh "after refusals"
+
+  seed-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    name: build-seed-test.sh on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: build-seed-test.sh
+        run: |
+          git --version
+          git clone -q --no-checkout --filter=blob:none https://git.cons.io/mighty-gerbils/gerbil.git g
+          cd g
+          git fetch -q origin gambit-seed-c
+          git checkout -q "$FIX" -- src/build.sh src/build-seed-test.sh
+          ls -l src
+          echo "== sh"; sh src/build-seed-test.sh
+          echo "== bash"; bash src/build-seed-test.sh
+          if command -v dash; then echo "== dash"; dash src/build-seed-test.sh; fi
 
   stale:
     strategy:
@@ -159,7 +180,7 @@ jobs:
           ./configure --prefix=/var/tmp/prefix --enable-march=
           make -j4 boot > /var/tmp/a.log 2>&1 || { tail -40 /var/tmp/a.log; exit 1; }
           bash /var/tmp/seedstate.sh "after A"
-      - name: "B: full build of gambit-seed-c in the same tree"
+      - name: "B: gambit-seed-c in the same tree stops on the stale C"
         working-directory: /var/tmp/gerbil
         run: |
           git checkout -q -f "$FIX"
@@ -169,12 +190,30 @@ jobs:
           code=0
           make -j4 > /var/tmp/b.log 2>&1 || code=$?
           echo "B exit: $code"
-          grep -n -a -i -E "seeding Gambit|bootstrap C|segmentation|setup_module_fixup|signal 11|core dumped|build failed" /var/tmp/b.log | head -40 || true
-          tail -20 /var/tmp/b.log
-          bash /var/tmp/seedstate.sh "after B"
+          grep -a -v -E '^  (gsc|gsi|lib)/' /var/tmp/b.log | tail -25
+          echo "listed files: $(grep -a -c -E '^  (gsc|gsi|lib)/' /var/tmp/b.log || true)"
+          test $code -ne 0
+          grep -a -F "no recorded build of ours wrote" /var/tmp/b.log
+          if grep -a -F "seeding Gambit" /var/tmp/b.log; then exit 1; fi
+          bash /var/tmp/seedstate.sh "after B (refused)"
+          # the recovery, exactly as printed
+          sed -n 's/^\*\*\* ERROR;   \(git -C src\/gambit .*\)$/\1/p' /var/tmp/b.log > /var/tmp/recover.sh
+          wc -c /var/tmp/recover.sh
+          cut -c1-200 /var/tmp/recover.sh
+          test "$(wc -l < /var/tmp/recover.sh)" -eq 2
+      - name: "B2: run the printed recovery, then the full build"
+        working-directory: /var/tmp/gerbil
+        run: |
+          sh /var/tmp/recover.sh
+          bash /var/tmp/seedstate.sh "after recovery"
+          code=0
+          make -j4 > /var/tmp/b2.log 2>&1 || code=$?
+          echo "B2 exit: $code"
+          grep -n -a -i -E "seeding Gambit|bootstrap C|segmentation|setup_module_fixup|signal 11|core dumped|build failed" /var/tmp/b2.log | head -40 || true
+          tail -20 /var/tmp/b2.log
+          bash /var/tmp/seedstate.sh "after B2"
           ./build/bin/gxi -e '(displayln (gerbil-version-string))'
-          test $code -eq 0
-          grep -q -a -F "seeding Gambit's bootstrap from the committed C" /var/tmp/b.log
+          exit $code
       - name: "C: boot again (restore from the record)"
         working-directory: /var/tmp/gerbil
         run: |
