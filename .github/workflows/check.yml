@@ -1,5 +1,5 @@
 # Branch js-pife of https://git.cons.io/mighty-gerbils/gerbil (module functions compiled
-# eagerly), and its base js-module-trim (PRs #1660 and #1732) to compare:
+# eagerly); its base js-module-trim (PRs #1660 and #1732) passed in run 51947311170:
 # the build with target js, build.sh, then the npm packages' build and tests.
 name: check js-pife
 on:
@@ -16,8 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { branch: js-pife, commit: ef98705818425ee5d5e5f0feebea06637517fc1f }
-          - { branch: js-module-trim, commit: a4f3c72ed934d4ceb50b22aff1d7ecf5532118fe }
+          - { branch: js-pife, commit: 0f896eda9e3d0184f705bf10ff4e4ed1a4889d9f }
     name: ${{ matrix.branch }}
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
