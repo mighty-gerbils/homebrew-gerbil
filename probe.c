@@ -1,7 +1,9 @@
 /* What Windows does with pipes that don't wait, and with the file descriptor of a socket. */
 #include <winsock2.h>
 #include <windows.h>
+#include <mswsock.h>
 #include <stdio.h>
+#include <string.h>
 #include <io.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -28,6 +30,36 @@ static DWORD WINAPI reader (LPVOID p)
   printf ("the reader of %lu got %lu\n", (DWORD)(INT_PTR)p, ok ? n : 0);
   return 0;
 }
+/* what is known about a connection to a port where nothing listens, or something */
+static void refused (int listening, int read_error)
+{
+  SOCKET b = socket (AF_INET, SOCK_STREAM, 0), c = socket (AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in a, p; int len = sizeof a, i; u_long one = 1; char last[200] = "", now[200]; DWORD t0;
+  memset (&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+  bind (b, (struct sockaddr*)&a, sizeof a); getsockname (b, (struct sockaddr*)&a, &len);
+  if (listening) listen (b, 5);
+  ioctlsocket (c, FIONBIO, &one);
+  printf ("connect, listening %d, SO_ERROR read each time %d\n", listening, read_error);
+  t0 = GetTickCount ();
+  for (i=0; i<2; i++)
+    {
+      if (i) printf ("  connect: %d", connect (c, (struct sockaddr*)&a, sizeof a)), printf (" error %d\n", WSAGetLastError ());
+      do
+        {
+          fd_set w, x; struct timeval tv = { 0, 0 }; int e = 0, el = sizeof e, ps, ct; DWORD sec = 7; int sl = sizeof sec;
+          FD_ZERO (&w); FD_ZERO (&x); FD_SET (c, &w); FD_SET (c, &x);
+          select (0, NULL, &w, &x, &tv);
+          if (read_error) getsockopt (c, SOL_SOCKET, SO_ERROR, (char*)&e, &el);
+          len = sizeof p; ps = getpeername (c, (struct sockaddr*)&p, &len) ? WSAGetLastError () : 0;
+          ct = getsockopt (c, SOL_SOCKET, SO_CONNECT_TIME, (char*)&sec, &sl) ? WSAGetLastError () : 0;
+          sprintf (now, "writable %d except %d SO_ERROR %d getpeername %d connect time %d %lx", FD_ISSET (c, &w) != 0, FD_ISSET (c, &x) != 0, e, ps, ct, sec);
+          if (strcmp (now, last)) printf ("  %5lu ms: %s\n", GetTickCount () - t0, now);
+          strcpy (last, now);
+        }
+      while (i && GetTickCount () - t0 < 3500);
+    }
+  closesocket (b); closesocket (c);
+}
 int main ()
 {
   int f[2], fd; DWORD mode = PIPE_NOWAIT, n; WSADATA d; SOCKET s; HANDLE t;
@@ -47,5 +79,6 @@ int main ()
   printf ("_close %d", _close (fd)); SetHandleInformation ((HANDLE)s, 2, 0);
   printf (", closesocket %d", closesocket (s)); printf (", again %d\n", closesocket (s));
   s = socket (AF_INET, SOCK_STREAM, 0); printf ("next fd %d\n", _open_osfhandle ((intptr_t)s, _O_BINARY));
+  refused (0, 0); refused (0, 1); refused (1, 1);
   return 0;
 }

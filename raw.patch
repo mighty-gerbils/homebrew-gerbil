@@ -9,7 +9,7 @@ index 30cc465a..bb3c6db8 100644
  #else
    ___half_duplex_pipe select_abort; /* POSIX self-pipe */
 diff --git a/lib/os_io.c b/lib/os_io.c
-index 09fbd383..5ca792ba 100644
+index 09fbd383..7a448c95 100644
 --- a/lib/os_io.c
 +++ b/lib/os_io.c
 @@ -917,5 +917,7 @@ HANDLE wait_obj;)
@@ -97,7 +97,7 @@ index 09fbd383..5ca792ba 100644
 +    DWORD full_since;     /* when that was first seen */
  #endif
  
-@@ -9985,4 +10024,549 @@ typedef struct ___device_raw_vtbl_struct
+@@ -9985,4 +10024,564 @@ typedef struct ___device_raw_vtbl_struct
  
  
 +#ifdef USE_WIN32
@@ -136,6 +136,10 @@ index 09fbd383..5ca792ba 100644
 +#define ___RAW_POLL_MAX_NSECS   200000000 /* 0.2 secs */
 +#define ___RAW_POLL_WRITE_NSECS 50000000  /* 0.05 secs */
 +#define ___RAW_FULL_MSECS       100
++
++#ifndef SO_CONNECT_TIME
++#define SO_CONNECT_TIME 0x700C /* from mswsock.h */
++#endif
 +
 +/*
 + * The C runtime library calls the "invalid parameter handler", which
@@ -281,6 +285,28 @@ index 09fbd383..5ca792ba 100644
 +  return ___FIX(___NO_ERR);
 +}
 +
++___HIDDEN int ___raw_socket_connected
++   ___P((SOCKET s),
++        (s)
++SOCKET s;)
++{
++  /*
++   * getpeername is not used, because it can succeed for a connection
++   * that is refused.
++   */
++
++  DWORD secs;
++  int len = sizeof (secs);
++
++  return getsockopt (s,
++                     SOL_SOCKET,
++                     SO_CONNECT_TIME,
++                     ___CAST(char*,&secs),
++                     &len)
++         == 0 &&
++         secs != 0xffffffff;
++}
++
 +___HIDDEN int ___raw_socket_ready
 +   ___P((SOCKET s,
 +         int for_op),
@@ -321,12 +347,7 @@ index 09fbd383..5ca792ba 100644
 +   * POSIX reports as ready for writing, or out-of-band data.
 +   */
 +
-+  {
-+    struct sockaddr_storage addr;
-+    int len = sizeof (addr);
-+
-+    return getpeername (s, ___CAST(struct sockaddr*,&addr), &len) != 0;
-+  }
++  return !___raw_socket_connected (s);
 +}
 +
 +/*
@@ -581,15 +602,9 @@ index 09fbd383..5ca792ba 100644
 +        d->io_events |= (FD_READ | FD_ACCEPT | FD_CLOSE);
 +      else
 +        {
-+          struct sockaddr_storage addr;
-+          int len = sizeof (addr);
-+
 +          d->io_events |= FD_WRITE;
 +
-+          if (getpeername (___CAST(SOCKET,d->h),
-+                           ___CAST(struct sockaddr*,&addr),
-+                           &len)
-+              != 0)
++          if (!___raw_socket_connected (___CAST(SOCKET,d->h)))
 +            d->io_events |= FD_CONNECT;
 +        }
 +
@@ -647,7 +662,7 @@ index 09fbd383..5ca792ba 100644
 +
  ___HIDDEN int ___device_raw_kind
     ___P((___device *self),
-@@ -10024,6 +10608,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
+@@ -10024,6 +10623,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
  
  #ifdef USE_WIN32
 -      if (!CloseHandle (d->h))
@@ -655,14 +670,14 @@ index 09fbd383..5ca792ba 100644
 +      return ___device_raw_close_fd (d);
  #endif
  
-@@ -10059,5 +10642,5 @@ ___device_select_state *state;)
+@@ -10059,5 +10657,5 @@ ___device_select_state *state;)
                 : d->base.write_stage);
  
 -  if (pass == ___SELECT_PASS_1)
 +  if (pass != ___SELECT_PASS_CHECK)
      {
        if (stage != ___STAGE_OPEN)
-@@ -10076,4 +10659,8 @@ ___device_select_state *state;)
+@@ -10076,4 +10674,8 @@ ___device_select_state *state;)
            ___device_select_add_fd (state, d->fd, for_op);
  #endif
 +
@@ -671,7 +686,7 @@ index 09fbd383..5ca792ba 100644
 +#endif
          }
        return ___FIX(___SELECT_SETUP_DONE);
-@@ -10105,6 +10692,12 @@ ___device_select_state *state;)
+@@ -10105,6 +10707,12 @@ ___device_select_state *state;)
  #ifdef USE_WIN32
  
 -      if (state->devs_next[i] != -1)
@@ -686,7 +701,7 @@ index 09fbd383..5ca792ba 100644
 +        }
  
  #endif
-@@ -10144,5 +10737,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
+@@ -10144,5 +10752,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
  };
  
 -#ifdef USE_POSIX
@@ -701,7 +716,7 @@ index 09fbd383..5ca792ba 100644
 +#ifdef ___RAW_DEVICE_SUPPORTED
  
  ___SCMOBJ ___device_raw_setup_from_fd
-@@ -10162,4 +10763,13 @@ int direction;)
+@@ -10162,4 +10778,13 @@ int direction;)
    ___device_raw *d;
  
 +#ifdef USE_WIN32
@@ -715,7 +730,7 @@ index 09fbd383..5ca792ba 100644
 +
  #ifdef USE_FDSET_RESIZING
  
-@@ -10193,4 +10803,16 @@ int direction;)
+@@ -10193,4 +10818,16 @@ int direction;)
    d->fd = fd;
  
 +#ifdef USE_WIN32
@@ -732,14 +747,14 @@ index 09fbd383..5ca792ba 100644
 +
    device_transfer_close_responsibility (___CAST(___device*,d));
  
-@@ -10212,5 +10834,5 @@ ___SCMOBJ flags;)
+@@ -10212,5 +10849,5 @@ ___SCMOBJ flags;)
  {
  
 -#ifdef USE_POSIX
 +#ifdef ___RAW_DEVICE_SUPPORTED
    ___SCMOBJ e;
    ___device_raw *dev;
-@@ -10218,11 +10840,32 @@ ___SCMOBJ flags;)
+@@ -10218,11 +10855,32 @@ ___SCMOBJ flags;)
  
    int ifd;
 -  int fl;
@@ -773,7 +788,7 @@ index 09fbd383..5ca792ba 100644
 +
    ifd = ___INT(fd);
  
-@@ -11872,4 +12515,18 @@ ___processor_state ___ps;)
+@@ -11872,4 +12530,18 @@ ___processor_state ___ps;)
    if (___ps->os.select_abort == NULL)
      e = err_code_from_GetLastError ();
 +  else
@@ -792,7 +807,7 @@ index 09fbd383..5ca792ba 100644
 +    }
  
  #endif
-@@ -11896,4 +12553,5 @@ ___processor_state ___ps;)
+@@ -11896,4 +12568,5 @@ ___processor_state ___ps;)
  #ifdef USE_WIN32
  
 +  CloseHandle (___ps->os.raw_socket_event); /* ignore error */
@@ -833,10 +848,10 @@ index f9631ee8..29855365 100644
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
-index 00000000..902f3127
+index 00000000..748e8af2
 --- /dev/null
 +++ b/tests/raw-devices.scm
-@@ -0,0 +1,844 @@
+@@ -0,0 +1,859 @@
 +;;; Waiting for input and output on raw devices, which are opened from
 +;;; a file descriptor.  The program does the I/O itself.
 +
@@ -859,6 +874,7 @@ index 00000000..902f3127
 +#include <winsock2.h>
 +#include <ws2tcpip.h>
 +#include <windows.h>
++#include <mswsock.h>
 +#include <io.h>
 +#include <stdlib.h>
 +#ifdef _MSC_VER
@@ -1174,9 +1190,17 @@ index 00000000..902f3127
 +
 +static int is_connected (int fd)
 +{
++#ifdef ___OS_WIN32
++  /* getpeername can succeed for a connection that is refused */
++  DWORD secs;
++  int len = sizeof (secs);
++  return getsockopt (SOCK_FROM_FD(fd), SOL_SOCKET, SO_CONNECT_TIME, (char*)&secs, &len) == 0 &&
++         secs != 0xffffffff;
++#else
 +  struct sockaddr_in addr;
 +  SOCK_LEN len = sizeof (addr);
-+  return getpeername (SOCK_FROM_FD(fd), (struct sockaddr*)&addr, &len) == 0;
++  return getpeername (fd, (struct sockaddr*)&addr, &len) == 0;
++#endif
 +}
 +
 +static void shutdown_output (int fd)
@@ -1275,6 +1299,12 @@ index 00000000..902f3127
 +(define (wait-output port timeout)
 +  (##wait-for-io! (macro-raw-device-port-wdevice-condvar port)
 +                  (absolute timeout)))
++
++(define (not-ready? wait port timeout) ;; an interrupt can end some waits
++  (let loop ((n 0))
++    (and (< n 5)
++         (or (not (wait port timeout))
++             (loop (+ n 1))))))
 +
 +(define again -1)
 +
@@ -1437,7 +1467,7 @@ index 00000000..902f3127
 +    (is "no busy waiting for input" (< cpu 0.25))
 +    (thread-join! other))
 +
-+  (is "expired timeout" (not (wait-input r 0)))
++  (is "expired timeout" (not-ready? wait-input r 0))
 +
 +  ;; later there is
 +
@@ -1666,10 +1696,10 @@ index 00000000..902f3127
 +        (if (< fd 0)
 +            (println "there is no console")
 +            (let ((c (open-raw fd in)))
-+              (check "console: timeout" (not (wait-input c 0.1)))
++              (check "console: timeout" (not-ready? wait-input c 0.1))
 +              (type-key fd 65 #t)
 +              (type-key fd 65 #f)
-+              (check "console: no complete line" (not (wait-input c 0.2)))
++              (check "console: no complete line" (not-ready? wait-input c 0.2))
 +              (later 0.1 (type-key fd 13 #t) (type-key fd 13 #f))
 +              (check "console: a line" (wait-input c 10))
 +              (check "console: read" (equal? (read-some c 10) (u8vector 65 13 10)))
