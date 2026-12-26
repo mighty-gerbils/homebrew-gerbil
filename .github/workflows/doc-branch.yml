@@ -8,23 +8,23 @@ on:
   # a push builds the default ref; it also makes the workflow known, which workflow_dispatch
   # needs on a branch other than the default one
   push:
-    branches: ["check/doc-branch"]
+    branches: ["check/doc-nojs-index"]
   workflow_dispatch:
     inputs:
       ref:
         description: "branch, tag or commit of git.cons.io/mighty-gerbils/gerbil"
-        default: v0.19.1-doc
+        default: v0.19.1-staging
         required: true
 permissions:
   contents: read
 concurrency:
-  group: doc-branch-${{ inputs.ref || 'v0.19.1-doc' }}
+  group: doc-nojs-index-${{ inputs.ref || 'v0.19.1-staging' }}
   cancel-in-progress: false
 defaults:
   run:
     shell: bash -euo pipefail {0}
 env:
-  REF: ${{ inputs.ref || 'v0.19.1-doc' }}
+  REF: ${{ inputs.ref || 'v0.19.1-staging' }}
   SRC: ${{ github.workspace }}/gerbil
   LOGS: ${{ github.workspace }}/logs
 jobs:
@@ -32,6 +32,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
+      - uses: actions/checkout@v4
+        with: { path: hb }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - uses: pnpm/action-setup@v4
@@ -48,6 +50,8 @@ jobs:
           git clone https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
           cd "$SRC"
           git checkout -q --detach "origin/$REF" 2>/dev/null || git checkout -q --detach "$REF"
+          # the change under test, on top of the ref
+          git -c user.name=ci -c user.email=ci@localhost am "$GITHUB_WORKSPACE/hb/patches/doc-nojs-index.patch"
           sha="$(git rev-parse HEAD)"
           echo "SHA=$sha" >> "$GITHUB_ENV"
           echo "SHORT=${sha:0:9}" >> "$GITHUB_ENV"

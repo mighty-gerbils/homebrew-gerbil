@@ -1,0 +1,221 @@
+From dd54be734c71df96914f67fc9b245d8131a4381d Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 12:40:48 -0700
+Subject: [PATCH] doc: a front page without JavaScript
+
+The front page of the site was the app's shell, an empty <gerbil-doc>, so
+without JavaScript it was blank, and so was every page's link back to it.
+
+make-doc now puts a static front page, the sections with their pages and
+the community links, inside the <gerbil-doc> of the app's index.html (or
+writes it as index.html when there is no app). make doc builds the app
+first so that the pages come after it. The element's shadow root hides
+the static content once the app is defined; until then index.html hides
+it, and shows it if the app isn't defined 5 seconds after the page loads.
+---
+ Makefile           | 10 +++---
+ doc/AGENTS.md      | 10 ++++--
+ doc/app/index.html | 24 ++++++++++++++
+ doc/make-doc.ss    | 79 +++++++++++++++++++++++++++++++++++++---------
+ 4 files changed, 101 insertions(+), 22 deletions(-)
+
+diff --git a/Makefile b/Makefile
+index c261c8a0f..b9d2ba5cb 100644
+--- a/Makefile
++++ b/Makefile
+@@ -54,9 +54,11 @@ bash:
+ check:
+ 	./build.sh env gxtest ./...
+ 
+-# The documentation site, into build/doc: the pages from the .md files of the tree, then
+-# the app (doc/app, with pnpm), and the REPL if build-js has it (src/gerbil/js/README.md).
+-doc: doc-pages doc-app
++# The documentation site, into build/doc: the app (doc/app, with pnpm) and the REPL if
++# build-js has it (src/gerbil/js/README.md), then the pages from the .md files of the tree.
++# The pages come last: make-doc puts the front page without JavaScript into the app's index.html.
++doc: doc-app
++	$(MAKE) doc-pages
+ 
+ doc-pages:
+ 	./run.sh gxi doc/make-doc.ss build/doc
+@@ -75,7 +77,7 @@ doc-examples:
+ 	./run.sh gxi doc/check-examples-test.ss
+ 	./run.sh gxi doc/check-examples.ss
+ 
+-doc-app: doc-pages
++doc-app:
+ 	if [ -d build-js/repl ]; then rm -rf build/doc/repl && cp -R build-js/repl build/doc/repl; \
+ 	else echo "no build-js/repl: the docs have no REPL"; fi
+ 	rm -rf build/doc/app
+diff --git a/doc/AGENTS.md b/doc/AGENTS.md
+index b3c6272a9..8af996103 100644
+--- a/doc/AGENTS.md
++++ b/doc/AGENTS.md
+@@ -77,9 +77,13 @@ and a REPL for running examples.
+ - `favicon.svg`, `favicon.png`, `apple-touch-icon.png`: the gerbil drawn again for small sizes.
+ - `app/`: the app. `#/` is the front page (`home.ss`, after cons.io), `#/<id>` a page,
+   `#/<id>#<heading>` a heading. It loads the `<main>` of the static page.
+-- `make doc` is `doc-pages` (the generator) then `doc-app`: it copies `build-js/repl` into
+-  `build/doc/repl` when there is one, empties `build/doc/app`, and builds the app into
+-  `build/doc`.
++- `make doc` is `doc-app` then `doc-pages` (the generator). `doc-app` copies `build-js/repl`
++  into `build/doc/repl` when there is one, empties `build/doc/app`, and builds the app into
++  `build/doc`. The generator then puts the front page without JavaScript, the sections and
++  their pages, inside the `<gerbil-doc>` of the app's `index.html` (without the app it writes
++  `index.html` itself). The custom element's shadow root hides it, and `app/index.html` hides
++  it while the app loads and shows it if the app doesn't come. Regenerate the pages after
++  building the app on its own.
+ 
+ ## The JavaScript build
+ 
+diff --git a/doc/app/index.html b/doc/app/index.html
+index 2b20333db..405c85ae0 100644
+--- a/doc/app/index.html
++++ b/doc/app/index.html
+@@ -11,6 +11,19 @@
+       html, body { margin: 0; height: 100%; }
+       html { color-scheme: light; background: #fff; }
+       html[data-theme=dark] { color-scheme: dark; background: #020617; }
++      /* The front page for browsers without JavaScript, which make-doc puts in the element gerbil-doc,
++         as doc.css has it. The app's shadow root hides it; until the app is defined, the
++         class app-loading does. */
++      gerbil-doc:not(:defined) { display: block; max-width: 72rem; margin: 0 auto; padding: 1rem 2rem; font: 16px/1.6 system-ui, sans-serif; color: #222; }
++      gerbil-doc:not(:defined) a { color: #2a6db0; }
++      html.app-loading gerbil-doc:not(:defined) { display: none; }
++      html[data-theme=dark] gerbil-doc:not(:defined) { color: #e2e8f0; }
++      html[data-theme=dark] gerbil-doc:not(:defined) a { color: #fbbf24; }
++      @media (prefers-color-scheme: dark) {
++        html:not([data-theme]) { color-scheme: dark; background: #020617; }
++        html:not([data-theme]) gerbil-doc:not(:defined) { color: #e2e8f0; }
++        html:not([data-theme]) gerbil-doc:not(:defined) a { color: #fbbf24; }
++      }
+     </style>
+     <script>
+       // the theme before the app loads, so that a dark page doesn't flash white (theme.js)
+@@ -19,6 +32,17 @@
+         var dark = pref === 'dark' || (pref !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+         document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+       })();
++      // the front page in the element gerbil-doc is for browsers without JavaScript: hide it while the app
++      // loads, and show it if the app isn't defined a few seconds after the page has loaded
++      (function () {
++        var root = document.documentElement;
++        root.classList.add('app-loading');
++        addEventListener('load', function () {
++          setTimeout(function () {
++            if (!(window.customElements && customElements.get('gerbil-doc'))) root.classList.remove('app-loading');
++          }, 5000);
++        });
++      })();
+     </script>
+     <script type="module" src="./src/main.js"></script>
+   </head>
+diff --git a/doc/make-doc.ss b/doc/make-doc.ss
+index b8014a219..a762d62f9 100644
+--- a/doc/make-doc.ss
++++ b/doc/make-doc.ss
+@@ -9,6 +9,7 @@
+ ;;; doc/nav.ss controls exclusions, stable ids and reading order.
+ ;;; The output, by default build/doc:
+ ;;;   <id>.html     the page, a whole HTML document that works without JavaScript
++;;;   index.html    the front page, inside the index.html of the app once Vite has built it
+ ;;;   index.json    the pages in order: id, navigation path, title, source and headings
+ ;;;   search.json   the text of each page, for searching
+ (import "highlight"
+@@ -504,18 +505,62 @@ p.source-link { margin-top: -0.5rem; font-size: 0.8rem; text-align: right; }
+ END
+ )
+ 
+-(def (write-index out pages)
++;; The front page without JavaScript: the sections with their pages, and the links
++;; of the front page of the app (app/src/home.ss).
++(def community
++  '(("Source" . "https://git.cons.io/mighty-gerbils/gerbil")
++    ("Chat on Matrix" . "https://matrix.to/#/#gerbil-scheme_community:gitter.im")
++    ("Community and contributing" . "guide/community.html")))
++
++(def (write-front out pages section-pages)
++  (fprintf out "<main id=\"content\" data-page=\"index\">\n<h1>Gerbil Scheme</h1>\n")
++  (fprintf out "<p>A LISP for the 21st Century</p>\n")
++  (fprintf out "<p><a href=\"guide.html\">Get Started</a>. The search and the REPL need JavaScript.</p>\n")
++  (for-each
++    (lambda (section)
++      (with ([id title _] section)
++        (let (members (filter (lambda (page) (equal? (section-id (car page)) id)) pages))
++          (when (pair? members)
++            (if (member id section-pages)
++              (fprintf out "<h2><a href=\"%a.html\">%a</a></h2>\n<ul>\n" id (escape-html title))
++              (fprintf out "<h2>%a</h2>\n<ul>\n" (escape-html title)))
++            (for-each
++              (lambda (page)
++                (fprintf out "<li><a href=\"%a.html\">%a</a> <small>%a</small></li>\n"
++                         (car page) (escape-html (cadr page)) (car page)))
++              members)
++            (fprintf out "</ul>\n")))))
++    sections)
++  (fprintf out "<nav class=\"community\">%a</nav>\n</main>\n"
++           (string-join
++            (map (lambda (link) (format "<a href=\"%a\">%a</a>" (cdr link) (car link)))
++                 community)
++            " · ")))
++
++(def (write-index out pages section-pages)
+   (fprintf out "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
+-  (fprintf out "<title>Gerbil Scheme documentation</title>\n<link rel=\"stylesheet\" href=\"doc.css\">\n")
++  (fprintf out "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
++  (fprintf out "<title>Gerbil Scheme</title>\n<link rel=\"stylesheet\" href=\"doc.css\">\n")
+   (write-icons out "index")
+-  (fprintf out "</head>\n<body>\n<main id=\"content\" data-page=\"index\">\n<h1>Gerbil Scheme</h1>\n<ul>\n")
+-  (for-each
+-    (lambda (page)
+-      (let (id (car page))
+-        (fprintf out "<li><a href=\"%a.html\">%a</a> <small>%a</small></li>\n"
+-                 id (escape-html (cadr page)) id)))
+-    pages)
+-  (fprintf out "</ul>\n</main>\n</body>\n</html>\n"))
++  (fprintf out "</head>\n<body>\n")
++  (write-front out pages section-pages)
++  (fprintf out "</body>\n</html>\n"))
++
++;; The index.html of the app, if Vite has built it, with the front page in its
++;; <gerbil-doc>, for browsers without JavaScript. The app hides it (index.html).
++(def (app-index html pages section-pages)
++  (let* ((open "<gerbil-doc>")
++         (close "</gerbil-doc>")
++         (body (string-contains html "<body"))
++         (start (and body (string-contains html open body)))
++         (end (and start (string-contains html close start))))
++    (and end
++         (call-with-output-string
++           (lambda (out)
++             (write-string (substring html 0 (+ start (string-length open))) out)
++             (newline out)
++             (write-front out pages section-pages)
++             (write-string (substring html end (string-length html)) out))))))
+ 
+ ;;; The site
+ 
+@@ -586,11 +631,15 @@ END
+                           (lambda (out)
+                             (write-page out links id title source headings (md->html document)))))))
+         pages)
+-      ;; The static index is a fallback. Once Vite builds the app it owns
+-      ;; index.html, even when we regenerate the pages on their own.
+-      (let (index (string-append output "/index.html"))
+-        (unless (and (file-exists? index) (file-exists? (string-append output "/app")))
+-          (write-file index (call-with-output-string (cut write-index <> pages)))))
++      ;; The front page: in the app's index.html once Vite has built it (make doc
++      ;; runs this after the app), else a page of its own.
++      (let* ((index (string-append output "/index.html"))
++             (section-pages (map car (append bare pages)))
++             (app (and (file-exists? index)
++                       (app-index (read-file-string index) pages section-pages))))
++        (write-file index
++                    (or app (call-with-output-string
++                              (cut write-index <> pages section-pages)))))
+       (write-file (string-append output "/doc.css") stylesheet)
+       (for-each
+         (lambda (icon)
+-- 
+2.56.1
+
