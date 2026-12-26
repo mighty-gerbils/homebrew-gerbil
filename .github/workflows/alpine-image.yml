@@ -1,0 +1,48 @@
+# `make alpine-image` of a branch of https://git.cons.io/mighty-gerbils/gerbil
+name: alpine-image
+on:
+  push:
+    branches: ["check/alpine-image*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  alpine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates docker.io docker-buildx gcc g++ git \
+            libc6-dev libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+          docker version
+          git clone --branch "${GITHUB_REF_NAME#check/}" https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          git -C /var/tmp/gerbil log -1 --oneline
+      - name: The build it needs
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j3
+      - name: make alpine-image
+        working-directory: /var/tmp/gerbil
+        run: make -j3 alpine-image alpine_image=alpine-build:test
+      - name: Test the image
+        run: |
+          docker run -i --rm alpine-build:test sh -eu <<'S'
+          grep PRETTY /etc/os-release
+          gerbil version
+          printf '%s\n' '(import :std/crypto/digest :std/net/ssl :std/db/sqlite :std/encoding/zlib)' '(export main)' \
+            '(def (main) (displayln "hello " (u8vector-length (sha256 (string->utf8 "gerbil")))))' > hello.ss
+          gxc -exe -static -o hello hello.ss
+          [ "$(./hello)" = "hello 32" ]
+          ! readelf -l hello | grep INTERP
+          mkdir p; cd p; gerbil new -p me -n app; gerbil build
+          echo "the image works"
+          S
