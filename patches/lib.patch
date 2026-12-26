@@ -1,0 +1,148 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 05ed4a0b5..9995bf46d 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -54,6 +54,13 @@ If you made changes in stdlib:
+ GERBIL_BUILD_CORES=<number-of-cores> make stdlib
+ ```
+ 
++With `--enable-targets=js`, `gxc -target js` has a library of its own, `build/lib/js`.
++`make stage1` and `make stdlib` don't update it. After them, do this; it does nothing
++if the sources are the same:
++```
++make js
++```
++
+ A stage1 rebuild may require rebuilding stdlib and tools before testing. Run
+ dependent builds sequentially: stage1, then stdlib, then tools. Never run concurrent
+ builders in the same build tree; check that no previous builder is still running
+diff --git a/Makefile b/Makefile
+index d3c0b663c..9abe1b409 100644
+--- a/Makefile
++++ b/Makefile
+@@ -36,6 +36,10 @@ libgerbil:
+ tools:
+ 	$(BUILD) tools
+ 
++# lib/js, for gxc -target js, if Gambit has the target
++js:
++	$(BUILD) js
++
+ rebootstrap:
+ 	$(BUILD) env ./bootstrap.sh
+ 
+@@ -104,4 +108,4 @@ real-clean:
+ 	rm -rf bootstrap
+ 	cd src/gambit && make real-clean
+ 
+-.PHONY: all build alpine-image install boot stage0 stage1 stdlib tools rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
++.PHONY: all build alpine-image install boot stage0 stage1 stdlib tools js rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
+diff --git a/src/gerbil/js/README.md b/src/gerbil/js/README.md
+index a93201607..415b081b4 100644
+--- a/src/gerbil/js/README.md
++++ b/src/gerbil/js/README.md
+@@ -29,7 +29,7 @@ pnpm test
+ 
+ `gxc -target js -exe` doesn't need any of that. The build of Gerbil runs `lib.sh`, which puts the
+ code of Gerbil and the standard library for this target in `lib/js`. To do only that, run
+-`./build.sh js`.
++`make js`, which does nothing if the sources are the same as last time.
+ 
+ ## Versions
+ 
+diff --git a/src/gerbil/js/lib.sh b/src/gerbil/js/lib.sh
+index bd7634012..9df9ff50d 100755
+--- a/src/gerbil/js/lib.sh
++++ b/src/gerbil/js/lib.sh
+@@ -7,14 +7,33 @@
+ #   std/     the interfaces and the code for macros of the standard library. The code for the
+ #            run time isn't there, so that a macro that runs a module of :std gets the native one.
+ # It is Gambit code, as in lib/static: gxc compiles what a program uses to js.
++# If the library there is of the same sources, it stays as it is.
+ set -eu
+-out="${1:?usage: lib.sh <output-dir>}"
+-rm -rf "${out}"
+-mkdir -p "${out}/build/lib/gerbil" "${out}/static"
+-out="$(cd "${out}"; pwd -P)"
++lib="${1:?usage: lib.sh <output-dir>}"
++mkdir -p "$(dirname "${lib}")"
++lib="$(cd "$(dirname "${lib}")"; pwd -P)/$(basename "${lib}")"
+ here="$(cd "$(dirname "$0")"; pwd -P)"
+ cd "${here}/../.."                      # src
+ . "${here}/modules.sh"
++
++gambit="$(gsc -i -e '(display (path-expand "~~lib"))')"
++# the checksums of the code of Gerbil and Gambit that it is made from
++sources() {
++    { find gerbil std -name node_modules -prune -o \
++           -type f ! -name '*-test.ss' ! -name '*.md' ! -name boot-gxi -print
++      ls "${gambit}/_gambit.js" "${gambit}"/*\#.scm
++    } | LC_ALL=C sort | tr '\n' '\0' | xargs -0 cksum | cksum
++}
++sources="$(sources)"
++if [ "$(cat "${lib}/sources" 2>/dev/null)" = "${sources}" ]; then
++    echo "${lib} is up to date"
++    exit
++fi
++
++# It gets its name when it is complete. The old one goes first: gxc would use it here.
++out="${lib}.tmp"
++rm -rf "${lib}" "${out}"
++mkdir -p "${out}/build/lib/gerbil" "${out}/static"
+ build="${out}/build"
+ 
+ files=""
+@@ -22,21 +41,30 @@ for m in $(package core ${core}) $(package runtime ${runtime}) $(package expande
+          $(package compiler ${compiler}) interpreter base; do
+     files="${files} gerbil/${m}.ss"
+ done
+-cp "$(gsc -i -e '(display (path-expand "~~lib/gerbil/builtin.ssxi"))')" "${build}/lib/gerbil"
++cp "${gambit}/gerbil/builtin.ssxi" "${build}/lib/gerbil"
+ # in one process, as for build.sh
+ gxc -target js -S -O -d "${build}/lib" ${files}
+ 
+ gxi "${here}/std-order.ss" > "${build}/order"
+ split -l 96 "${build}/order" "${build}/batch-"
+ for batch in "${build}"/batch-*; do
+-    # std/os/kqueue doesn't compile for js, so on a Mac or a BSD it is missing, with the
+-    # modules that import it. The rest works.
+-    gxi "${here}/std.ss" "${batch}" "${build}/lib" "${out}" || [ "$(uname)" != Linux ]
++    gxi "${here}/std.ss" "${batch}" "${build}/lib" "${out}"
+ done
+ mv "${build}"/lib/static/*.scm "${out}/static"
+ 
+-# The first program compiles the runtime to js, next to its code. Others can then use that,
+-# also when they can't write there.
+-printf '(export main)\n(def (main . args) (void))\n' > "${build}/first.ss"
+-gxc -target js -exe -d "${build}/first" -o "${build}/first.js" "${build}/first.ss"
+ rm -rf "${build}"
++mv "${out}" "${lib}"
++
++# The first program compiles the runtime and what many programs use of std to js, next to
++# the code. Others can then use that, also when they can't write there.
++first="$(mktemp -d)"
++trap 'rm -rf "${first}"' EXIT
++cat > "${first}/first.ss" <<'END'
++(import :std/cli/getopt :std/encoding/json :std/error :std/format :std/iter :std/misc/ports
++        :std/string/misc)
++(export main)
++(def (main . args) (void))
++END
++gxc -target js -exe -d "${first}/lib" -o "${first}/first.js" "${first}/first.ss"
++# after everything else, so that an interrupted build starts again
++echo "${sources}" > "${lib}/sources"
+diff --git a/src/gerbil/js/std.ss b/src/gerbil/js/std.ss
+index 157658f14..76852098d 100644
+--- a/src/gerbil/js/std.ss
++++ b/src/gerbil/js/std.ss
+@@ -13,8 +13,8 @@
+ ;;; loads it.
+ (import :gerbil/compiler)
+ 
+-;; The modules that stay C only.
+-(def c-only '("ffi"))
++;; The modules that stay C only. os/kqueue is only in the spec of macOS and the BSDs.
++(def c-only '("ffi" "os/kqueue"))
+ 
+ (def (module-file name) (string-append "std/" name ".ss"))
+ 

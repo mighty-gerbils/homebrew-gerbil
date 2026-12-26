@@ -1,0 +1,55 @@
+# https://git.cons.io/mighty-gerbils/gerbil, branch gxc-js-exe, with the patches here: the build with target js,
+# the tests of what they change, and programs for node.
+name: check gxc-js-lib
+on:
+  push:
+    branches: ["check/gxc-js-lib"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=3" >> "$GITHUB_ENV"
+      - if: runner.os == 'macOS'
+        env: { HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1" }
+        run: |
+          brew install coreutils gcc openssl@3 pkg-config sqlite zlib
+          bin="$(brew --prefix gcc)/bin"
+          cc="$(ls -1 "$bin"/gcc-[0-9]* | sort -V | tail -n 1)"; cxx="$(ls -1 "$bin"/g++-[0-9]* | sort -V | tail -n 1)"
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+          {
+            echo "CC=$cc"; echo "CXX=$cxx"; echo "GERBIL_GCC=$cc"; echo "GERBIL_BUILD_CORES=2"
+            echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig"
+          } >> "$GITHUB_ENV"
+      - name: Source
+        run: |
+          git clone --branch gxc-js-exe https://git.cons.io/mighty-gerbils/gerbil.git "$RUNNER_TEMP/gerbil"
+          cd "$RUNNER_TEMP/gerbil"
+          git checkout -q 1f83fa7a29dd2ebcb30804db9078238a589fed1b
+          git apply --index "$GITHUB_WORKSPACE"/patches/*.patch
+      - name: Build
+        run: |
+          cd "$RUNNER_TEMP/gerbil"
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= --enable-targets=js
+          make -j"$GERBIL_BUILD_CORES"
+      - name: Test lib/js
+        run: |
+          cd "$RUNNER_TEMP/gerbil"
+          bash "$GITHUB_WORKSPACE/test.sh"
