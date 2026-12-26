@@ -801,10 +801,10 @@ index f9631ee8..29855365 100644
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
-index 00000000..8fc1a1d4
+index 00000000..7c8afa9a
 --- /dev/null
 +++ b/tests/raw-devices.scm
-@@ -0,0 +1,774 @@
+@@ -0,0 +1,775 @@
 +;;; Waiting for input and output on raw devices, which are opened from
 +;;; a file descriptor.  The program does the I/O itself.
 +
@@ -1271,19 +1271,20 @@ index 00000000..8fc1a1d4
 +                (else (error "no room to write")))))))
 +
 +(define (fill port) ;; => number of bytes written
-+  (let ((chunk (make-u8vector 1000 1)))
-+    (let loop ((total 0) (tries 0))
-+      (let ((n (write-some port chunk)))
-+        (cond ((>= n 0) (loop (+ total n) 0))
-+              ((< tries 5) ;; a socket can still move data to its peer
-+               (thread-sleep! 0.02)
-+               (loop total (+ tries 1)))
-+              (else total))))))
++  (let loop ((total 0) (size 1000) (tries 0))
++    (let ((n (write-some port (make-u8vector size 1))))
++      (cond ((>= n 0) (loop (+ total n) size 0))
++            ((> size 1) ;; there can be room for less
++             (loop total 1 tries))
++            ((< tries 5) ;; a socket can still move data to its peer
++             (thread-sleep! 0.02)
++             (loop total 1000 (+ tries 1)))
++            (else total)))))
 +
 +(define (drain port total)
 +  (let loop ((total total))
 +    (if (> total 0)
-+        (let ((r (read-waiting port 65536)))
++        (let ((r (read-waiting port (min total 65536))))
 +          (if (u8vector? r)
 +              (loop (- total (u8vector-length r)))
 +              (error "read failed" r))))))
