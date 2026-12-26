@@ -106,7 +106,7 @@ jobs:
           name: core
       - run: tar -C gerbil -xzf core.tgz
       - run: ./std.sh 2>&1 | tee logs/std.log
-        timeout-minutes: 150
+        timeout-minutes: 200
       - run: ./package.sh 2>&1 | tee logs/package.log
       - uses: actions/upload-artifact@v6
         with:

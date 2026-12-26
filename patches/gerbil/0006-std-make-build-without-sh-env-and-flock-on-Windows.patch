@@ -6,11 +6,11 @@ Subject: [PATCH] std/make: build without sh, env and flock on Windows
 A worker gets its load path in the environment, and a thread writes its log. There is no
 build lock, as on a Unix without flock. The path of _gambit# is escaped on every system.
 ---
- src/std/make.ss | 123 +++++++++++++++++++++++++++++++++++-------------
- 1 file changed, 91 insertions(+), 32 deletions(-)
+ src/std/make.ss | 125 +++++++++++++++++++++++++++++++++++-------------
+ 1 file changed, 93 insertions(+), 32 deletions(-)
 
 diff --git a/src/std/make.ss b/src/std/make.ss
-index c4ca56871..aa884706d 100644
+index c4ca56871..f79781637 100644
 --- a/src/std/make.ss
 +++ b/src/std/make.ss
 @@ -392,10 +392,16 @@ TODO:
@@ -34,7 +34,7 @@ index c4ca56871..aa884706d 100644
          (process-status process)
          (close-port process)))))
  
-@@ -435,8 +441,59 @@ TODO:
+@@ -435,8 +441,61 @@ TODO:
  (def (compiler-process-command (paths : List)
                                 (arguments : List))
    => List
@@ -67,7 +67,9 @@ index c4ca56871..aa884706d 100644
 +          (cdr command))
 +         (values #f command)))
 +     (let (process (open-process
-+                     [path: (car argv) arguments: (cdr argv)
++                     [path: (car argv)
++                      ;; Gambit leaves an empty argument out of the command line of Windows
++                      arguments: (map (lambda (arg) (if (string-empty? arg) " " arg)) (cdr argv))
 +                      (if environment [environment: environment] []) ...
 +                      stdin-redirection: #t stdout-redirection: #t stderr-redirection: #t]))
 +       (close-output-port process)
@@ -96,7 +98,7 @@ index c4ca56871..aa884706d 100644
  
  ;; Both compiler modes share ownership, cancellation, logs and result files.
  ;; Commands are argv lists, never interpolated shell programs.
-@@ -448,20 +505,16 @@ TODO:
+@@ -448,20 +507,16 @@ TODO:
    (def log (string-append stem ".log"))
    (def result-file (string-append stem ".result"))
    (create-directory* (path-directory stem))
@@ -121,7 +123,7 @@ index c4ca56871..aa884706d 100644
         (show-process-output srcpath log status)
         (unless (zero? status)
           (if native?
-@@ -556,14 +609,20 @@ TODO:
+@@ -556,14 +611,20 @@ TODO:
          (reverse! order))))
     (else [paths])))
  
@@ -150,7 +152,7 @@ index c4ca56871..aa884706d 100644
  if command -v flock >/dev/null 2>&1; then
    set -- flock -n
  elif command -v lockf >/dev/null 2>&1; then
-@@ -574,15 +633,15 @@ else
+@@ -574,15 +635,15 @@ else
  fi
  mkdir -p \"$dir\" || exit 1
  exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
@@ -175,7 +177,7 @@ index c4ca56871..aa884706d 100644
  
  ;; Forward literal setting keywords through the ordinary variadic entry.
  ;; make-build checks the build specification after make-settings consumes them.
-@@ -1104,7 +1163,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+@@ -1104,7 +1165,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
            (path-expand "lib/_gambit#.scm"
                         (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
           (include-gambit-sharp
