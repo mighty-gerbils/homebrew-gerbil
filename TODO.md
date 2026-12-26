@@ -42,9 +42,10 @@ v0.19.1 doesn't wait for the native build.
 - [x] The published `gambit-scheme` and `gerbil-scheme` start and evaluate code with Node.js
       on Windows, x86-64 and ARM64: [run 51914020429](https://github.com/mighty-gerbils/homebrew-gerbil/actions/runs/51914020429)
 - [ ] Their own tests, with Node.js on Windows
-- [ ] The loaders work with vite and webpack on Windows. `gambit-loader` 0.2.0 does, but
-      `gerbil-loader` 0.1.0 doesn't find files with a path such as `D:\a.ss`: the same run.
-      A fix passes in [run 51911063198](https://github.com/mighty-gerbils/homebrew-gerbil/actions/runs/51911063198); it isn't merged or published
+- [ ] The loaders work with vite and webpack on Windows. `gerbil-loader` 0.1.0 doesn't find
+      files with a path such as `D:\a.ss`: the same run. With a fix, which isn't merged or
+      published, it works, and so does `gambit-loader` 0.2.0 as it is:
+      [run 51911063198](https://github.com/mighty-gerbils/homebrew-gerbil/actions/runs/51911063198)
 
 ## 3. Native core, with MinGW in MSYS2
 
