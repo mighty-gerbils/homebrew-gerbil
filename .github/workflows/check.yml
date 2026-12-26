@@ -1,0 +1,75 @@
+# Build v0.19.1-staging of https://git.cons.io/mighty-gerbils/gerbil with the
+# contract hygiene fix and run the gerbil and protobuf tests. The baseline job
+# applies only the new test, to show it fails without the fix.
+name: check
+on:
+  push:
+    branches: ["check/contract-hygiene"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: 3c8c82e3ba9e8fe72ab019f30e34375ea247d58f
+  GERBIL_BUILD_CORES: 3
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [patches, baseline]
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:26.04
+      options: --init
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates file gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+      - name: Source
+        run: |
+          top=$PWD
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$HOME/gerbil"
+          cd "$HOME/gerbil"
+          git checkout -q "$COMMIT"
+          git -c user.name=check -c user.email=check@localhost am -q "$top"/${{ matrix.variant }}/*.patch
+          git log --oneline -3
+          git show --stat HEAD
+          mkdir -p "$top/logs"
+      - name: Build
+        run: |
+          cd "$HOME/gerbil"
+          ./configure --prefix="$HOME/prefix" --enable-march= 2>&1 | tee "$GITHUB_WORKSPACE/logs/configure.log"
+          make -j3 > "$GITHUB_WORKSPACE/logs/build.log" 2>&1 || { tail -200 "$GITHUB_WORKSPACE/logs/build.log"; exit 1; }
+          tail -40 "$GITHUB_WORKSPACE/logs/build.log"
+      - name: Protobuf enum module under import-module with eval
+        if: ${{ !cancelled() }}
+        run: sh repro/run.sh "$HOME/gerbil" 2>&1 | tee "$GITHUB_WORKSPACE/logs/repro.log"
+      - name: interpreter tests
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$HOME/gerbil"
+          ./build.sh test gerbil/test/interpreter-test.ss 2>&1 | tee "$GITHUB_WORKSPACE/logs/test-interpreter.log"
+      - name: gerbil tests
+        if: ${{ !cancelled() && matrix.variant == 'patches' }}
+        run: |
+          cd "$HOME/gerbil"
+          ./build.sh test gerbil/test/... 2>&1 | tee "$GITHUB_WORKSPACE/logs/test-gerbil.log"
+      - name: protobuf tests
+        if: ${{ !cancelled() && matrix.variant == 'patches' }}
+        run: |
+          cd "$HOME/gerbil"
+          ./build.sh test std/encoding/protobuf/... 2>&1 | tee "$GITHUB_WORKSPACE/logs/test-protobuf.log"
+      - name: Results
+        if: ${{ !cancelled() }}
+        run: grep -iE 'passed|failed|FAILURE|ERROR|REPRO' logs/*.log | tail -80 || :
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: contract-hygiene-${{ matrix.variant }}-logs
+          path: logs/
