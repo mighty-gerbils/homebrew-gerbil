@@ -1,0 +1,48 @@
+# A build of a branch of https://git.cons.io/mighty-gerbils/gerbil, named by this
+# branch without its check/ prefix, and its HTTP tests; then vyzo's requests from the
+# review of #1755 against a gxhttpd worker, and an A/B of the caching file handler.
+name: check
+on:
+  push:
+    branches: ["check/httpd-precompressed", "check/httpd-cache-replaced"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  TESTS: "std/net/... tools/gxhttpd-test.ss"
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 3
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps strace time wrk zlib1g-dev
+          git clone --branch "${GITHUB_REF_NAME#check/}" https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          git -C /var/tmp/gerbil log --oneline -3
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" /var/tmp/hb
+      - name: Build
+        id: build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j3
+      - name: Test
+        working-directory: /var/tmp/gerbil
+        run: ./build.sh test $TESTS
+      - name: vyzo's requests against gxhttpd
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: /var/tmp/hb/.github/bench/curl-check.sh /var/tmp/gerbil
+      - name: A/B of a cached small file, staging's handler against the branch's
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: /var/tmp/hb/.github/bench/bench.sh /var/tmp/gerbil
