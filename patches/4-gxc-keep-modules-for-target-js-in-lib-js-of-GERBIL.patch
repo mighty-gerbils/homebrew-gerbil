@@ -1,0 +1,203 @@
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index 18f7e4f7d..9d540ad8b 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -15,7 +15,7 @@ namespace: gxc
+ (export compile-module compile-exe
+         compile-module-source source-build-outputs source-build-native-jobs
+         execute-native-compile-job! queue-native-compile-job!
+-        compile-dependency-graph dependency-graph-modules use-target-library!
++        compile-dependency-graph dependency-graph-modules use-target-library! user-libdir
+         (struct-out ModuleDependencies)
+         module-build-dependencies module-dependencies->datum datum->module-dependencies
+         module-source-file? module-source-changed? module-stale-source module-file-id
+@@ -181,8 +181,9 @@ namespace: gxc
+      (ModuleDependencies id imports))
+     (else (error "invalid module dependencies" datum))))
+ 
+-;; Imports of :std get the interfaces for target js from lib/js, if this Gerbil has them; see
+-;; js/lib.sh. They go before those for C, and only stay for as long as the target is js.
++;; Code for target js is in lib/js, next to that for C in lib: the user's in $GERBIL_PATH, and
++;; that of :std if this Gerbil has it; see js/lib.sh. These directories go before those for C
++;; on the load path, and only stay for as long as the target is js.
+ ;; Macros run from Scheme code there, so it needs the macros of Gambit.
+ (def js-load-path [])
+ (def js-gambit-macros? #f)
+@@ -209,9 +210,18 @@ namespace: gxc
+ (def (js-library-directories)
+   (let* ((libdir (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
+          (js-libdir (path-expand "js" libdir)))
+-    (if (file-exists? (path-expand "std" js-libdir))
+-      [(cons js-libdir libdir)]
+-      [])))
++    (append
++     ;; as in gerbil-runtime-init!, a build of Gerbil doesn't see the user's
++     (if (getenv "GERBIL_BUILD_PREFIX" #f)
++       []
++       [(cons (user-libdir 'js) (user-libdir 'C))])
++     (if (file-exists? (path-expand "std" js-libdir))
++       [(cons js-libdir libdir)]
++       []))))
++
++;; The user's library for a target, where gxc puts modules without -d
++(def (user-libdir target)
++  (path-expand (if (eq? target 'js) "lib/js" "lib") (gerbil-path)))
+ 
+ ;; Add a directory for js before the native one, or first if that isn't in the load path.
+ (def (add-js-library dir (dirs : List))
+@@ -926,7 +936,7 @@ namespace: gxc
+             ;; this might have changed if we programmatically set it
+             ;; can happen in tests
+             (if user-libpath
+-              (let (user-libpath (path-expand "lib" user-libpath))
++              (let (user-libpath (user-libdir (current-compilation-target)))
+                 (if (member user-libpath dirs)
+                   dirs
+                   (cons user-libpath dirs)))
+@@ -945,11 +955,15 @@ namespace: gxc
+   (def staticdir (path-expand "static" libdir))
+   (def native-libdir
+     (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
+-  ;; The code of the distribution for target C can't be used for target js.
++  ;; Code for target C can't be used for target js: not that of the distribution, and not
++  ;; what the user has compiled, unless the output goes there too.
+   (def dirs
+-    (let (native-staticdir (path-expand "static" native-libdir))
+-      (filter (lambda (dir) (or (equal? dir staticdir) (not (equal? dir native-staticdir))))
+-              (static-module-search-path staticdir))))
++    (let (dirs (static-module-search-path staticdir))
++      (if (eq? (current-compilation-target) 'js)
++        (let ((native (map (cut path-expand "static" <>) [native-libdir (user-libdir 'C)]))
++              (output (path-expand "static" (or (current-compile-output-dir) "."))))
++          (filter (lambda (dir) (or (equal? dir output) (not (member dir native)))) dirs))
++        dirs)))
+   (def seen (make-hash-table))
+   (def result [])
+ 
+diff --git a/src/gerbil/gxc-main.ss b/src/gerbil/gxc-main.ss
+index def2a92af..fdb1fd1f8 100644
+--- a/src/gerbil/gxc-main.ss
++++ b/src/gerbil/gxc-main.ss
+@@ -7,7 +7,8 @@
+   (displayln "Options: ")
+   (displayln " -v,--version                display version information")
+   (displayln " -h,--help                   display this help message and exit")
+-  (displayln " -d <dir>                    set compiler output directory; defaults to $GERBIL_PATH/lib")
++  (displayln " -d <dir>                    set compiler output directory; defaults to $GERBIL_PATH/lib,")
++  (displayln "                             or $GERBIL_PATH/lib/js for target js")
+   (displayln " -exe                        compile an executable")
+   (displayln " -deps                       write the dependency graph of the supplied modules")
+   (displayln " -compile-source             emit one module and write its outputs and deferred native jobs")
+@@ -38,7 +39,7 @@
+   (force-output))
+ 
+ (def (gxc-parse-args args)
+-  (def outdir (path-expand "lib" (gerbil-path)))
++  (def outdir #f)
+   (def invoke-gsc #t)
+   (def target 'C)
+   (def keep-scm #f)
+@@ -83,7 +84,7 @@
+      debug: debug
+      static: #t
+      gsc-options: gsc-options
+-     output-dir: outdir
++     output-dir: (or outdir (user-libdir target))
+      output-file: outfile])
+ 
+   (let lp ((rest args))
+diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
+index 5038abbf2..431d7eaad 100644
+--- a/src/gerbil/test/gxc-test.ss
++++ b/src/gerbil/test/gxc-test.ss
+@@ -953,7 +953,54 @@
+                          (out (read-line proc #f)))
+                     (check (process-status proc) => (* 70 256))
+                     (check (string-contains out "failed") ? values))))
+-              ["fail.ss" "fail-early.ss"])))))
++              ["fail.ss" "fail-early.ss"]))))
++
++      (test-case "the targets have separate libraries in GERBIL_PATH"
++        (call-with-test-compiler "gxc-js-library"
++          (lambda (dir write-source! _)
++            ;; as an installed Gerbil, which has the user's library on the load path
++            (def (start . args)
++              (open-process
++                [path: "env" directory: dir stdout-redirection: #f
++                 arguments: ["-u" "GERBIL_BUILD_PREFIX"
++                             (string-append "GERBIL_HOME=" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
++                             (string-append "GERBIL_PATH=" (path-expand "gerbil" dir))
++                             "GERBIL_LOADPATH=" "gxc" args ...]]))
++            (def (build! . args)
++              (check (process-status (apply start args)) => 0))
++            (def (build-both! c-args js-args)
++              (let ((c (apply start c-args)) (js (apply start "-target" "js" js-args)))
++                (check (process-status c) => 0)
++                (check (process-status js) => 0)))
++            (def where
++              '(cond-expand
++                 (,(compilation-target? C) (def where "C"))
++                 (,(compilation-target? js) (def where "js"))))
++            (def (check-programs)
++              (check (execute (path-expand "program" dir)) => "C C")
++              (check (execute (path-expand "program.js" dir)) => "js js"))
++            (write-source! "library.ss" ['(export (rename: where library-where)) where])
++            (write-source! "program.ss"
++              ['(import :test/library) '(export main) where
++               '(def (main . args) (displayln where " " library-where))])
++            ;; without the library for js, the one for C doesn't get into the program
++            (build! "library.ss")
++            (check (process-status (start "-target" "js" "-exe" "-o" "program.js" "program.ss"))
++                   ? (lambda (status) (not (zero? status))))
++            (build! "-target" "js" "library.ss")
++            (build! "-exe" "-o" "program" "program.ss")
++            (build! "-target" "js" "-exe" "-o" "program.js" "program.ss")
++            (check-programs)
++            (delete-file-or-directory (path-expand "gerbil" dir) #t)
++            (build! "-target" "js" "library.ss")
++            (build! "library.ss")
++            (build! "-target" "js" "-exe" "-o" "program.js" "program.ss")
++            (build! "-exe" "-o" "program" "program.ss")
++            (check-programs)
++            (delete-file-or-directory (path-expand "gerbil" dir) #t)
++            (build-both! ["library.ss"] ["library.ss"])
++            (build-both! ["-exe" "-o" "program" "program.ss"] ["-exe" "-o" "program.js" "program.ss"])
++            (check-programs)))))
+ 
+     (when static-executables?
+       (test-case "static executable"
+diff --git a/src/tools/gxc.md b/src/tools/gxc.md
+index da360c753..8f650d015 100644
+--- a/src/tools/gxc.md
++++ b/src/tools/gxc.md
+@@ -50,14 +50,17 @@ gxc -target js -exe -o hello.js hello.ss
+ Without `-o`, the file has the name of the module and the extension `.js`.
+ This needs a Gerbil that was configured with `--enable-targets=js`.
+ 
+-Compile the program's own modules for the same target, and keep them out
+-of the directory of the native ones, as both use the same file names:
++Compile the program's own modules for the same target. They go to
++`$GERBIL_PATH/lib/js`, which is on the load path for this target:
+ 
+ ```sh
+-gxc -target js -d js util.ss
+-GERBIL_LOADPATH="$PWD/js" gxc -target js -d js -exe -o hello.js hello.ss
++gxc -target js util.ss
++gxc -target js -exe -o hello.js hello.ss
+ ```
+ 
++With `-d`, use a directory other than that of the native modules, as both
++have the same file names. Put it in `GERBIL_LOADPATH` for the program.
++
+ The options for the C compiler and linker, such as `-static`, `-cc-options`
+ and `-ld-options`, have no effect here. A module that needs a C library,
+ such as one that uses `:std/ffi`, can't be compiled for JavaScript.
+@@ -76,7 +79,7 @@ for a compatibility package example and the risks of unchecked calls.
+ 
+ | Option | Effect |
+ | --- | --- |
+-| `-d dir` | Write compiled modules to this library directory. |
++| `-d dir` | Write compiled modules to this library directory. The default is `$GERBIL_PATH/lib`, or `$GERBIL_PATH/lib/js` for `-target js`. |
+ | `-exe` | Build an executable. |
+ | `-o file` | Name the executable or build result. |
+ | `-static` | Link external library dependencies statically. |

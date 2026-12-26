@@ -1,0 +1,108 @@
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index 9d540ad8b..2c3a5fb9d 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -21,7 +21,7 @@ namespace: gxc
+         module-source-file? module-source-changed? module-stale-source module-file-id
+         gambit-c-compiler)
+ 
+-(extern namespace: #f gerbil-path) ;; needed until bootstrap re-generated
++(extern namespace: #f gerbil-path __modules __find-library-module) ;; needed until bootstrap re-generated
+ 
+ (def default-gerbil-gsc
+   (path-expand "gsc" (path-expand "bin" (path-expand "~~"))))
+@@ -233,6 +233,44 @@ namespace: gxc
+          (loop rest (cons next before))))
+       (else (cons (car dir) dirs)))))
+ 
++;; A macro that uses a module of :std gets the native one at run time, as lib/js only has its
++;; interface. This is the importer for the target: the first evaluation of such a module loads
++;; the native one with what it imports, as the version for js can import other modules. A
++;; module can have code for js and none for C.
++(def (target-module-importer target)
++  (def import (current-expander-module-import))
++  (def js-libdir
++    (path-expand "lib/js/" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
++  (cond-expand
++    (,(compilation-target? C)
++     (if (and (eq? target 'js) (file-exists? js-libdir))
++       (let (libdir (path-normalize js-libdir))
++         (lambda (path reload?)
++           (let (ctx (import path reload?))
++             (when (and (module-context? ctx) (not (hash-get js-native-modules ctx)))
++               (alet (source (module-source-path ctx))
++                 (when (string-prefix? libdir source)
++                   (hash-put! js-native-modules ctx #t)
++                   (let ((e (module-context-e ctx))
++                         (id (symbol->string (expander-context-id ctx))))
++                     (set! (module-context-e ctx)
++                       (delay-atomic
++                        (begin
++                          (load-native-module id)
++                          (force e))))))))
++             ctx)))
++       import))
++    (else import)))
++
++(def js-native-modules (make-hash-table-eq weak-keys: #t))
++
++(def (load-native-module (id : :string))
++  (when (__find-library-module id)
++    (load-module id))
++  (let (code (string-append id "~0"))
++    (unless (__find-library-module code)
++      (hash-put! __modules code 'builtin))))
++
+ ;; Expand a batch in one compiler process. Its module cache is shared only for
+ ;; this process lifetime; the parent receives plain names and edges, never ASTs.
+ ;; No optimizer, code generation, output directories or native jobs are needed.
+@@ -241,6 +279,8 @@ namespace: gxc
+   (use-target-library! (option-compilation-target opts))
+   ['dependency-graph 1
+    (parameterize ((current-compilation-target (option-compilation-target opts))
++                  (current-expander-module-import
++                   (target-module-importer (option-compilation-target opts)))
+                   (current-portable-fixnums? (option-portable-fixnums? opts))
+                   (current-expander-compiling? #t))
+      (let (checked (make-hash-table-eq))
+@@ -436,6 +476,7 @@ namespace: gxc
+                    (current-compile-identifiers (make-bound-identifier-table))
+                    (current-compile-parallel parallel?)
+                    (current-compilation-target target)
++                   (current-expander-module-import (target-module-importer target))
+                    (current-portable-fixnums? (option-portable-fixnums? opts))
+                    (current-expander-compiling? #t))
+       (verbose "compile " srcpath)
+@@ -461,6 +502,7 @@ namespace: gxc
+     (parameterize ((current-compile-output-dir outdir)
+                    (current-compile-invoke-gsc invoke-gsc?)
+                    (current-compilation-target target)
++                   (current-expander-module-import (target-module-importer target))
+                    (current-portable-fixnums? (option-portable-fixnums? opts))
+                    (current-compile-fixnum-bounds (target-fixnum-bounds target opts))
+                    (current-compile-gsc-options gsc-options)
+diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
+index 431d7eaad..054c32577 100644
+--- a/src/gerbil/test/gxc-test.ss
++++ b/src/gerbil/test/gxc-test.ss
+@@ -934,6 +934,20 @@
+                   (check (exe-leftovers bin) => [])
+                   (check (execute bin "a" "b c") => "(\"a\" \"b c\") 42")))
+               [[] ["-full-program-optimization"]])
++            ;; a macro can use modules of :std that import others in C than in js, or only have code in js
++            (write-source! "macro.ss"
++              '((import (for-syntax :std/crypto/hmac :std/crypto/digest :std/os/socket :std/log/interface
++                                    :std/format/api))
++                (export main)
++                (begin-syntax
++                  (def (mac key data)
++                    (number->string (u8vector-length (hmac-sha256 (string->utf8 key) (string->utf8 data))))))
++                (defsyntax (mac-length stx)
++                  (syntax-case stx () ((_ key data) (mac (stx-e #'key) (stx-e #'data)))))
++                (def (main . args) (displayln (mac-length "key" "data")))))
++            (let (bin (path-expand "macro.js" dir))
++              (compile! "macro.ss" #t "-target" "js" "-exe" "-o" bin)
++              (check (execute bin) => "32"))
+             ;; the compiler as a library, without gxc
+             (let ((bin (path-expand "api.js" dir)) (source (path-expand "hello.ss" dir)))
+               (invoke "gxi"

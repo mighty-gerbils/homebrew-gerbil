@@ -1,0 +1,29 @@
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index 2c3a5fb9d..8ddbdae4d 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -1323,7 +1323,8 @@ namespace: gxc
+       ([opt . rest]
+        (lp rest (cons opt opts)))
+       (else
+-       (if (current-compile-debug)
++       ;; a program for js with -debug-source prints each basic block that it enters
++       (if (and (current-compile-debug) (eq? (current-compilation-target) 'C))
+          ["-debug-source" "-track-scheme" (reverse opts) ...]
+          (reverse opts))))))
+ 
+diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
+index 054c32577..f7abd5d98 100644
+--- a/src/gerbil/test/gxc-test.ss
++++ b/src/gerbil/test/gxc-test.ss
+@@ -934,6 +934,10 @@
+                   (check (exe-leftovers bin) => [])
+                   (check (execute bin "a" "b c") => "(\"a\" \"b c\") 42")))
+               [[] ["-full-program-optimization"]])
++            ;; -g keeps the Scheme code, and the program prints nothing more
++            (let (bin (path-expand "debug.js" dir))
++              (compile! "hello.ss" #t "-target" "js" "-exe" "-g" "-o" bin)
++              (check (execute bin "a") => "(\"a\") 42"))
+             ;; a macro can use modules of :std that import others in C than in js, or only have code in js
+             (write-source! "macro.ss"
+               '((import (for-syntax :std/crypto/hmac :std/crypto/digest :std/os/socket :std/log/interface

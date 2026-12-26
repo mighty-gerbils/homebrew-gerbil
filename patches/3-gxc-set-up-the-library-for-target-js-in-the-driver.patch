@@ -1,0 +1,147 @@
+diff --git a/src/gerbil/compiler/driver.md b/src/gerbil/compiler/driver.md
+index 37352ee89..884ffec8d 100644
+--- a/src/gerbil/compiler/driver.md
++++ b/src/gerbil/compiler/driver.md
+@@ -34,6 +34,9 @@ when you want native compilation. Common options include `output-dir:`,
+ target is `C` and optimization defaults to true. Use `portable-fixnums: #t`
+ to use fixnum bounds common to 32-bit and 64-bit targets.
+ 
++The expander remembers the modules it has imported, and those of `:std` are
++different for each target. So use one process per target.
++
+ ## Discover dependencies
+ 
+ ```scheme
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index 08aa43233..18f7e4f7d 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -15,7 +15,7 @@ namespace: gxc
+ (export compile-module compile-exe
+         compile-module-source source-build-outputs source-build-native-jobs
+         execute-native-compile-job! queue-native-compile-job!
+-        compile-dependency-graph dependency-graph-modules
++        compile-dependency-graph dependency-graph-modules use-target-library!
+         (struct-out ModuleDependencies)
+         module-build-dependencies module-dependencies->datum datum->module-dependencies
+         module-source-file? module-source-changed? module-stale-source module-file-id
+@@ -181,11 +181,54 @@ namespace: gxc
+      (ModuleDependencies id imports))
+     (else (error "invalid module dependencies" datum))))
+ 
++;; Imports of :std get the interfaces for target js from lib/js, if this Gerbil has them; see
++;; js/lib.sh. They go before those for C, and only stay for as long as the target is js.
++;; Macros run from Scheme code there, so it needs the macros of Gambit.
++(def js-load-path [])
++(def js-gambit-macros? #f)
++(def (use-target-library! target)
++  (cond-expand
++    (,(compilation-target? C)
++     (with-driver-mutex
++      (let (native (filter (lambda (dir) (not (member dir js-load-path))) (load-path)))
++        (if (eq? target 'js)
++          (begin
++            (unless js-gambit-macros?
++              (eval-syntax `(%#begin-foreign (include ,(path-expand "~~lib/_gambit#.scm"))))
++              (set! js-gambit-macros? #t))
++            (let* ((dirs (js-library-directories))
++                   (added (filter (lambda (dir) (not (member (car dir) native))) dirs)))
++              (set! js-load-path (map car added))
++              (set-load-path! (foldr add-js-library native added))))
++          (unless (null? js-load-path)
++            (set! js-load-path [])
++            (set-load-path! native))))))
++    (else (void))))
++
++;; (js-directory . native-directory) ...
++(def (js-library-directories)
++  (let* ((libdir (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
++         (js-libdir (path-expand "js" libdir)))
++    (if (file-exists? (path-expand "std" js-libdir))
++      [(cons js-libdir libdir)]
++      [])))
++
++;; Add a directory for js before the native one, or first if that isn't in the load path.
++(def (add-js-library dir (dirs : List))
++  (let loop ((rest dirs) (before []))
++    (match rest
++      ([next . rest]
++       (if (equal? (path-expand next) (path-expand (cdr dir)))
++         (append (reverse before) (cons* (car dir) next rest))
++         (loop rest (cons next before))))
++      (else (cons (car dir) dirs)))))
++
+ ;; Expand a batch in one compiler process. Its module cache is shared only for
+ ;; this process lifetime; the parent receives plain names and edges, never ASTs.
+ ;; No optimizer, code generation, output directories or native jobs are needed.
+ (def (compile-dependency-graph (paths : List) (opts []))
+   => List
++  (use-target-library! (option-compilation-target opts))
+   ['dependency-graph 1
+    (parameterize ((current-compilation-target (option-compilation-target opts))
+                   (current-portable-fixnums? (option-portable-fixnums? opts))
+@@ -359,6 +402,7 @@ namespace: gxc
+          (debug       (pgetq debug: opts))
+          (parallel?   (pgetq parallel: opts)))
+ 
++    (use-target-library! target)
+     (when outdir
+       (with-driver-mutex (create-directory* outdir)))
+     (when optimize
+@@ -401,6 +445,7 @@ namespace: gxc
+          (verbosity   (pgetq verbose: opts))
+          (debug       (pgetq debug: opts))
+          (parallel?   (pgetq parallel: opts)))
++    (use-target-library! target)
+     (when outdir
+       (with-driver-mutex (create-directory* outdir)))
+     (parameterize ((current-compile-output-dir outdir)
+diff --git a/src/gerbil/gxc-main.ss b/src/gerbil/gxc-main.ss
+index bf7951ba5..def2a92af 100644
+--- a/src/gerbil/gxc-main.ss
++++ b/src/gerbil/gxc-main.ss
+@@ -285,14 +285,6 @@
+       => (lambda (path) (call-with-output-file path write-result)))
+      (else (write-result (current-output-port))))))
+ 
+-;; Imports of :std get the interfaces for target js, if this Gerbil has them; see js/lib.sh.
+-;; The code of their macros isn't compiled, so it needs the macros of Gambit.
+-(def (use-js-library!)
+-  (let (libdir (path-expand "lib/js" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
+-    (when (file-exists? (path-expand "std" libdir))
+-      (add-load-path! libdir)
+-      (eval-syntax `(%#begin-foreign (include ,(path-expand "~~lib/_gambit#.scm")))))))
+-
+ (def (gxc-main . args)
+   (let ((values compile-exe? lang opts files)
+         (gxc-parse-args args))
+@@ -301,8 +293,8 @@
+     (when (and (pgetq compile-source: opts)
+                (or compile-exe? (pgetq dependencies: opts)))
+       (error "-compile-source cannot be combined with -deps or -exe"))
+-    (when (eq? (pgetq target: opts) 'js)
+-      (use-js-library!))
++    ;; the language can be a module of the library
++    (use-target-library! (pgetq target: opts))
+     (set-lang! lang)
+     (cond
+      ((pgetq dependencies: opts)
+diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
+index 8522313ff..5038abbf2 100644
+--- a/src/gerbil/test/gxc-test.ss
++++ b/src/gerbil/test/gxc-test.ss
+@@ -934,6 +934,14 @@
+                   (check (exe-leftovers bin) => [])
+                   (check (execute bin "a" "b c") => "(\"a\" \"b c\") 42")))
+               [[] ["-full-program-optimization"]])
++            ;; the compiler as a library, without gxc
++            (let ((bin (path-expand "api.js" dir)) (source (path-expand "hello.ss" dir)))
++              (invoke "gxi"
++                ["-e" "(import :gerbil/compiler)"
++                 "-e" (object->string `(compile-module ,source '(target: js output-dir: ,dir)))
++                 "-e" (object->string
++                       `(compile-exe ,source '(target: js output-dir: ,dir output-file: ,bin invoke-gsc: #t)))])
++              (check (execute bin "a") => "(\"a\") 42"))
+             ;; as in C, an error ends the program instead of starting a REPL, also before main
+             (write-source! "fail.ss" '((export main) (def (main . args) (error "failed"))))
+             (write-source! "fail-early.ss" '((export main) (def x (error "failed")) (def (main . args) x)))

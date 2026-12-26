@@ -97,3 +97,12 @@ jobs:
           file hello-js hello-C C/*.o1
           [ -z "$(find js -name '*.o[0-9]*')" ]
           [ -n "$(find C -name '*.o[0-9]*')" ]
+      - name: Modules of std in macros
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir "$HOME/macros"
+          cd "$HOME/macros"
+          for module in crypto/hmac os/sockaddr os/socket log/interface io/msg/writer format encoding/json; do
+              echo "(import (for-syntax :std/$module)) (export x) (def x 1)" > m.ss
+              "$HOME/gerbil/run.sh" gxc -target js -S -d out m.ss
+          done
