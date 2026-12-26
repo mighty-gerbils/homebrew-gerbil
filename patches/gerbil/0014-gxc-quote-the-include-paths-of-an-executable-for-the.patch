@@ -10,10 +10,10 @@ quotes of cmd for Windows.
  1 file changed, 17 insertions(+), 1 deletion(-)
 
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index 908afb08a..a8ddb23e1 100644
+index 1574b1158..985f98b99 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
-@@ -1245,7 +1245,23 @@ namespace: gxc
+@@ -1257,7 +1257,23 @@ namespace: gxc
    (let (user-staticdir
          (path-expand
              (path-expand "lib/static" (gerbil-path))))

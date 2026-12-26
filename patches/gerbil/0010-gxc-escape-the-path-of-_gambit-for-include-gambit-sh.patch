@@ -23,7 +23,7 @@ index fcf413a27..fcd0a6863 100755
            (if (gerbil-runtime-smp?)
              ["-e" "(define-cond-expand-feature|enable-smp|)"
 diff --git a/src/gerbil/gxc-main.ss b/src/gerbil/gxc-main.ss
-index 6f6d24052..4ddec2973 100644
+index e3124080a..326b63fd4 100644
 --- a/src/gerbil/gxc-main.ss
 +++ b/src/gerbil/gxc-main.ss
 @@ -175,7 +175,7 @@

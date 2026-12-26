@@ -10,10 +10,10 @@ build lock, as on a Unix without flock. The path of _gambit# is escaped on every
  1 file changed, 93 insertions(+), 32 deletions(-)
 
 diff --git a/src/std/make.ss b/src/std/make.ss
-index c4ca56871..f79781637 100644
+index 4d21ca0eb..0f82bbab8 100644
 --- a/src/std/make.ss
 +++ b/src/std/make.ss
-@@ -392,10 +392,16 @@ TODO:
+@@ -450,10 +450,16 @@ TODO:
      (unless (null? pids)
        ;; No Scheme thread is interrupted while it may hold a lock.
        (let (process (open-process
@@ -34,7 +34,7 @@ index c4ca56871..f79781637 100644
          (process-status process)
          (close-port process)))))
  
-@@ -435,8 +441,61 @@ TODO:
+@@ -493,8 +499,61 @@ TODO:
  (def (compiler-process-command (paths : List)
                                 (arguments : List))
    => List
@@ -98,7 +98,7 @@ index c4ca56871..f79781637 100644
  
  ;; Both compiler modes share ownership, cancellation, logs and result files.
  ;; Commands are argv lists, never interpolated shell programs.
-@@ -448,20 +507,16 @@ TODO:
+@@ -506,20 +565,16 @@ TODO:
    (def log (string-append stem ".log"))
    (def result-file (string-append stem ".result"))
    (create-directory* (path-directory stem))
@@ -123,7 +123,7 @@ index c4ca56871..f79781637 100644
         (show-process-output srcpath log status)
         (unless (zero? status)
           (if native?
-@@ -556,14 +611,20 @@ TODO:
+@@ -614,14 +669,20 @@ TODO:
          (reverse! order))))
     (else [paths])))
  
@@ -152,7 +152,7 @@ index c4ca56871..f79781637 100644
  if command -v flock >/dev/null 2>&1; then
    set -- flock -n
  elif command -v lockf >/dev/null 2>&1; then
-@@ -574,15 +635,15 @@ else
+@@ -632,15 +693,15 @@ else
  fi
  mkdir -p \"$dir\" || exit 1
  exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
@@ -177,7 +177,7 @@ index c4ca56871..f79781637 100644
  
  ;; Forward literal setting keywords through the ordinary variadic entry.
  ;; make-build checks the build specification after make-settings consumes them.
-@@ -1104,7 +1165,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+@@ -1197,7 +1258,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
            (path-expand "lib/_gambit#.scm"
                         (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
           (include-gambit-sharp

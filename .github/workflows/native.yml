@@ -202,16 +202,36 @@ jobs:
           Expand-Archive $zip 'C:\Some Folder'
           ./clean-test.ps1 -Root (Get-ChildItem 'C:\Some Folder' -Directory).FullName -Sums (Get-ChildItem C:\download\*.sha256).FullName -Gcc $gcc
 
+  # NTFS gives a file made by a short name the long name that a removed file had.
+  short-names:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - shell: cmd
+        run: |
+          mkdir C:\sn && cd /d C:\sn
+          echo long> shapesandmore~0.scm
+          dir /x
+          ren shapes~1.scm shapes~1.scm.tmp
+          echo new> shapes~1.scm
+          echo --- at once
+          dir /x
+          del shapes~1.scm
+          ping -n 17 127.0.0.1 > nul
+          echo new> shapes~1.scm
+          ren shapes~1.scm.tmp shapesandmore~0.scm
+          echo --- after 16 seconds
+          dir /x
+          type shapes~1.scm shapesandmore~0.scm
+
   # The same commits, and the commit below them, must do the same on Unix.
-  # After Windows, as it is the one that fails.
   unix:
-    needs: clean
     name: ${{ matrix.os }}, ${{ matrix.tree }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-        tree: [changed]
+        tree: [changed, base]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     defaults:

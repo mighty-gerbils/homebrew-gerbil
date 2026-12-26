@@ -15,7 +15,7 @@ links. Gambit finds its files from the place of the program.
  create mode 100644 src/gerbil/launcher.c
 
 diff --git a/configure b/configure
-index 5c781cbe1..75134c616 100755
+index 62d518e06..15285ed63 100755
 --- a/configure
 +++ b/configure
 @@ -147,6 +147,20 @@ else
