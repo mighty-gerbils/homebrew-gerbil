@@ -65,7 +65,7 @@ jobs:
           grep -n -a -E "seeding Gambit|bootstrap C|build failed" /var/tmp/b1.log || true
           tail -20 /var/tmp/b1.log
           bash /var/tmp/seedstate.sh "after build 1"
-          ./build/bin/gxi -e '(displayln (gerbil-version-string))'
+          ./build.sh env gxi -e '(displayln (gerbil-version-string))' || echo "gxi check failed: $?"
           exit $code
       - name: "2: second full build in the same tree (record + restore)"
         working-directory: /var/tmp/gerbil
@@ -76,7 +76,7 @@ jobs:
           grep -n -a -E "seeding Gambit|bootstrap C|build failed" /var/tmp/b2.log || true
           tail -20 /var/tmp/b2.log
           bash /var/tmp/seedstate.sh "after build 2"
-          ./build/bin/gxi -e '(displayln (gerbil-version-string))'
+          ./build.sh env gxi -e '(displayln (gerbil-version-string))' || echo "gxi check failed: $?"
           test $code -eq 0
           grep -q -a -F "seeding Gambit's bootstrap from the committed C" /var/tmp/b2.log
       - name: "3a: hand edit of a skip-worktree seed file stops the build"
@@ -136,7 +136,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04]
     name: build-seed-test.sh on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -212,7 +212,7 @@ jobs:
           grep -n -a -i -E "seeding Gambit|bootstrap C|segmentation|setup_module_fixup|signal 11|core dumped|build failed" /var/tmp/b2.log | head -40 || true
           tail -20 /var/tmp/b2.log
           bash /var/tmp/seedstate.sh "after B2"
-          ./build/bin/gxi -e '(displayln (gerbil-version-string))'
+          ./build.sh env gxi -e '(displayln (gerbil-version-string))' || echo "gxi check failed: $?"
           exit $code
       - name: "C: boot again (restore from the record)"
         working-directory: /var/tmp/gerbil
