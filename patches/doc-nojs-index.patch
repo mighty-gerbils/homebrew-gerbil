@@ -1,23 +1,28 @@
-From 790f990bdfa9c82e0442063ba66cc3dd42f21c48 Mon Sep 17 00:00:00 2001
+From 4c5d3afb21f496435b382acd5931b192897781b6 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 12:40:48 -0700
-Subject: [PATCH] doc: a front page without JavaScript
+Subject: [PATCH] doc: a static front page, without JavaScript and while the
+ app loads
 
-The front page of the site was the app's shell, an empty <gerbil-doc>, so
-without JavaScript it was blank, and so was every page's link back to it.
+The front page of the site was the app's shell, an empty <gerbil-doc>: blank
+without JavaScript, and blank with it until the app had loaded. Every
+page's link back to the front page led there.
 
-make-doc now puts a static front page, the sections with their pages and
-the community links, inside the <gerbil-doc> of the app's index.html (or
-writes it as index.html when there is no app). make doc builds the app
-first so that the pages come after it. The element's shadow root hides
-the static content once the app is defined; until then index.html hides
-it, and shows it if the app isn't defined 5 seconds after the page loads.
+make-doc now puts a static front page inside the <gerbil-doc> of the app's
+index.html, and its style in the head (or writes it as index.html when there
+is no app). It looks like the app's front page, the same header, gerbil,
+title and features in the same places, and lists the sections and their
+pages below. make doc builds the app first so that the pages come after it.
+
+Each element's shadow root has a <slot> until its first render, so the
+static page shows until the app has rendered over it. A link to a page
+of the app (#/guide/intro) shows "Loading..." until then.
 ---
- Makefile           | 11 ++++---
- doc/AGENTS.md      | 10 ++++--
- doc/app/index.html | 24 ++++++++++++++
- doc/make-doc.ss    | 79 +++++++++++++++++++++++++++++++++++++---------
- 4 files changed, 102 insertions(+), 22 deletions(-)
+ Makefile               |  11 +-
+ doc/AGENTS.md          |  13 ++-
+ doc/app/src/element.ss |   2 +
+ doc/make-doc.ss        | 222 +++++++++++++++++++++++++++++++++++++----
+ 4 files changed, 223 insertions(+), 25 deletions(-)
 
 diff --git a/Makefile b/Makefile
 index c261c8a0f..f7c933a3e 100644
@@ -49,10 +54,10 @@ index c261c8a0f..f7c933a3e 100644
  	else echo "no build-js/repl: the docs have no REPL"; fi
  	rm -rf build/doc/app
 diff --git a/doc/AGENTS.md b/doc/AGENTS.md
-index b3c6272a9..8af996103 100644
+index b3c6272a9..861a949fb 100644
 --- a/doc/AGENTS.md
 +++ b/doc/AGENTS.md
-@@ -77,9 +77,13 @@ and a REPL for running examples.
+@@ -77,9 +77,16 @@ and a REPL for running examples.
  - `favicon.svg`, `favicon.png`, `apple-touch-icon.png`: the gerbil drawn again for small sizes.
  - `app/`: the app. `#/` is the front page (`home.ss`, after cons.io), `#/<id>` a page,
    `#/<id>#<heading>` a heading. It loads the `<main>` of the static page.
@@ -61,58 +66,32 @@ index b3c6272a9..8af996103 100644
 -  `build/doc`.
 +- `make doc` is `doc-app` then `doc-pages` (the generator). `doc-app` copies `build-js/repl`
 +  into `build/doc/repl` when there is one, empties `build/doc/app`, and builds the app into
-+  `build/doc`. The generator then puts the front page without JavaScript, the sections and
-+  their pages, inside the `<gerbil-doc>` of the app's `index.html` (without the app it writes
-+  `index.html` itself). The custom element's shadow root hides it, and `app/index.html` hides
-+  it while the app loads and shows it if the app doesn't come. Regenerate the pages after
-+  building the app on its own.
++  `build/doc`. The generator then puts a static front page inside the `<gerbil-doc>` of the
++  app's `index.html`, and its style in the `<head>` (`write-front` and `front-head` in
++  `make-doc.ss`; without the app it writes `index.html` itself). It is the page without
++  JavaScript, and what shows while the app loads: `define-element` gives each shadow root a
++  `<slot>` until the first render, so there is no blank page between the two. It looks like
++  the app's front page (`app.ss`, `home.ss`) in the same places, so keep them in step, and
++  lists the sections and their pages below. Regenerate the pages after building the app on
++  its own.
  
  ## The JavaScript build
  
-diff --git a/doc/app/index.html b/doc/app/index.html
-index 2b20333db..405c85ae0 100644
---- a/doc/app/index.html
-+++ b/doc/app/index.html
-@@ -11,6 +11,19 @@
-       html, body { margin: 0; height: 100%; }
-       html { color-scheme: light; background: #fff; }
-       html[data-theme=dark] { color-scheme: dark; background: #020617; }
-+      /* The front page for browsers without JavaScript, which make-doc puts in the element gerbil-doc,
-+         as doc.css has it. The app's shadow root hides it; until the app is defined, the
-+         class app-loading does. */
-+      gerbil-doc:not(:defined) { display: block; max-width: 72rem; margin: 0 auto; padding: 1rem 2rem; font: 16px/1.6 system-ui, sans-serif; color: #222; }
-+      gerbil-doc:not(:defined) a { color: #2a6db0; }
-+      html.app-loading gerbil-doc:not(:defined) { display: none; }
-+      html[data-theme=dark] gerbil-doc:not(:defined) { color: #e2e8f0; }
-+      html[data-theme=dark] gerbil-doc:not(:defined) a { color: #fbbf24; }
-+      @media (prefers-color-scheme: dark) {
-+        html:not([data-theme]) { color-scheme: dark; background: #020617; }
-+        html:not([data-theme]) gerbil-doc:not(:defined) { color: #e2e8f0; }
-+        html:not([data-theme]) gerbil-doc:not(:defined) a { color: #fbbf24; }
-+      }
-     </style>
-     <script>
-       // the theme before the app loads, so that a dark page doesn't flash white (theme.js)
-@@ -19,6 +32,17 @@
-         var dark = pref === 'dark' || (pref !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-         document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-       })();
-+      // the front page in the element gerbil-doc is for browsers without JavaScript: hide it while the app
-+      // loads, and show it if the app isn't defined a few seconds after the page has loaded
-+      (function () {
-+        var root = document.documentElement;
-+        root.classList.add('app-loading');
-+        addEventListener('load', function () {
-+          setTimeout(function () {
-+            if (!(window.customElements && customElements.get('gerbil-doc'))) root.classList.remove('app-loading');
-+          }, 5000);
-+        });
-+      })();
-     </script>
-     <script type="module" src="./src/main.js"></script>
-   </head>
+diff --git a/doc/app/src/element.ss b/doc/app/src/element.ss
+index cd246c888..b1f4cf0a9 100644
+--- a/doc/app/src/element.ss
++++ b/doc/app/src/element.ss
+@@ -189,6 +189,8 @@
+               this.gid = globalThis.gerbilElementCount = (globalThis.gerbilElementCount ?? 0) + 1;
+               this.attachShadow({ mode: 'open' });
+               this.shadowRoot.adoptedStyleSheets = globalThis.gerbilDoc?.sheets ?? [];
++              /* the light DOM, such as the static front page of gerbil-doc, shows until the first render */
++              this.shadowRoot.append(document.createElement('slot'));
+             }
+             connectedCallback() { @2@(this); }
+             disconnectedCallback() { for (const off of this._off?.splice(0) ?? []) off(); @3@(this); }
 diff --git a/doc/make-doc.ss b/doc/make-doc.ss
-index b8014a219..a762d62f9 100644
+index b8014a219..dcbdf5e4d 100644
 --- a/doc/make-doc.ss
 +++ b/doc/make-doc.ss
 @@ -9,6 +9,7 @@
@@ -123,22 +102,78 @@ index b8014a219..a762d62f9 100644
  ;;;   index.json    the pages in order: id, navigation path, title, source and headings
  ;;;   search.json   the text of each page, for searching
  (import "highlight"
-@@ -504,18 +505,62 @@ p.source-link { margin-top: -0.5rem; font-size: 0.8rem; text-align: right; }
+@@ -444,9 +445,9 @@
+                  (link (hash-get links path)))
+             (loop (cdr parts) path (if link (cons link crumbs) crumbs)))))))
+ 
+-;; The files that are in doc/ and go to the root of the site as they are.
++;; The files under doc/ that go to the root of the site as they are.
+ (def icons '("favicon.svg" "favicon.png" "apple-touch-icon.png"))
+-(def assets (cons "highlight.css" icons))
++(def assets (cons* "highlight.css" "app/src/assets/gerbil.svg" icons))
+ 
+ (def (write-icons out id)
+   (fprintf out "<link rel=\"icon\" href=\"%a\" type=\"image/svg+xml\">\n" (asset-url id "favicon.svg"))
+@@ -504,18 +505,192 @@ p.source-link { margin-top: -0.5rem; font-size: 0.8rem; text-align: right; }
  END
  )
  
 -(def (write-index out pages)
-+;; The front page without JavaScript: the sections with their pages, and the links
-+;; of the front page of the app (app/src/home.ss).
++;; The front page as static HTML. In the app's index.html it is the content of
++;; <gerbil-doc>, which shows until the app renders, so it looks like the app's
++;; front page (app.ss, home.ss): the same header and text, in the same places.
++;; Below those it has what the app has in its navigation, the sections and their pages.
++(def features   ; as home.ss has them
++  '(("Written in Itself" text: "The Macro is the Compiler.")
++    ("Actor Language" text: "Concurrent and Distributed to the core.")
++    ("Objective Language"
++     items: ("Integrated MetaObject Protocol" "Class-based Object Orientation"
++             "Interfaces with Runtime Specialization" "Gradual Typing"))
++    ("Systems Language"
++     items: ("Integrated FFI" "Optimizing Native Compiler" "Static Binaries"))
++    ("Modern Scheme"
++     items: ("State of the Art Macro and Module System"
++             "Fully exposes itself to the programmer"
++             "Supports current R*RS standards and common SRFIs"))
++    ("It speaks with a LISP" code: "(with-a 'lisp\n  (speak))")))
++
++(def header-links
++  '(("guide" . "Guide") ("tutorials" . "Tutorials") ("reference" . "Reference")
++    ("guide/community" . "Community")))
++
 +(def community
 +  '(("Source" . "https://git.cons.io/mighty-gerbils/gerbil")
 +    ("Chat on Matrix" . "https://matrix.to/#/#gerbil-scheme_community:gitter.im")
 +    ("Community and contributing" . "guide/community.html")))
 +
++(def (write-feature out feature)
++  (with ([title kind value] feature)
++    (fprintf out "<div><h2>%a</h2>" (escape-html title))
++    (case kind
++      ((text:) (fprintf out "<p>%a</p>" (escape-html value)))
++      ((items:)
++       (fprintf out "<ul>%a</ul>"
++                (apply string-append
++                  (map (lambda (item) (format "<li>%a</li>" (escape-html item))) value))))
++      ((code:) (fprintf out "<pre><code>%a</code></pre>" (escape-html value))))
++    (fprintf out "</div>\n")))
++
++(def gerbil-image "gerbil.svg")   ; or the app's copy, which the app shows (main)
++
 +(def (write-front out pages section-pages)
-+  (fprintf out "<main id=\"content\" data-page=\"index\">\n<h1>Gerbil Scheme</h1>\n")
-+  (fprintf out "<p>A LISP for the 21st Century</p>\n")
-+  (fprintf out "<p><a href=\"guide.html\">Get Started</a>. The search and the REPL need JavaScript.</p>\n")
++  (fprintf out "<div class=\"front\">\n<header><a class=\"menu\" href=\"#contents\" aria-label=\"menu\" title=\"Menu\">☰</a><a class=\"brand\" href=\"index.html\"><img src=\"favicon.svg\" alt=\"\"><span>Gerbil Scheme</span></a>\n<nav>")
++  (for-each (lambda (link) (fprintf out "<a href=\"%a.html\">%a</a>" (car link) (cdr link)))
++            header-links)
++  (fprintf out "</nav></header>\n<main id=\"content\" data-page=\"index\">\n<section class=\"hero\">\n")
++  (fprintf out "<div class=\"halo\"><div></div><img src=\"%a\" alt=\"The Gerbil Scheme gerbil, in a wizard's hat\"></div>\n" gerbil-image)
++  (fprintf out "<h1>Gerbil Scheme</h1>\n<p class=\"tagline\">A LISP for the 21st Century</p>\n")
++  (fprintf out "<div class=\"actions\"><a class=\"start\" href=\"guide.html\">Get Started →</a><a class=\"repl\" href=\"repl/index.html\">Try it in the REPL</a></div>\n")
++  (fprintf out "<p class=\"loading\" role=\"status\">Loading…</p>\n</section>\n<section class=\"features\">\n")
++  (for-each (cut write-feature out <>) features)
++  (fprintf out "</section>\n<nav class=\"community\">")
++  (for-each (lambda (link) (fprintf out "<a href=\"%a\">%a</a>" (cdr link) (car link)))
++            community)
++  (fprintf out "</nav>\n<section class=\"contents\" id=\"contents\">\n<p>The search and the REPL need JavaScript; without it, here are the pages.</p>\n")
 +  (for-each
 +    (lambda (section)
 +      (with ([id title _] section)
@@ -154,17 +189,85 @@ index b8014a219..a762d62f9 100644
 +              members)
 +            (fprintf out "</ul>\n")))))
 +    sections)
-+  (fprintf out "<nav class=\"community\">%a</nav>\n</main>\n"
-+           (string-join
-+            (map (lambda (link) (format "<a href=\"%a\">%a</a>" (cdr link) (car link)))
-+                 community)
-+            " · ")))
++  (fprintf out "</section>\n</main>\n</div>\n"))
++
++;; The style of the front page, after the app's Tailwind classes, and a class on <html>
++;; for a link to a page of the app (#/guide/intro), which shows "Loading…" until the
++;; app comes. The theme is the app's: data-theme on <html> (app/index.html), or the
++;; system's without JavaScript.
++(def front-head #<<END
++<!-- the front page (make-doc.ss) -->
++<style>
++html, body { margin: 0; }
++.front { --bg: #fff; --fg: oklch(20.8% .042 265.755); --muted: oklch(44.6% .043 257.281);
++  --strong: oklch(27.9% .041 260.031); --line: oklch(92.9% .013 255.508); --brand: oklch(47.3% .137 46.201);
++  --link: oklch(44.6% .043 257.281); --start: oklch(55.5% .163 48.998); --halo: oklch(96.2% .059 95.617);
++  --button: oklch(86.9% .022 252.894); --button-fg: oklch(37.2% .044 257.287); --code: oklch(96.8% .007 247.896);
++  --title: oklch(20.8% .042 265.755);
++  min-height: 100vh; background: var(--bg); color: var(--fg); line-height: 1.5;
++  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; }
++.front * { box-sizing: border-box; margin: 0; }
++.front a { color: inherit; text-decoration: none; }
++.front header { display: flex; align-items: center; gap: .75rem; height: 49px; padding: .5rem 1rem; border-bottom: 1px solid var(--line); }
++.front .menu { border-radius: .375rem; padding: .125rem .5rem; font-size: 1.25rem; line-height: 1; color: var(--button-fg); }
++.front .brand { display: flex; align-items: center; gap: .5rem; font-weight: 700; color: var(--brand); }
++.front .brand img { display: block; width: 1.75rem; height: 1.75rem; }
++.front header nav { display: none; gap: 1rem; margin-left: 1rem; font-size: .875rem; line-height: 1.25rem; }
++.front header nav a { color: var(--link); }
++.front main { max-width: 64rem; margin: 0 auto; padding: 3rem 1.5rem; }
++.front .hero { display: flex; flex-direction: column; align-items: center; text-align: center; }
++.front .halo { position: relative; }
++.front .halo div { position: absolute; inset: 1rem; border-radius: 9999px; background: var(--halo); filter: blur(40px); }
++.front .halo img { position: relative; display: block; height: 16rem; width: auto; }
++.front h1 { margin-top: 1.5rem; color: var(--title); font-size: 3rem; line-height: 1; font-weight: 700; letter-spacing: -.025em; }
++.front .tagline { margin-top: .75rem; font-size: 1.5rem; line-height: 2rem; color: var(--muted); }
++.front .actions { margin-top: 2rem; display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; }
++.front .actions a { border-radius: .375rem; padding: .75rem 1.5rem; font-size: 1.125rem; line-height: 1.75rem; font-weight: 500; }
++.front .start { background: var(--start); color: #fff; box-shadow: 0 1px 3px 0 #0000001a, 0 1px 2px -1px #0000001a; }
++.front .actions .repl { border: 1px solid var(--button); color: var(--button-fg); }
++.front .loading { display: none; margin-top: 1.5rem; color: var(--muted); }
++html.front-route .front .loading { display: block; }
++.front .features { margin-top: 4rem; display: grid; gap: 2.5rem; border-top: 1px solid var(--line); padding-top: 2.5rem; }
++.front .features h2 { margin-bottom: .5rem; border-bottom: 1px solid var(--line); padding-bottom: .25rem; font-size: 1.25rem; line-height: 1.75rem; font-weight: 600; color: var(--strong); }
++.front .features p, .front .features ul { color: var(--muted); }
++.front .features ul { padding-left: 1.25rem; list-style: disc; }
++.front .features li + li { margin-top: .125rem; }
++.front pre { border-radius: .375rem; background: var(--code); padding: .75rem 1rem; font-size: .875rem; line-height: 1.25rem; color: var(--strong);
++  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
++.front .community { margin-top: 4rem; display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem 2rem; border-top: 1px solid var(--line); padding-top: 1.5rem; font-size: .875rem; line-height: 1.25rem; color: var(--muted); }
++.front .contents { margin-top: 4rem; border-top: 1px solid var(--line); padding-top: 1.5rem; color: var(--muted); }
++.front .contents h2 { margin: 1.5rem 0 .5rem; font-size: 1.25rem; color: var(--strong); }
++.front .contents a { color: var(--brand); }
++.front .contents a:hover, .front .community a:hover, .front header nav a:hover { color: var(--brand); text-decoration: underline; }
++.front .contents ul { padding-left: 1.25rem; }
++@media (max-width: 639px) { .front .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
++@media (min-width: 640px) { .front .features { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
++@media (min-width: 768px) { .front header nav { display: flex; } .front .menu { display: none; } }
++@media (min-width: 1024px) { .front .features { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
++html[data-theme=dark] .front { --bg: oklch(12.9% .042 264.695); --fg: oklch(96.8% .007 247.896); --muted: oklch(70.4% .04 256.788);
++  --strong: oklch(96.8% .007 247.896); --line: oklch(27.9% .041 260.031); --brand: oklch(82.8% .189 84.429);
++  --link: oklch(86.9% .022 252.894); --start: oklch(66.6% .179 58.318); --halo: oklch(92.4% .12 95.746 / .2);
++  --button: oklch(37.2% .044 257.287); --button-fg: oklch(92.9% .013 255.508); --code: oklch(20.8% .042 265.755);
++  --title: oklch(98.4% .003 247.858); }
++@media (prefers-color-scheme: dark) {
++  html:not([data-theme]) { color-scheme: dark; background: oklch(12.9% .042 264.695); }
++  html:not([data-theme]) .front { --bg: oklch(12.9% .042 264.695); --fg: oklch(96.8% .007 247.896); --muted: oklch(70.4% .04 256.788);
++    --strong: oklch(96.8% .007 247.896); --line: oklch(27.9% .041 260.031); --brand: oklch(82.8% .189 84.429);
++    --link: oklch(86.9% .022 252.894); --start: oklch(66.6% .179 58.318); --halo: oklch(92.4% .12 95.746 / .2);
++    --button: oklch(37.2% .044 257.287); --button-fg: oklch(92.9% .013 255.508); --code: oklch(20.8% .042 265.755); --title: oklch(98.4% .003 247.858); }
++}
++</style>
++<script>if (/^#\/./.test(location.hash)) document.documentElement.classList.add('front-route');</script>
++<!-- end of the front page -->
++
++END
++)
 +
 +(def (write-index out pages section-pages)
    (fprintf out "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
 -  (fprintf out "<title>Gerbil Scheme documentation</title>\n<link rel=\"stylesheet\" href=\"doc.css\">\n")
 +  (fprintf out "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
-+  (fprintf out "<title>Gerbil Scheme</title>\n<link rel=\"stylesheet\" href=\"doc.css\">\n")
++  (fprintf out "<title>Gerbil Scheme</title>\n")
    (write-icons out "index")
 -  (fprintf out "</head>\n<body>\n<main id=\"content\" data-page=\"index\">\n<h1>Gerbil Scheme</h1>\n<ul>\n")
 -  (for-each
@@ -174,29 +277,47 @@ index b8014a219..a762d62f9 100644
 -                 id (escape-html (cadr page)) id)))
 -    pages)
 -  (fprintf out "</ul>\n</main>\n</body>\n</html>\n"))
++  (write-string front-head out)
 +  (fprintf out "</head>\n<body>\n")
 +  (write-front out pages section-pages)
 +  (fprintf out "</body>\n</html>\n"))
 +
-+;; The index.html of the app, if Vite has built it, with the front page in its
-+;; <gerbil-doc>, for browsers without JavaScript. The app hides it (index.html).
-+(def (app-index html pages section-pages)
-+  (let* ((open "<gerbil-doc>")
-+         (close "</gerbil-doc>")
-+         (body (string-contains html "<body"))
-+         (start (and body (string-contains html open body)))
-+         (end (and start (string-contains html close start))))
++;; Replaces what is between the first open after from and the next close in html
++;; with insert, or #f when there is none.
++(def (splice-between html from open close insert)
++  (let* ((from (string-contains html from))
++         (start (and from (string-contains html open from)))
++         (end (and start (string-contains html close (+ start (string-length open))))))
 +    (and end
-+         (call-with-output-string
-+           (lambda (out)
-+             (write-string (substring html 0 (+ start (string-length open))) out)
-+             (newline out)
-+             (write-front out pages section-pages)
-+             (write-string (substring html end (string-length html)) out))))))
++         (string-append (substring html 0 (+ start (string-length open)))
++                        insert
++                        (substring html end (string-length html))))))
++
++;; html without the first part from open to close, if it has one.
++(def (cut-out html open close)
++  (let* ((start (string-contains html open))
++         (end (and start (string-contains html close start))))
++    (if end
++      (string-append (substring html 0 start)
++                     (substring html (+ end (string-length close)) (string-length html)))
++      html)))
++
++;; The index.html of the app, if Vite has built it, with the front page in its
++;; <gerbil-doc> and its style at the end of the <head>; again, when it has them.
++(def (app-index html pages section-pages)
++  (let* ((html (cut-out html "<!-- the front page (make-doc.ss) -->"
++                        "<!-- end of the front page -->\n"))
++         (html (splice-between html "<body" "<gerbil-doc>" "</gerbil-doc>"
++                               (call-with-output-string
++                                 (lambda (out) (newline out) (write-front out pages section-pages)))))
++         (head (and html (string-contains html "</head>"))))
++    (and head
++         (string-append (substring html 0 head) front-head
++                        (substring html head (string-length html))))))
  
  ;;; The site
  
-@@ -586,11 +631,15 @@ END
+@@ -586,15 +761,26 @@ END
                            (lambda (out)
                              (write-page out links id title source headings (md->html document)))))))
          pages)
@@ -207,6 +328,13 @@ index b8014a219..a762d62f9 100644
 -          (write-file index (call-with-output-string (cut write-index <> pages)))))
 +      ;; The front page: in the app's index.html once Vite has built it (make doc
 +      ;; runs this after the app), else a page of its own.
++      ;; the gerbil that the app built, so that it is loaded once and shows at once in the app
++      (let (app (string-append output "/app"))
++        (when (file-exists? app)
++          (cond
++           ((find (lambda (name) (and (prefix? "gerbil-" name) (suffix? ".svg" name)))
++                  (directory-files app))
++            => (lambda (name) (set! gerbil-image (string-append "app/" name)))))))
 +      (let* ((index (string-append output "/index.html"))
 +             (section-pages (map car (append bare pages)))
 +             (app (and (file-exists? index)
@@ -217,6 +345,11 @@ index b8014a219..a762d62f9 100644
        (write-file (string-append output "/doc.css") stylesheet)
        (for-each
          (lambda (icon)
+-          (let (target (string-append output "/" icon))
++          (let (target (string-append output "/" (path-strip-directory icon)))
+             (when (file-exists? target) (delete-file target))
+             (copy-file (string-append "doc/" icon) target)))
+         assets)
 -- 
 2.56.1
 
