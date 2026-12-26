@@ -17,7 +17,7 @@ index 05ed4a0b5..9995bf46d 100644
  dependent builds sequentially: stage1, then stdlib, then tools. Never run concurrent
  builders in the same build tree; check that no previous builder is still running
 diff --git a/Makefile b/Makefile
-index d3c0b663c..9abe1b409 100644
+index c261c8a0f..3ba71eae5 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -36,6 +36,10 @@ libgerbil:
@@ -37,8 +37,54 @@ index d3c0b663c..9abe1b409 100644
  
 -.PHONY: all build alpine-image install boot stage0 stage1 stdlib tools rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
 +.PHONY: all build alpine-image install boot stage0 stage1 stdlib tools js rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
+diff --git a/src/build.sh b/src/build.sh
+index da47978da..d3a963583 100755
+--- a/src/build.sh
++++ b/src/build.sh
+@@ -335,6 +335,14 @@ build_tools () {
+   link_tools
+ }
+ 
++# The code of Gerbil for gxc -target js, if Gambit has the target.
++build_js () {
++  if [ -e "${GERBIL_BUILD_PREFIX}/lib/_gambit.js" ]; then
++    feedback_low "Building Gerbil for JavaScript"
++    ./gerbil/js/lib.sh "${GERBIL_BUILD_PREFIX}/lib/js" || die
++  fi
++}
++
+ link_tools () {
+   gxi ./build/build-libgerbil.ss tools || die
+   for tool in tools/gx*.ss; do
+@@ -392,6 +400,7 @@ build_gerbil() {
+   build_libgerbil  || die
+   build_lang       || die
+   build_tools      || die
++  build_js         || die
+ }
+ 
+ ## handling command line
+@@ -447,6 +456,9 @@ else
+       "tools")
+          build_tools || die
+          ;;
++      "js")
++         build_js || die
++         ;;
+       "tags")
+          build_tags || die
+          ;;
+@@ -469,7 +481,7 @@ else
+       *)
+          feedback_err "Unknown command."
+          feedback_err \
+-           "Correct usage: ./build.sh [prepare|gambit|boot-gxi|stage0|stage1|stdlib|libgerbil|lang|r7rs-large|srfi|tools|tags|doc-index|doc]"
++           "Correct usage: ./build.sh [prepare|gambit|boot-gxi|stage0|stage1|stdlib|libgerbil|lang|r7rs-large|srfi|tools|js|tags|doc-index|doc]"
+          die
+          ;;
+   esac
 diff --git a/src/gerbil/compiler/driver.md b/src/gerbil/compiler/driver.md
-index 35815c920..884ffec8d 100644
+index a38e94e68..8595a614b 100644
 --- a/src/gerbil/compiler/driver.md
 +++ b/src/gerbil/compiler/driver.md
 @@ -34,6 +34,9 @@ when you want native compilation. Common options include `output-dir:`,
@@ -51,7 +97,7 @@ index 35815c920..884ffec8d 100644
  ## Discover dependencies
  
  ```scheme
-@@ -71,7 +74,8 @@ discovery runs transformers, even though no native code is generated.
+@@ -77,7 +80,8 @@ when the module is compiled.
  `(compile-module-source srcpath [opts])` keeps the generated Scheme and
  collects the native jobs rather than running them. The returned packet
  contains data, so a separate worker can run the jobs. Keep the output
@@ -62,7 +108,7 @@ index 35815c920..884ffec8d 100644
  - `(execute-native-compile-job! job [run])` executes one job in its
    recorded directory. An optional runner receives the program and a
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index a71febb10..4e346fc01 100644
+index 911f51dec..4e346fc01 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -15,13 +15,13 @@ namespace: gxc
@@ -218,26 +264,244 @@ index a71febb10..4e346fc01 100644
                     (current-portable-fixnums? (option-portable-fixnums? opts))
                     (current-compile-fixnum-bounds (target-fixnum-bounds target opts))
                     (current-compile-gsc-options gsc-options)
-@@ -456,15 +553,16 @@ namespace: gxc
+@@ -430,6 +527,54 @@ namespace: gxc
+     (compile-executable-module/full-program-optimization ctx opts)
+     (compile-executable-module/separate ctx opts)))
  
- ;; The macros of Gambit depend on the target, such as the type of its tables. gsc evaluates
- ;; -e for the target it runs on, so for js they have to be in the prelude. It only takes one.
++;; A program for the js target is one file: Gambit's link file and its runtime, then
++;; the modules in the order of their initialization and the stub. This isn't the order of
++;; gsc -exe, which puts the runtime last. There it would replace the procedures that
++;; the Gerbil runtime redefines, as the last definition wins in js.
++(def (link-js-program output-bin gerbil-home link-js (modules : List))
++  (when (file-exists? output-bin)
++    (delete-file output-bin))
++  (call-with-output-file [path: output-bin permissions: #o755 char-encoding: 'UTF-8 eol-encoding: 'lf]
++    (lambda (port)
++      (display "#!/usr/bin/env node\n" port)
++      (for-each
++        (lambda (file)
++          (let (text (call-with-input-file [path: file char-encoding: 'UTF-8] (cut read-line <> #f)))
++            (unless (eof-object? text)
++              (display text port)
++              (newline port))))
++        [link-js (path-expand "lib/_gambit.js" gerbil-home) modules ...]))))
++
++;; The first code of a program for js. Gambit starts a REPL there after an error, also in
++;; a program. These are its settings for a program in C, which prints the error and exits
++;; with status 70: ___DEBUG_SETTINGS_INITIAL in gambit.h.
++(def js-program-settings
++  '(##set-debug-settings! #xfffff #x108c1))
++
++;; The macros of Gambit depend on the target, such as the type of its tables. gsc evaluates
++;; -e for the target it runs on, so for js they have to be in the prelude. It only takes one.
 +;; The user's can end in a comment.
- (def (js-gsc-options (options : List) (include-gambit-sharp : :string))
-   (let loop ((rest options) (result []) (prelude include-gambit-sharp))
-     (match rest
-       (["-prelude" (? string? user-prelude) . rest]
--       (loop rest result (string-append prelude " " user-prelude)))
++(def (js-gsc-options (options : List) (include-gambit-sharp : :string))
++  (let loop ((rest options) (result []) (prelude include-gambit-sharp))
++    (match rest
++      (["-prelude" (? string? user-prelude) . rest]
 +       (loop rest result (string-append prelude "\n" user-prelude)))
-       ([option . rest]
-        (loop rest (cons option result) prelude))
-       (else
--       (cons* "-prelude" (string-append "(##begin " prelude ")") (reverse result))))))
++      ([option . rest]
++       (loop rest (cons option result) prelude))
++      (else
 +       (cons* "-prelude" (string-append "(##begin " prelude "\n)") (reverse result))))))
++
++;; The distribution's code for the current target. Target js has its own, in lib/js.
++(def (target-libdir gerbil-home)
++  (let (libdir (path-expand "lib" gerbil-home))
++    (if (eq? (current-compilation-target) 'js)
++      (let (js-libdir (path-expand "js" libdir))
++        (unless (file-exists? (path-expand "static/gerbil__runtime.scm" js-libdir))
++          (raise-compile-error "this Gerbil has no runtime for target js; configure it with --enable-targets=js"
++                               js-libdir))
++        js-libdir)
++      libdir)))
++
+ (def (module-build-options (modules : List))
+   ;; The first datum in a .ldd is the linker argument list. A second,
+   ;; optional string holds the module's -cc-options for whole-program builds.
+@@ -544,8 +689,10 @@ namespace: gxc
+   (def (replace-extension path ext)
+     (string-append (path-strip-extension path) ext))
  
- ;; The distribution's code for the current target. Target js has its own, in lib/js.
- (def (target-libdir gerbil-home)
-@@ -881,7 +979,7 @@ namespace: gxc
++  (def js? (eq? (current-compilation-target) 'js))
++
+   (def (replace-extension-with-c path)
+-    (replace-extension path ".c"))
++    (replace-extension path (if js? ".js" ".c")))
+ 
+   (def (replace-extension-with-object path)
+     (replace-extension path compiler-obj-suffix))
+@@ -553,7 +700,7 @@ namespace: gxc
+   (def (compile-stub output-scm output-bin)
+     (let* ((keep-scm?        (current-compile-keep-scm))
+            (gerbil-home      (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
+-           (gerbil-libdir    (path-expand "lib" gerbil-home))
++           (gerbil-libdir    (target-libdir gerbil-home))
+            (gerbil-staticdir (path-expand "static" gerbil-libdir))
+            (modules          (resolve-link-modules ctx gerbil-libdir #t))
+            (link-modules     (filter-map cdr modules))
+@@ -561,8 +708,10 @@ namespace: gxc
+            (output-scm       (path-expand output-scm))
+            (output-c         (replace-extension-with-c output-scm))
+            (output-o         (replace-extension-with-object output-scm))
+-           (output_-c        (replace-extension output-scm "_.c"))
++           (output_-c        (replace-extension output-scm (if js? "_.js" "_.c")))
+            (output_-o        (replace-extension output-scm (string-append "_" compiler-obj-suffix)))
++           (settings-scm     (replace-extension output-scm "_settings.scm"))
++           (settings-js      (replace-extension output-scm "_settings.js"))
+            (gsc-link-opts    (gsc-link-options))
+            (gambit-sharp     (path-expand "lib/_gambit#.scm" gerbil-home))
+            (include-gambit-sharp (include-source gambit-sharp))
+@@ -572,7 +721,10 @@ namespace: gxc
+               (if (gerbil-runtime-smp?)
+                 (cons* "-e" "(define-cond-expand-feature|enable-smp|)" base)
+                 base)))
+-           (gsc-c-opts       (append gsc-link-opts gsc-gx-macros))
++           (gsc-c-opts
++            (if js?
++              (js-gsc-options gsc-link-opts include-gambit-sharp)
++              (append gsc-link-opts gsc-gx-macros)))
+            (gsc-cc-opts      (gsc-cc-options static: #f))
+            (gsc-static-opts  (gsc-static-include-options gerbil-staticdir))
+            (output-ld-opts   (gcc-ld-options))
+@@ -613,42 +765,52 @@ namespace: gxc
+                           ["-obj" "-o" output cc ... gsc-cc-opts ... gsc-static-opts ... input]))
+                       (cond
+                        ;; Reuse depends on freshness, independently of who owns the ID.
+-                       ((and (file-exists? c) (file-exists? o)
+-                             (not (file-newer? scm c)) (not (file-newer? c o)))
++                       ((and (file-exists? c) (not (file-newer? scm c))
++                             (or js? (and (file-exists? o) (not (file-newer? c o)))))
+                         [scm c o])
+                        ((writable-lock-path? lock)
+                         (invoke-with-object-file-lock lock c scm (gerbil-gsc) compile-c)
+-                        (invoke-with-object-file-lock lock o c (gerbil-gsc) (cut compile-object c <>))
++                        (unless js?
++                          (invoke-with-object-file-lock lock o c (gerbil-gsc) (cut compile-object c <>)))
+                         [scm c o])
+                        (else
+                         (let* ((tmp (path-expand (path-strip-directory c) (ensure-private!)))
+                                (obj (replace-extension-with-object tmp)))
+                           (invoke (gerbil-gsc) (compile-c tmp))
+-                          (invoke (gerbil-gsc) (compile-object tmp obj))
++                          (unless js?
++                            (invoke (gerbil-gsc) (compile-object tmp obj)))
+                           [scm tmp obj])))))
+                   (unwind-protect
+                     (let* ((resolved (map prepare-module link-modules))
+                            (all-scm  (map car resolved))
+                            (all-c    (map cadr resolved))
+                            (all-o    (map caddr resolved)))
++                      (when js?
++                        (with-output-to-scheme-file settings-scm (cut write js-program-settings)))
+                       (invoke (gerbil-gsc)
+                               ["-link"
+                                gsc-link-opts ...
++                               (if js? [settings-scm] []) ...
+                                all-c ...
+                                output-scm])
+-                      (for-each compile-stub-obj [output-c output_-c])
+-                      (invoke (gerbil-gcc)
+-                              ["-w" "-o" output-bin
+-                               all-o ...
+-                               output-o output_-o
+-                               output-ld-opts ...
+-                               configured-ld-opts ...
+-                               (if (gerbil-enable-shared?) [rpath] []) ...
+-                               "-L" gerbil-libdir "-lgambit"
+-                               (module-link-options all-scm) ...])
++                      (unless js?
++                        (for-each compile-stub-obj [output-c output_-c])
++                        (invoke (gerbil-gcc)
++                                ["-w" "-o" output-bin
++                                 all-o ...
++                                 output-o output_-o
++                                 output-ld-opts ...
++                                 configured-ld-opts ...
++                                 (if (gerbil-enable-shared?) [rpath] []) ...
++                                 "-L" gerbil-libdir "-lgambit"
++                                 (module-link-options all-scm) ...]))
++                      (when js?
++                        (link-js-program output-bin gerbil-home output_-c
++                                         [settings-js all-c ... output-c]))
+                       ;; clean up
+-                      (for-each delete-file [output-c output_-c output-o output_-o])
+-                      (delete-exe-stub-files output-scm keep-scm? []))
++                      (delete-exe-stub-files output-scm keep-scm?
++                                             [output-c output_-c output-o output_-o
++                                              settings-scm settings-js]))
+                     (when (and private (file-exists? private))
+                       (delete-directory* private))))))
+           (if (current-compile-parallel)
+@@ -686,6 +848,9 @@ namespace: gxc
+     (let ((mod-main (find-runtime-symbol ctx 'main))
+           (reset-decl (reset-declare))
+           (user-decl (user-declare)))
++      (when (eq? (current-compilation-target) 'js)
++        (write js-program-settings)
++        (newline))
+       (for-each
+         (lambda (dep)
+           (write '(##namespace ("")))
+@@ -731,15 +896,16 @@ namespace: gxc
+ 
+   (def (compile-stub output-scm output-bin)
+     (let* ((keep-scm? (current-compile-keep-scm))
++           (js? (eq? (current-compilation-target) 'js))
+            (gerbil-home (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
+-           (gerbil-libdir (path-expand "lib" gerbil-home))
++           (gerbil-libdir (target-libdir gerbil-home))
+            (sources (filter-map cdr (resolve-link-modules ctx gerbil-libdir #f)))
+            (gambit-sharp (path-expand "lib/_gambit#.scm" gerbil-home))
+            (include-gambit-sharp (include-source gambit-sharp))
+            (output-base (string-append (path-strip-extension output-scm)))
+-           (output-c (string-append output-base ".c"))
++           (output-c (string-append output-base (if js? ".js" ".c")))
+            (output-o (string-append output-base compiler-obj-suffix))
+-           (output-c_ (string-append output-base "_.c"))
++           (output-c_ (string-append output-base (if js? "_.js" "_.c")))
+            (output-o_ (string-append output-base (string-append "_" compiler-obj-suffix)))
+            (gsc-link-opts (gsc-link-options))
+            (gsc-cc-opts (gsc-cc-options static: #t))
+@@ -752,7 +918,9 @@ namespace: gxc
+                "-e" include-gambit-sharp]
+               ["-e" include-gambit-sharp]))
+            (gsc-link-opts
+-            (append gsc-link-opts gsc-gx-macros))
++            (if js?
++              (js-gsc-options gsc-link-opts include-gambit-sharp)
++              (append gsc-link-opts gsc-gx-macros)))
+            (rpath
+             (gerbil-rpath gerbil-libdir)))
+       (with-driver-mutex (create-directory* (path-directory output-bin)))
+@@ -763,15 +931,17 @@ namespace: gxc
+               (lambda ()
+                 (invoke (gerbil-gsc)
+                         ["-link" "-o" output-c_ gsc-link-opts ... output-scm])
+-                (let-values (((cc ld) (module-build-options sources)))
+-                  (invoke (gerbil-gsc)
+-                          ["-obj" cc ... gsc-cc-opts ... gsc-static-opts ...
+-                           output-c output-c_])
+-                  (invoke (gerbil-gcc)
+-                          ["-w" "-o" output-bin
+-                           output-o output-o_ output-ld-opts ... configured-ld-opts ...
+-                           (if (gerbil-enable-shared?) [rpath] []) ...
+-                           "-L" gerbil-libdir "-lgambit" ld ...]))
++                (if js?
++                  (link-js-program output-bin gerbil-home output-c_ [output-c])
++                  (let-values (((cc ld) (module-build-options sources)))
++                    (invoke (gerbil-gsc)
++                            ["-obj" cc ... gsc-cc-opts ... gsc-static-opts ...
++                             output-c output-c_])
++                    (invoke (gerbil-gcc)
++                            ["-w" "-o" output-bin
++                             output-o output-o_ output-ld-opts ... configured-ld-opts ...
++                             (if (gerbil-enable-shared?) [rpath] []) ...
++                             "-L" gerbil-libdir "-lgambit" ld ...])))
+                 (delete-exe-stub-files output-scm keep-scm?
+                                        [output-c output-c_ output-o output-o_])))
+           (if (current-compile-parallel)
+@@ -809,7 +979,7 @@ namespace: gxc
              ;; this might have changed if we programmatically set it
              ;; can happen in tests
              (if user-libpath
@@ -246,17 +510,16 @@ index a71febb10..4e346fc01 100644
                  (if (member user-libpath dirs)
                    dirs
                    (cons user-libpath dirs)))
-@@ -900,11 +998,15 @@ namespace: gxc
+@@ -826,7 +996,17 @@ namespace: gxc
+ ;; builtin IDs of empty re-exports, but omit them from the native inputs.
+ (def (resolve-link-modules ctx libdir separate?)
    (def staticdir (path-expand "static" libdir))
-   (def native-libdir
-     (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
--  ;; The code of the distribution for target C can't be used for target js.
+-  (def dirs (static-module-search-path staticdir))
++  (def native-libdir
++    (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
 +  ;; Code for target C can't be used for target js: not that of the distribution, and not
 +  ;; what the user has compiled, unless the output goes there too.
-   (def dirs
--    (let (native-staticdir (path-expand "static" native-libdir))
--      (filter (lambda (dir) (or (equal? dir staticdir) (not (equal? dir native-staticdir))))
--              (static-module-search-path staticdir))))
++  (def dirs
 +    (let (dirs (static-module-search-path staticdir))
 +      (if (eq? (current-compilation-target) 'js)
 +        (let ((native (map (cut path-expand "static" <>) [native-libdir (user-libdir 'C)]))
@@ -266,7 +529,21 @@ index a71febb10..4e346fc01 100644
    (def seen (make-hash-table))
    (def result [])
  
-@@ -1202,7 +1304,10 @@ namespace: gxc
+@@ -869,7 +1049,12 @@ namespace: gxc
+           (when (equal? (path-extension path) ".ssi")
+             (let* ((owner (module-file-id (expander-context-id mod)))
+                    (ssi (string-append (module-id->path-string owner) ".ssi")))
+-              (check-origin id path (path-expand ssi libdir))))))
++              ;; lib/js only has the interfaces of :std; the compiler has those of :gerbil
++              (check-origin id path
++                            (let (installed (path-expand ssi libdir))
++                              (if (file-exists? installed)
++                                installed
++                                (path-expand ssi native-libdir))))))))
+       (unless (hash-get seen id)
+         (hash-put! seen id #t)
+         (let* ((scm (resolve id))
+@@ -1119,7 +1304,10 @@ namespace: gxc
            (extended-bindings)
            ,@(if inline? '((inlining-limit 200)) '())))
        (pretty-print code)))
@@ -278,7 +555,7 @@ index a71febb10..4e346fc01 100644
      (let (job (make-native-compile-job path phi?))
        (cond
         ((current-compile-native-job-collector) => (cut <> job))
-@@ -1219,7 +1324,8 @@ namespace: gxc
+@@ -1136,7 +1324,8 @@ namespace: gxc
        ([opt . rest]
         (lp rest (cons opt opts)))
        (else
@@ -288,8 +565,19 @@ index a71febb10..4e346fc01 100644
           ["-debug-source" "-track-scheme" (reverse opts) ...]
           (reverse opts))))))
  
+@@ -1278,7 +1467,9 @@ namespace: gxc
+   (cond
+    ((pgetq output-file: opts))
+    (else
+-    (path-strip-directory (symbol->string (expander-context-id ctx))))))
++    (string-append
++     (path-strip-directory (symbol->string (expander-context-id ctx)))
++     (if (eq? (current-compilation-target) 'js) ".js" "")))))
+ 
+ (def (static-module-name idstr)
+   (cond
 diff --git a/src/gerbil/gxc-main.ss b/src/gerbil/gxc-main.ss
-index bf7951ba5..fdb1fd1f8 100644
+index e3124080a..6e3837bbb 100644
 --- a/src/gerbil/gxc-main.ss
 +++ b/src/gerbil/gxc-main.ss
 @@ -7,7 +7,8 @@
@@ -320,70 +608,134 @@ index bf7951ba5..fdb1fd1f8 100644
       output-file: outfile])
  
    (let lp ((rest args))
-@@ -285,14 +286,6 @@
-       => (lambda (path) (call-with-output-file path write-result)))
-      (else (write-result (current-output-port))))))
- 
--;; Imports of :std get the interfaces for target js, if this Gerbil has them; see js/lib.sh.
--;; The code of their macros isn't compiled, so it needs the macros of Gambit.
--(def (use-js-library!)
--  (let (libdir (path-expand "lib/js" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
--    (when (file-exists? (path-expand "std" libdir))
--      (add-load-path! libdir)
--      (eval-syntax `(%#begin-foreign (include ,(path-expand "~~lib/_gambit#.scm")))))))
--
- (def (gxc-main . args)
-   (let ((values compile-exe? lang opts files)
-         (gxc-parse-args args))
-@@ -301,8 +294,8 @@
+@@ -296,6 +297,8 @@
      (when (and (pgetq compile-source: opts)
                 (or compile-exe? (pgetq dependencies: opts)))
        (error "-compile-source cannot be combined with -deps or -exe"))
--    (when (eq? (pgetq target: opts) 'js)
--      (use-js-library!))
 +    ;; the language can be a module of the library
 +    (use-target-library! (pgetq target: opts))
      (set-lang! lang)
      (cond
       ((pgetq dependencies: opts)
+diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
+index 58ba90693..913fc89a9 100644
+--- a/src/gerbil/js/AGENTS.md
++++ b/src/gerbil/js/AGENTS.md
+@@ -111,6 +111,7 @@ Give it a branch for each target:
+ - The error numbers are those of Gambit's JavaScript runtime, which are like those of macOS
+   (EAGAIN is 35).
+ - For what JavaScript doesn't have, such as file locks on a disk, raise an error that says so.
++  `def-js-missing` in `os/error` defines procedures that only do that.
+ 
+ To check a change, compile it for both targets, with the modules that it imports first, in the
+ environment of `./run.sh`. That sets `GERBIL_LOADPATH` itself, so change it inside:
+@@ -197,6 +198,10 @@ the proxy does the TLS. `test/proxy.mjs` runs the same tests in node, Chromium a
+ run the proxy with a list that lets everybody connect to everything: it refuses `*:443`, so don't
+ get around that.
+ 
++Signals (`os/signal-handler.js`) are events of node's `process`. There are no real-time signals and no
++signal masks. Processes, terminals and shared memory raise an error when used, so that what imports
++them can still be linked into a program.
++
+ Things to know:
+ 
+ - `os/device.js` has the devices that aren't files, with their own numbers from 2^20.
+@@ -242,7 +247,7 @@ Each process releases its expansion state on exit. Then gsc compiles each `.scm`
+   that has loaded the C version of a module can't compile the js one: the expander mixes them,
+   with errors like `Unbound variable |std/struct/queue[:0:]#...|`. So `std.ss` imports only
+   the compiler.
+-- `ffi` fails, as it stays C only. Any other failure stops the build. The first one is the real
++- `ffi` and `os/kqueue` fail, as they stay C only. Any other failure stops the build. The first one is the real
+   one: those after it are modules that import it.
+ 
+ ### The REPL
+@@ -266,7 +271,7 @@ page has no `@sqlite.org/sqlite-wasm`.
+ 3. SQLite in bun, deno and browsers, and saving databases.
+ 4. Make the first import of `:std` in the REPL faster. It takes 4 to 7 seconds, the ones after it
+    less than one.
+-5. The rest of `:std`: processes, signals and `db/postgresql`. Most need something different in
++5. The rest of `:std`: processes and `db/postgresql`. Most need something different in
+    JavaScript, or don't make sense there.
+ 6. Before the PR: `make check` with both musl and glibc, a clean build of everything,
+    the REPL in a browser, `configure` support, and the rebootstrap.
 diff --git a/src/gerbil/js/README.md b/src/gerbil/js/README.md
-index a93201607..415b081b4 100644
+index 61d8b1252..415b081b4 100644
 --- a/src/gerbil/js/README.md
 +++ b/src/gerbil/js/README.md
-@@ -29,7 +29,7 @@ pnpm test
+@@ -27,6 +27,10 @@ BUILD_DIR="$OLDPWD/build-js" pnpm build
+ pnpm test
+ ```
  
- `gxc -target js -exe` doesn't need any of that. The build of Gerbil runs `lib.sh`, which puts the
- code of Gerbil and the standard library for this target in `lib/js`. To do only that, run
--`./build.sh js`.
++`gxc -target js -exe` doesn't need any of that. The build of Gerbil runs `lib.sh`, which puts the
++code of Gerbil and the standard library for this target in `lib/js`. To do only that, run
 +`make js`, which does nothing if the sources are the same as last time.
- 
++
  ## Versions
  
+ The major and minor version are those of Gambit or Gerbil. The patch is their patch times
+diff --git a/src/gerbil/js/build.sh b/src/gerbil/js/build.sh
+index e3d90b407..936e34023 100755
+--- a/src/gerbil/js/build.sh
++++ b/src/gerbil/js/build.sh
+@@ -23,14 +23,7 @@ cd "${here}/../.."                      # src
+ try="$(pwd -P)/gambit/contrib/try"
+ codemirror=https://registry.npmjs.org/codemirror/-/codemirror-5.65.18.tgz
+ 
+-core="runtime expander sugar mop macro-object match more-sugar more-syntax-sugar
+-      module-sugar contract"
+-runtime="gambit util table control system c3 mop mop-system-classes error
+-         interface hash thread readtable repl loader init"
+-expander="ast common stx index core top module compile root stxcase bootstrap init"
+-compiler="base method contract compile inference optimize-base optimize-xform optimize-flow
+-          optimize-lift optimize-top optimize-spec optimize-ann optimize-loop optimize-predicates
+-          optimize-proof optimize-inference optimize-arithmetic optimize-call optimize ssxi driver"
++. "${here}/modules.sh"
+ 
+ # compile <module> ...: compile the modules in one process, as the types of a module are
+ # only known to the modules that import its source when the same compiler has compiled it
+@@ -40,13 +33,6 @@ compile() {
+     gxc -target js -S -O -d "${out}/lib" ${files}
+ }
+ 
+-# package <package> <module> ...: the paths of the modules, and of the package itself
+-package() {
+-    package="$1"; shift
+-    for m in "$@"; do echo "${package}/${m}"; done
+-    echo "${package}"
+-}
+-
+ # static <package> <module> ...: the names of the modules' static files
+ static() {
+     package="$1"; shift
 diff --git a/src/gerbil/js/lib.sh b/src/gerbil/js/lib.sh
-index bd7634012..9df9ff50d 100755
---- a/src/gerbil/js/lib.sh
+new file mode 100755
+index 000000000..c84e72fce
+--- /dev/null
 +++ b/src/gerbil/js/lib.sh
-@@ -7,14 +7,33 @@
- #   std/     the interfaces and the code for macros of the standard library. The code for the
- #            run time isn't there, so that a macro that runs a module of :std gets the native one.
- # It is Gambit code, as in lib/static: gxc compiles what a program uses to js.
+@@ -0,0 +1,71 @@
++#!/bin/sh
++# Compile Gerbil and its standard library for target js, for gxc -target js. Run it with the
++# gerbil being built:
++#   ./run.sh src/gerbil/js/lib.sh <output-dir>
++# The build puts it in lib/js when Gambit has the target. It has
++#   static/  the code of each module, which gxc -target js -exe links into a program
++#   std/     the interfaces and the code for macros of the standard library. The code for the
++#            run time isn't there, so that a macro that runs a module of :std gets the native one.
++# It is Gambit code, as in lib/static: gxc compiles what a program uses to js.
 +# If the library there is of the same sources, it stays as it is.
- set -eu
--out="${1:?usage: lib.sh <output-dir>}"
--rm -rf "${out}"
--mkdir -p "${out}/build/lib/gerbil" "${out}/static"
--out="$(cd "${out}"; pwd -P)"
++set -eu
 +lib="${1:?usage: lib.sh <output-dir>}"
 +mkdir -p "$(dirname "${lib}")"
 +lib="$(cd "$(dirname "${lib}")"; pwd -P)/$(basename "${lib}")"
- here="$(cd "$(dirname "$0")"; pwd -P)"
- cd "${here}/../.."                      # src
- . "${here}/modules.sh"
++here="$(cd "$(dirname "$0")"; pwd -P)"
++cd "${here}/../.."                      # src
++. "${here}/modules.sh"
 +
 +gambit="$(gsc -i -e '(display (path-expand "~~lib"))')"
-+# the checksums of the code of Gerbil and Gambit that it is made from
++# the checksums of the code of Gerbil and Gambit that it is made from. gxc-test leaves programs
++# in gerbil/test.
 +sources() {
-+    { find gerbil std -name node_modules -prune -o \
++    { find gerbil std \( -name node_modules -o -path gerbil/test \) -prune -o \
 +           -type f ! -name '*-test.ss' ! -name '*.md' ! -name boot-gxi -print
 +      ls "${gambit}/_gambit.js" "${gambit}"/*\#.scm
 +    } | LC_ALL=C sort | tr '\n' '\0' | xargs -0 cksum | cksum
@@ -398,33 +750,25 @@ index bd7634012..9df9ff50d 100755
 +out="${lib}.tmp"
 +rm -rf "${lib}" "${out}"
 +mkdir -p "${out}/build/lib/gerbil" "${out}/static"
- build="${out}/build"
- 
- files=""
-@@ -22,21 +41,30 @@ for m in $(package core ${core}) $(package runtime ${runtime}) $(package expande
-          $(package compiler ${compiler}) interpreter base; do
-     files="${files} gerbil/${m}.ss"
- done
--cp "$(gsc -i -e '(display (path-expand "~~lib/gerbil/builtin.ssxi"))')" "${build}/lib/gerbil"
++build="${out}/build"
++
++files=""
++for m in $(package core ${core}) $(package runtime ${runtime}) $(package expander ${expander}) \
++         $(package compiler ${compiler}) interpreter base; do
++    files="${files} gerbil/${m}.ss"
++done
 +cp "${gambit}/gerbil/builtin.ssxi" "${build}/lib/gerbil"
- # in one process, as for build.sh
- gxc -target js -S -O -d "${build}/lib" ${files}
- 
- gxi "${here}/std-order.ss" > "${build}/order"
- split -l 96 "${build}/order" "${build}/batch-"
- for batch in "${build}"/batch-*; do
--    # std/os/kqueue doesn't compile for js, so on a Mac or a BSD it is missing, with the
--    # modules that import it. The rest works.
--    gxi "${here}/std.ss" "${batch}" "${build}/lib" "${out}" || [ "$(uname)" != Linux ]
++# in one process, as for build.sh
++gxc -target js -S -O -d "${build}/lib" ${files}
++
++gxi "${here}/std-order.ss" > "${build}/order"
++split -l 96 "${build}/order" "${build}/batch-"
++for batch in "${build}"/batch-*; do
 +    gxi "${here}/std.ss" "${batch}" "${build}/lib" "${out}"
- done
- mv "${build}"/lib/static/*.scm "${out}/static"
- 
--# The first program compiles the runtime to js, next to its code. Others can then use that,
--# also when they can't write there.
--printf '(export main)\n(def (main . args) (void))\n' > "${build}/first.ss"
--gxc -target js -exe -d "${build}/first" -o "${build}/first.js" "${build}/first.ss"
- rm -rf "${build}"
++done
++mv "${build}"/lib/static/*.scm "${out}/static"
++
++rm -rf "${build}"
 +mv "${out}" "${lib}"
 +
 +# The first program compiles the runtime and what many programs use of std to js, next to
@@ -440,6 +784,29 @@ index bd7634012..9df9ff50d 100755
 +gxc -target js -exe -d "${first}/lib" -o "${first}/first.js" "${first}/first.ss"
 +# after everything else, so that an interrupted build starts again
 +echo "${sources}" > "${lib}/sources"
+diff --git a/src/gerbil/js/modules.sh b/src/gerbil/js/modules.sh
+new file mode 100644
+index 000000000..488d14b02
+--- /dev/null
++++ b/src/gerbil/js/modules.sh
+@@ -0,0 +1,17 @@
++# The modules of Gerbil itself, for build.sh and lib.sh.
++
++core="runtime expander sugar mop macro-object match more-sugar more-syntax-sugar
++      module-sugar contract"
++runtime="gambit util table control system c3 mop mop-system-classes error
++         interface hash thread readtable repl loader init"
++expander="ast common stx index core top module compile root stxcase bootstrap init"
++compiler="base method contract compile inference optimize-base optimize-xform optimize-flow
++          optimize-lift optimize-top optimize-spec optimize-ann optimize-loop optimize-predicates
++          optimize-proof optimize-inference optimize-arithmetic optimize-call optimize ssxi driver"
++
++# package <package> <module> ...: the paths of the modules, and of the package itself
++package() {
++    package="$1"; shift
++    for m in "$@"; do echo "${package}/${m}"; done
++    echo "${package}"
++}
 diff --git a/src/gerbil/js/std.ss b/src/gerbil/js/std.ss
 index 157658f14..76852098d 100644
 --- a/src/gerbil/js/std.ss
@@ -456,10 +823,10 @@ index 157658f14..76852098d 100644
  (def (module-file name) (string-append "std/" name ".ss"))
  
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index d6fff41e0..07786207f 100644
+index 4e897f7a9..0f80a207c 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
-@@ -229,51 +229,55 @@
+@@ -242,51 +242,55 @@
                  (else #f))))
            (def (first-form path)
              (call-with-input-file path read))
@@ -561,7 +928,7 @@ index d6fff41e0..07786207f 100644
  (def (must-compile-and-execute path (dependencies []) (inspect-source #f))
    (let ((output-dir (make-temporary-file-name "compiler.out"))
 diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
-index f0605056f..aee3b5ea4 100644
+index bb137d6a4..5c3604f61 100644
 --- a/src/gerbil/test/gxc-test.ss
 +++ b/src/gerbil/test/gxc-test.ss
 @@ -35,6 +35,12 @@
@@ -577,10 +944,22 @@ index f0605056f..aee3b5ea4 100644
  (def (compile-module source . opts)
    (displayln "compile " source)
    (invoke "gxc" ["-O" opts ... source]))
-@@ -885,6 +891,29 @@
+@@ -49,8 +55,8 @@
+     (filter (lambda (file) (string-prefix? stub file))
+             (directory-files (path-directory (path-expand bin))))))
+ 
+-(def (execute bin)
+-  (let* ((proc (open-input-process [path: bin stderr-redirection: #f]))
++(def (execute bin . args)
++  (let* ((proc (open-input-process [path: bin arguments: args stderr-redirection: #f]))
+          (result (read-line proc)))
+     (unless (zero? (process-status proc))
+       (error "execution failed"))
+@@ -920,7 +926,169 @@
                [[] ["-full-program-optimization"]]))
            (setenv "GERBIL_PATH" gerbil-path))))
  
+-    (unless (member "--enable-shared" (string-split (configure-command-string) #\'))
 +    (test-case "library module for target js"
 +      (call-with-test-compiler "gxc-js-module"
 +        (lambda (dir write-source! compile!)
@@ -604,14 +983,25 @@ index f0605056f..aee3b5ea4 100644
 +                         (directory-files (path-expand "test" dir)))
 +                 => []))))
 +
-     ;; only a build with target js has its runtime, and the program needs node
-     (when (and (file-exists? (path-expand "lib/js/static" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
-                (zero? (shell-command "command -v node >/dev/null 2>&1")))
-@@ -904,7 +933,34 @@
-                   (apply compile! "hello.ss" #t "-target" "js" "-exe" "-o" bin flags)
-                   (check (exe-leftovers bin) => [])
-                   (check (execute bin "a" "b c") => "(\"a\" \"b c\") 42")))
--              [[] ["-full-program-optimization"]])
++    ;; only a build with target js has its runtime, and the program needs node
++    (when (and (file-exists? (path-expand "lib/js/static" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
++               (zero? (shell-command "command -v node >/dev/null 2>&1")))
++      (test-case "executable for target js"
++        (call-with-test-compiler "gxc-js-exe"
++          (lambda (dir write-source! compile!)
++            (write-source! "hello.ss"
++              '((import :std/format)
++                (export main)
++                (def (main . args)
++                  (def table (make-hash-table))
++                  (hash-put! table 'args args)
++                  (displayln (format "%s %d" (hash-ref table 'args) 42)))))
++            (for-each
++              (lambda (flags)
++                (let (bin (path-expand "hello.js" dir))
++                  (apply compile! "hello.ss" #t "-target" "js" "-exe" "-o" bin flags)
++                  (check (exe-leftovers bin) => [])
++                  (check (execute bin "a" "b c") => "(\"a\" \"b c\") 42")))
 +              [[] ["-prelude" "(declare (safe)) ; comment" "-prelude" "(declare (block)) ; comment"]
 +               ["-full-program-optimization"]])
 +            ;; -g keeps the Scheme code, and the program prints nothing more
@@ -640,15 +1030,50 @@ index f0605056f..aee3b5ea4 100644
 +                 "-e" (object->string
 +                       `(compile-exe ,source '(target: js output-dir: ,dir output-file: ,bin invoke-gsc: #t)))])
 +              (check (execute bin "a") => "(\"a\") 42"))
-             ;; as in C, an error ends the program instead of starting a REPL, also before main
-             (write-source! "fail.ss" '((export main) (def (main . args) (error "failed"))))
-             (write-source! "fail-early.ss" '((export main) (def x (error "failed")) (def (main . args) x)))
-@@ -916,9 +972,56 @@
-                          (out (read-line proc #f)))
-                     (check (process-status proc) => (* 70 256))
-                     (check (string-contains out "failed") ? values))))
--              ["fail.ss" "fail-early.ss"])))))
++            ;; as in C, an error ends the program instead of starting a REPL, also before main
++            (write-source! "fail.ss" '((export main) (def (main . args) (error "failed"))))
++            (write-source! "fail-early.ss" '((export main) (def x (error "failed")) (def (main . args) x)))
++            (for-each
++              (lambda (name)
++                (let (bin (path-expand "fail.js" dir))
++                  (compile! name #t "-target" "js" "-exe" "-o" bin)
++                  (let* ((proc (open-input-process [path: bin stderr-redirection: #t]))
++                         (out (read-line proc #f)))
++                    (check (process-status proc) => (* 70 256))
++                    (check (string-contains out "failed") ? values))))
 +              ["fail.ss" "fail-early.ss"]))))
++
++      (test-case "a signal that the host of a js program doesn't have isn't sent as 0"
++        (call-with-test-compiler "gxc-js-signal"
++          (lambda (dir write-source! compile!)
++            (def bin (path-expand "signal.js" dir))
++            (def host (path-expand "host.cjs" dir))
++            (write-source! "signal.ss"
++              '((import :std/os/signal)
++                (export main)
++                (def (try-kill signo)
++                  (display (with-catch (lambda (e) "error ") (lambda () (kill 42 signo) "ok "))))
++                (def (main . args)
++                  (for-each try-kill [0 SIGTERM SIGUSR2])
++                  (force-output))))
++            (compile! "signal.ss" #t "-target" "js" "-exe" "-o" bin)
++            ;; a process whose kill only prints, with the signals in $SIGNALS, or with none to ask for
++            (call-with-output-file host
++              (cut write-string #<<END
++const signals = JSON.parse(process.env.SIGNALS), real = process.getBuiltinModule;
++process.getBuiltinModule = signals
++  ? (name) => name === 'os' ? { ...real(name), constants: { signals } } : real(name)
++  : undefined;
++process.kill = (pid, signo) => { process.stdout.write(`${pid}:${signo} `); return true; };
++END
++                <>))
++            ;; both write to the same line, in any order
++            (def (run signals)
++              (list-sort string<?
++                (string-split (execute "env" (string-append "SIGNALS=" signals) "node" "-r" host bin) #\space)))
++            (check (run "{\"SIGTERM\":15,\"SIGUSR2\":12}") => '("42:0" "42:12" "42:15" "ok" "ok" "ok"))
++            (check (run "{\"SIGTERM\":15}") => '("42:0" "42:15" "error" "ok" "ok"))
++            (check (run "null") => '("42:0" "error" "error" "ok")))))
 +
 +      (test-case "the targets have separate libraries in GERBIL_PATH"
 +        (call-with-test-compiler "gxc-js-library"
@@ -696,13 +1121,12 @@ index f0605056f..aee3b5ea4 100644
 +            (build-both! ["library.ss"] ["library.ss"])
 +            (build-both! ["-exe" "-o" "program" "program.ss"] ["-exe" "-o" "program.js" "program.ss"])
 +            (check-programs)))))
- 
--    (unless (member "--enable-shared" (string-split (configure-command-string) #\'))
++
 +    (when static-executables?
        (test-case "static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".static-bin"))
            (check (compile-exe program-source-file bin "-static") => 0)
-@@ -930,7 +1033,7 @@
+@@ -932,7 +1100,7 @@
          (check (exe-leftovers bin) => [])
          (check (execute bin) => (string-append "hello " (gerbil-system-version-string)))))
  
@@ -711,7 +1135,7 @@ index f0605056f..aee3b5ea4 100644
        (test-case "optimized static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".opt-static-bin"))
            (check (compile-exe program-source-file bin "-static" "-full-program-optimization") => 0)
-@@ -946,7 +1049,7 @@
+@@ -948,7 +1116,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
@@ -720,7 +1144,7 @@ index f0605056f..aee3b5ea4 100644
        (test-case "build static executable"
          (when (file-exists? gerbil-path)
            (delete-file-or-directory gerbil-path #t))
-@@ -963,7 +1066,7 @@
+@@ -965,7 +1133,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
@@ -729,55 +1153,1206 @@ index f0605056f..aee3b5ea4 100644
        (test-case "build optimized static executable"
          (when (file-exists? gerbil-path)
            (delete-file-or-directory gerbil-path #t))
+diff --git a/src/std/debug/heap.ss b/src/std/debug/heap.ss
+index 2baea0243..8519a4f94 100644
+--- a/src/std/debug/heap.ss
++++ b/src/std/debug/heap.ss
+@@ -103,6 +103,10 @@
+ (def (walk-heap! walk: (walk :? :procedure := #f)
+                  root: (root : :t := #f))
+   => HashTable
++  (cond-expand
++    (,(compilation-target? C))
++    (,(compilation-target? js)
++     (count-still-objects)))            ; an error
+   (let (seen (make-hash-table-eq))
+ 
+     (def (visit container i obj)
+@@ -367,15 +371,17 @@
+     (macro-walk-object obj)))
+ 
+ ;;; still object accounting
+-(extern
+-  count-still-objects count-still-objects/refcount
+-  get-still-objects get-still-objects/refcount)
+-(begin-foreign
+-  (namespace ("std/debug/heap#"
+-              count-still-objects count-still-objects/refcount
+-              get-still-objects get-still-objects/refcount))
+-
+-(c-declare #<<END-C
++(cond-expand
++  (,(compilation-target? C)
++   (extern
++     count-still-objects count-still-objects/refcount
++     get-still-objects get-still-objects/refcount)
++   (begin-foreign
++     (namespace ("std/debug/heap#"
++                 count-still-objects count-still-objects/refcount
++                 get-still-objects get-still-objects/refcount))
++
++   (c-declare #<<END-C
+ // these are defined in gambit/lib/mem.c
+ #define ___PSTATE_MEM(var) ___ps->mem.var
+ #define still_objs ___PSTATE_MEM(still_objs_)
+@@ -398,10 +404,10 @@ static ___SCMOBJ debug_still_object (___WORD *base)
+   return ___TAG(base + ___STILL_HAND_OFS - ___REFERENCE_TO_BODY, tag);
+ }
+ END-C
+-)
++   )
+ 
+-(define count-still-objects
+-  (c-lambda () int #<<END-C
++   (define count-still-objects
++     (c-lambda () int #<<END-C
+ int count = 0;
+ ___WORD *base = ___CAST(___WORD*,still_objs);
+ while (base != 0)
+@@ -411,10 +417,10 @@ while (base != 0)
+ }
+ ___return(count);
+ END-C
+-))
++   ))
+ 
+-(define count-still-objects/refcount
+-  (c-lambda () int #<<END-C
++   (define count-still-objects/refcount
++     (c-lambda () int #<<END-C
+ int count = 0;
+ ___WORD *base = ___CAST(___WORD*,still_objs);
+ while (base != 0)
+@@ -427,10 +433,10 @@ while (base != 0)
+ }
+ ___return(count);
+ END-C
+-))
++   ))
+ 
+-(define get-still-objects
+-  (c-lambda (scheme-object) int #<<END-C
++   (define get-still-objects
++     (c-lambda (scheme-object) int #<<END-C
+ int count = 0;
+ int max = ___INT(___VECTORLENGTH(___arg1));
+ ___WORD *base = ___CAST(___WORD*,still_objs);
+@@ -443,10 +449,10 @@ while (base != 0 && count < max)
+ }
+ ___return(count);
+ END-C
+-))
++   ))
+ 
+-(define get-still-objects/refcount
+-  (c-lambda (scheme-object) int #<<END-C
++   (define get-still-objects/refcount
++     (c-lambda (scheme-object) int #<<END-C
+ int count = 0;
+ int max = ___INT(___VECTORLENGTH(___arg1));
+ ___WORD *base = ___CAST(___WORD*,still_objs);
+@@ -462,6 +468,15 @@ while (base != 0 && count < max)
+ }
+ ___return(count);
+ END-C
+-))
+-
+-)
++   ))
++
++   ))
++  (,(compilation-target? js)
++   (def (count-still-objects)
++     (error "JavaScript doesn't let a program see its heap"))
++   (def (count-still-objects/refcount)
++     (count-still-objects))
++   (def (get-still-objects _)
++     (count-still-objects))
++   (def (get-still-objects/refcount _)
++     (count-still-objects))))
+diff --git a/src/std/net/mime/struct.ss b/src/std/net/mime/struct.ss
+index c1a560168..1397ae4ba 100644
+--- a/src/std/net/mime/struct.ss
++++ b/src/std/net/mime/struct.ss
+@@ -43,9 +43,10 @@
+             (path (source-location-path (AST-locat stx)))
+             (dir (if path (path-directory path) (current-directory)))
+             (lst (read-mime.types (path-expand file dir))))
+-       (with-syntax ((mts lst))
+-	 #'(begin (for-each (cut apply add-mime-type <>)
+-			    'mts)
++       ;; a vector: node can't parse the JavaScript of such a long list
++       (with-syntax ((mts (list->vector lst)))
++	 #'(begin (vector-for-each (cut apply add-mime-type <>)
++				   'mts)
+ 		  (macro rest ...)))))
+     ((macro (name exts ...) rest ...)
+      #'(begin (add-mime-type name exts ...)
+diff --git a/src/std/os/error.ss b/src/std/os/error.ss
+index 9fe484fb4..e8bb60444 100644
+--- a/src/std/os/error.ss
++++ b/src/std/os/error.ss
+@@ -235,4 +235,8 @@
+         #'(def (name (arg sigil type) ...)
+             => :fixnum
+             (:- (##inline-host-expression code-string arg ...)
+-                :fixnum)))))))
++                :fixnum)))))
++
++   ;; for what JavaScript doesn't have: procedures that raise an error that says so
++   (defrule (def-js-missing message name ...)
++     (begin (def (name . args) (error message)) ...))))
+diff --git a/src/std/os/exec.ss b/src/std/os/exec.ss
+index 8fc6cf108..c9f83cba6 100644
+--- a/src/std/os/exec.ss
++++ b/src/std/os/exec.ss
+@@ -2,30 +2,12 @@
+ ;;; © Gerbil contributors
+ ;;; Raw process replacement; argv includes argv[0], envp contains NAME=value
+ (import :std/error
+-        :std/ffi
+         ./error)
+ (export execv
+         execve
+         execvp
+         dup2)
+ 
+-(C-ffi-macrology)
+-(C-include "<unistd.h>" "<errno.h>")
+-
+-;; POSIX exec preserves interval timers but resets caught signal handlers.
+-;; Suspend Gambit's process heartbeat so it cannot kill the replacement with
+-;; SIGVTALRM (SIGALRM on platforms using a real-time heartbeat). On failure,
+-;; including argument conversion failure, restore the previous interval.
+-(defrule (with-exec-heartbeat expr)
+-  (let (interval (make-f64vector 1))
+-    (##get-heartbeat-interval! interval 0)
+-    (unwind-protect!
+-      (begin
+-        (##set-heartbeat-interval! -1.0)
+-        expr)
+-      (let (saved (f64vector-ref interval 0))
+-        (##set-heartbeat-interval! (if (zero? saved) -1.0 saved))))))
+-
+ ;; Argument and environment arrays use Gambit's UTF-8 FFI conversion, including
+ ;; its rejection of embedded NUL. Do not expose their contents in OS errors.
+ (def (execv (path : :string)
+@@ -54,26 +36,6 @@
+   (do-syscall (__dup2-syscall fd target))
+   (void))
+ 
+-(def-C-syscall (__dup2-syscall (fd     :- :fixnum)
+-                               (target :- :fixnum))
+-  "dup2(___arg1, ___arg2)")
+-
+-(def-C-lambda (__execv-syscall (path : nonnull-UTF-8-string)
+-                             (argv : nonnull-UTF-8-string-list))
+-  => int
+-  "execv(___arg1, ___arg2); ___result = errno;")
+-
+-(def-C-lambda (__execve-syscall (path : nonnull-UTF-8-string)
+-                              (argv : nonnull-UTF-8-string-list)
+-                              (envp : nonnull-UTF-8-string-list))
+-  => int
+-  "execve(___arg1, ___arg2, ___arg3); ___result = errno;")
+-
+-(def-C-lambda (__execvp-syscall (file : nonnull-UTF-8-string)
+-                              (argv : nonnull-UTF-8-string-list))
+-  => int
+-  "execvp(___arg1, ___arg2); ___result = errno;")
+-
+ (cond-expand
+  (linux
+   (export execvpe
+@@ -91,16 +53,65 @@
+                 (envp : (List :string)))
+     => :void
+     (let (errno (with-exec-heartbeat (__fexecve-syscall fd argv envp)))
+-      (raise-os-error fexecve errno fd: fd)))
++      (raise-os-error fexecve errno fd: fd)))))
+ 
+-  (def-C-lambda (__execvpe-syscall (file : nonnull-UTF-8-string)
+-                                 (argv : nonnull-UTF-8-string-list)
+-                                 (envp : nonnull-UTF-8-string-list))
+-    => int
+-    "execvpe(___arg1, ___arg2, ___arg3); ___result = errno;")
++(cond-expand
++  (,(compilation-target? C)
++   (import :std/ffi)
++   (C-ffi-macrology)
++   (C-include "<unistd.h>" "<errno.h>")
++
++   ;; POSIX exec preserves interval timers but resets caught signal handlers.
++   ;; Suspend Gambit's process heartbeat so it cannot kill the replacement with
++   ;; SIGVTALRM (SIGALRM on platforms using a real-time heartbeat). On failure,
++   ;; including argument conversion failure, restore the previous interval.
++   (defrule (with-exec-heartbeat expr)
++     (let (interval (make-f64vector 1))
++       (##get-heartbeat-interval! interval 0)
++       (unwind-protect!
++         (begin
++           (##set-heartbeat-interval! -1.0)
++           expr)
++         (let (saved (f64vector-ref interval 0))
++           (##set-heartbeat-interval! (if (zero? saved) -1.0 saved))))))
++
++   (def-C-syscall (__dup2-syscall (fd     :- :fixnum)
++                                  (target :- :fixnum))
++     "dup2(___arg1, ___arg2)")
++
++   (def-C-lambda (__execv-syscall (path : nonnull-UTF-8-string)
++                                (argv : nonnull-UTF-8-string-list))
++     => int
++     "execv(___arg1, ___arg2); ___result = errno;")
+ 
+-  (def-C-lambda (__fexecve-syscall (fd   : int)
++   (def-C-lambda (__execve-syscall (path : nonnull-UTF-8-string)
+                                  (argv : nonnull-UTF-8-string-list)
+                                  (envp : nonnull-UTF-8-string-list))
+-    => int
+-    "fexecve(___arg1, ___arg2, ___arg3); ___result = errno;")))
++     => int
++     "execve(___arg1, ___arg2, ___arg3); ___result = errno;")
++
++   (def-C-lambda (__execvp-syscall (file : nonnull-UTF-8-string)
++                                 (argv : nonnull-UTF-8-string-list))
++     => int
++     "execvp(___arg1, ___arg2); ___result = errno;")
++
++   (cond-expand
++    (linux
++     (def-C-lambda (__execvpe-syscall (file : nonnull-UTF-8-string)
++                                    (argv : nonnull-UTF-8-string-list)
++                                    (envp : nonnull-UTF-8-string-list))
++       => int
++       "execvpe(___arg1, ___arg2, ___arg3); ___result = errno;")
++
++     (def-C-lambda (__fexecve-syscall (fd   : int)
++                                    (argv : nonnull-UTF-8-string-list)
++                                    (envp : nonnull-UTF-8-string-list))
++       => int
++       "fexecve(___arg1, ___arg2, ___arg3); ___result = errno;"))))
++  (,(compilation-target? js)
++   (defrule (with-exec-heartbeat expr) expr)
++   (def-js-missing "JavaScript can't replace its process"
++     __execv-syscall __execve-syscall __execvp-syscall
++     __execvpe-syscall __fexecve-syscall)
++   (def-js-missing "JavaScript can't duplicate file descriptors"
++     __dup2-syscall)))
+diff --git a/src/std/os/hostname.ss b/src/std/os/hostname.ss
+index b4dd8946e..5c826f5a2 100644
+--- a/src/std/os/hostname.ss
++++ b/src/std/os/hostname.ss
+@@ -1,7 +1,6 @@
+ ;;; -*- Gerbil -*-
+ ;;; © vyzo
+ ;;; actor server hostnames
+-(import :std/ffi)
+ (export hostname hostid)
+ 
+ (def +hostname+ #f)
+@@ -25,9 +24,12 @@
+       (set! +hostid+ hid)
+       hid)))
+ 
+-(C-ffi-macrology)
+-(C-include "<unistd.h>")
+-(C-declare #<<END-C
++(cond-expand
++  (,(compilation-target? C)
++   (import :std/ffi)
++   (C-ffi-macrology)
++   (C-include "<unistd.h>")
++   (C-declare #<<END-C
+ __thread char hostname_buf[1024];
+ static char* ffi_gethostname() {
+   gethostname(hostname_buf, sizeof(hostname_buf));
+@@ -35,7 +37,14 @@ static char* ffi_gethostname() {
+ }
+ 
+ END-C
+-)
++   )
+ 
+-(def-C-lambda gethostname () char-string "ffi_gethostname")
+-(def-C-lambda gethostid () long)
++   (def-C-lambda gethostname () char-string "ffi_gethostname")
++   (def-C-lambda gethostid () long))
++  (,(compilation-target? js)
++   (def (gethostname)
++     (or (##inline-host-expression
++          "@host2scm@(globalThis.process?.getBuiltinModule?.('os')?.hostname() ?? false)")
++         (error "JavaScript has no host name here")))
++   (def (gethostid)
++     (error "JavaScript has no host id"))))
+diff --git a/src/std/os/memory-native.ss b/src/std/os/memory-native.ss
+index 125e4cbba..f198a7723 100644
+--- a/src/std/os/memory-native.ss
++++ b/src/std/os/memory-native.ss
+@@ -1,13 +1,23 @@
+ ;;; -*- Gerbil -*-
+ ;;; © Gerbil contributors
+ ;;; Native available-memory estimates for Darwin and BSD
+-(import :std/ffi
+-        :std/os/error)
++(import :std/os/error)
+ (export native-available-memory)
+ 
+-(C-include-file "memory-native.h")
++(cond-expand
++  (,(compilation-target? C)
++   (import :std/ffi)
++   (C-include-file "memory-native.h")
+ 
+-(def-C-lambda native-memory-bytes () int64 "gerbil_available_memory")
++   (def-C-lambda native-memory-bytes () int64 "gerbil_available_memory"))
++  (,(compilation-target? js)
++   (def (native-memory-bytes)
++     (let (bytes (:- (##inline-host-expression
++                      "new @Flonum@(globalThis.process?.availableMemory?.() ?? globalThis.process?.getBuiltinModule?.('os')?.freemem() ?? -1)")
++                     :flonum))
++       (if (flnegative? bytes)
++         (error "JavaScript doesn't know the available memory here")
++         (inexact->exact bytes))))))
+ 
+ ;; The C boundary returns bytes or negative errno, never a truncated fixnum.
+ ;; do-syscall64 retries EINTR and preserves OS failures as OSError.
+diff --git a/src/std/os/pid.ss b/src/std/os/pid.ss
+index ab85cc059..bde60efa6 100644
+--- a/src/std/os/pid.ss
++++ b/src/std/os/pid.ss
+@@ -2,12 +2,19 @@
+ ;;; (C) vyzo at hackzen.org
+ ;;; OS pid
+ 
+-(import :std/ffi)
+ (export #t)
+ 
+-(C-ffi-macrology)
+-(C-include "<sys/types.h>"
+-           "<unistd.h>")
++(cond-expand
++  (,(compilation-target? C)
++   (import :std/ffi)
++   (C-ffi-macrology)
++   (C-include "<sys/types.h>"
++              "<unistd.h>")
+ 
+-(def-C-lambda getpid () int)
+-(def-C-lambda getppid () int)
++   (def-C-lambda getpid () int)
++   (def-C-lambda getppid () int))
++  (,(compilation-target? js)
++   (def (getpid)
++     (##inline-host-expression "@host2scm@(globalThis.process?.pid ?? 0)"))
++   (def (getppid)
++     (##inline-host-expression "@host2scm@(globalThis.process?.ppid ?? 0)"))))
+diff --git a/src/std/os/process-native.ss b/src/std/os/process-native.ss
+index 97429f986..9e3203f5a 100644
+--- a/src/std/os/process-native.ss
++++ b/src/std/os/process-native.ss
+@@ -1,104 +1,112 @@
+ ;;; -*- Gerbil -*-
+ ;;; © Gerbil contributors
+ ;;; Internal native process launch boundary
+-(import :std/ffi
+-        ./error
++(import ./error
+         ./device
+         ./file)
+ (export (except-out #t %native-process-take-fd!))
+ 
+-(C-ffi-macrology)
+-(C-include-file "pty-native.h")
+-(C-include-file "process-native.h")
+-(def-C-struct process_fds)
++(cond-expand
++  (,(compilation-target? C)
++   (import :std/ffi)
++   (C-ffi-macrology)
++   (C-include-file "pty-native.h")
++   (C-include-file "process-native.h")
++   (def-C-struct process_fds)
+ 
+-(def (native-spawn-monitor! (fds    : process_fds)
+-                            (helper : :string)
+-                            (argv   : List))
+-  => :void
+-  (let (result (ffi-spawn-monitor (raw-c-struct-body fds) helper argv))
+-    (when (fxnegative? result)
+-      (raise-os-error start-process! result helper: helper)))
+-  (void))
++   (def (native-spawn-monitor! (fds    : process_fds)
++                               (helper : :string)
++                               (argv   : List))
++     => :void
++     (let (result (ffi-spawn-monitor (raw-c-struct-body fds) helper argv))
++       (when (fxnegative? result)
++         (raise-os-error start-process! result helper: helper)))
++     (void))
+ 
+-(def fork-process-device-function (##os-device-process-fork-function))
++   (def fork-process-device-function (##os-device-process-fork-function))
+ 
+-;; The device records the exit status independently of the three IO streams.
+-(def (native-raw-spawn! (fds         : process_fds)
+-                        (path        : :string)
+-                        (argv        : List)
+-                        (environment : List)
+-                        (directory   : :string)
+-                        (terminal?   : :boolean))
+-  => :foreign
+-  (let (dev (ffi-raw-spawn fork-process-device-function (raw-c-struct-body fds)
+-                           path argv environment directory terminal?))
+-    (when (fixnum? dev)
+-      (raise-os-error start-process! dev path: path))
+-    (: dev :foreign)))
++   ;; The device records the exit status independently of the three IO streams.
++   (def (native-raw-spawn! (fds         : process_fds)
++                           (path        : :string)
++                           (argv        : List)
++                           (environment : List)
++                           (directory   : :string)
++                           (terminal?   : :boolean))
++     => :foreign
++     (let (dev (ffi-raw-spawn fork-process-device-function (raw-c-struct-body fds)
++                              path argv environment directory terminal?))
++       (when (fixnum? dev)
++         (raise-os-error start-process! dev path: path))
++       (: dev :foreign)))
+ 
+-;; Transfer each descriptor once; a failed device wrapper still closes its fd.
+-(def (native-process-take-device! (fds       : process_fds)
+-                                  (index     : :fixnum)
+-                                  (direction : :fixnum))
+-  => (Maybe FileDevice)
+-  (let (fd (native-process-take-fd! fds index))
+-    (and (fx>= fd 0)
+-         (FileDevice
+-          (with-error (__close-fd fd)
+-            (__open-raw-device 'process fd direction))
+-          fd direction "process"))))
++   ;; Transfer each descriptor once; a failed device wrapper still closes its fd.
++   (def (native-process-take-device! (fds       : process_fds)
++                                     (index     : :fixnum)
++                                     (direction : :fixnum))
++     => (Maybe FileDevice)
++     (let (fd (native-process-take-fd! fds index))
++       (and (fx>= fd 0)
++            (FileDevice
++             (with-error (__close-fd fd)
++               (__open-raw-device 'process fd direction))
++             fd direction "process"))))
+ 
+-(def (native-process-discard! (fds : process_fds))
+-  => :void
+-  (native-process-close-child-fds! fds)
+-  (let loop ((index 0))
+-    (when (fx< index 5)
+-      (let (fd (native-process-take-fd! fds index))
+-        (when (fx>= fd 0) (__close-fd fd)))
+-      (loop (fx1+ index)))))
++   (def (native-process-discard! (fds : process_fds))
++     => :void
++     (native-process-close-child-fds! fds)
++     (let loop ((index 0))
++       (when (fx< index 5)
++         (let (fd (native-process-take-fd! fds index))
++           (when (fx>= fd 0) (__close-fd fd)))
++         (loop (fx1+ index)))))
+ 
+-(def-C (%native-process-take-fd! (fds :- process_fds) (index :- :fixnum))
+-  => :fixnum
+-  "({ int fd = ___arg1->fd[___arg2]; ___arg1->fd[___arg2] = -1; fd; })")
++   (def-C (%native-process-take-fd! (fds :- process_fds) (index :- :fixnum))
++     => :fixnum
++     "({ int fd = ___arg1->fd[___arg2]; ___arg1->fd[___arg2] = -1; fd; })")
+ 
+-;; fd has 5 slots: owner command, events, stdin, stdout and stderr (process-native.h)
+-(def (native-process-take-fd! (fds : process_fds) (index :~ (in-range? 0 5) :- :fixnum))
+-  => :fixnum
+-  (%native-process-take-fd! fds index))
++   ;; fd has 5 slots: owner command, events, stdin, stdout and stderr (process-native.h)
++   (def (native-process-take-fd! (fds : process_fds) (index :~ (in-range? 0 5) :- :fixnum))
++     => :fixnum
++     (%native-process-take-fd! fds index))
+ 
+-(def-C (native-process-prepare! (fds       :- process_fds)
+-                                (monitored :- :fixnum)
+-                                (terminal  :- :fixnum)
+-                                (merged    :- :fixnum)
+-                                (pipe-in   :- :fixnum)
+-                                (rows      :- :fixnum)
+-                                (columns   :- :fixnum))
+-  => :fixnum
+-  "gerbil_prepare_process(___arg1, ___arg2, ___arg3, ___arg4, ___arg5, ___arg6, ___arg7)")
++   (def-C (native-process-prepare! (fds       :- process_fds)
++                                   (monitored :- :fixnum)
++                                   (terminal  :- :fixnum)
++                                   (merged    :- :fixnum)
++                                   (pipe-in   :- :fixnum)
++                                   (rows      :- :fixnum)
++                                   (columns   :- :fixnum))
++     => :fixnum
++     "gerbil_prepare_process(___arg1, ___arg2, ___arg3, ___arg4, ___arg5, ___arg6, ___arg7)")
+ 
+-(def-C (native-process-close-child-fds! (fds :- process_fds))
+-  => :void
+-  "gerbil_close_child_fds(___arg1)")
++   (def-C (native-process-close-child-fds! (fds :- process_fds))
++     => :void
++     "gerbil_close_child_fds(___arg1)")
+ 
+-(def-C (native-process-exit-value (status :- :fixnum))
+-  => :fixnum
+-  "WIFEXITED(___arg1) ? WEXITSTATUS(___arg1) : -WTERMSIG(___arg1)")
++   (def-C (native-process-exit-value (status :- :fixnum))
++     => :fixnum
++     "WIFEXITED(___arg1) ? WEXITSTATUS(___arg1) : -WTERMSIG(___arg1)")
+ 
+-(def-C-lambda (ffi-raw-spawn (fork      : scheme-object)
+-                             (fds       : scheme-object)
+-                             (path      : nonnull-UTF-8-string)
+-                             (argv      : nonnull-UTF-8-string-list)
+-                             (env       : nonnull-UTF-8-string-list)
+-                             (directory : nonnull-UTF-8-string)
+-                             (terminal  : bool))
+-  => scheme-object
+-  "___result = gerbil_raw_spawn((gerbil_process_fork_fn)___FOREIGN_PTR_FIELD(___arg1),
+-                                ___U8VECTOR_AS(struct process_fds*, ___arg2),
+-                                ___arg3, ___arg4, ___arg5, ___arg6, ___arg7);")
++   (def-C-lambda (ffi-raw-spawn (fork      : scheme-object)
++                                (fds       : scheme-object)
++                                (path      : nonnull-UTF-8-string)
++                                (argv      : nonnull-UTF-8-string-list)
++                                (env       : nonnull-UTF-8-string-list)
++                                (directory : nonnull-UTF-8-string)
++                                (terminal  : bool))
++     => scheme-object
++     "___result = gerbil_raw_spawn((gerbil_process_fork_fn)___FOREIGN_PTR_FIELD(___arg1),
++                                   ___U8VECTOR_AS(struct process_fds*, ___arg2),
++                                   ___arg3, ___arg4, ___arg5, ___arg6, ___arg7);")
+ 
+-(def-C-lambda (ffi-spawn-monitor (fds    : scheme-object)
+-                                (helper : nonnull-UTF-8-string)
+-                                (argv   : nonnull-UTF-8-string-list))
+-  => int
+-  "___result = gerbil_spawn_monitor(___U8VECTOR_AS(struct process_fds*, ___arg1), ___arg2, ___arg3);")
++   (def-C-lambda (ffi-spawn-monitor (fds    : scheme-object)
++                                   (helper : nonnull-UTF-8-string)
++                                   (argv   : nonnull-UTF-8-string-list))
++     => int
++     "___result = gerbil_spawn_monitor(___U8VECTOR_AS(struct process_fds*, ___arg1), ___arg2, ___arg3);"))
++  (,(compilation-target? js)
++   (defstruct process_fds () final: #t)
++   (def-js-missing "JavaScript can't start processes"
++     native-process-prepare! native-spawn-monitor! native-raw-spawn!
++     native-process-take-device! native-process-take-fd! %native-process-take-fd!
++     native-process-close-child-fds! native-process-discard! native-process-exit-value)))
+diff --git a/src/std/os/pty.ss b/src/std/os/pty.ss
+index 1317b36ef..6acdb4b0b 100644
+--- a/src/std/os/pty.ss
++++ b/src/std/os/pty.ss
+@@ -2,7 +2,6 @@
+ ;;; © Gerbil contributors
+ ;;; POSIX pseudoterminals and terminal settings
+ (import :std/error
+-        :std/ffi
+         ./error
+         ./device
+         ./file
+@@ -12,12 +11,6 @@
+         terminal-resize!
+         call-with-terminal-raw-mode)
+ 
+-(C-ffi-macrology)
+-(C-include-file "pty-native.h")
+-(def-C-struct pty_fds)
+-(def-C-struct terminal_state)
+-(def-C-struct winsize)
+-
+ (defrule (terminal-dimension? x)
+   (and (fixnum? x) (fx<= 0 x 65535)))
+ 
+@@ -67,27 +60,45 @@
+       proc
+       (lambda () (do-syscall (__terminal-restore fd saved))))))
+ 
+-(def-C (__open-pty-fds (fds :- pty_fds) (rows :- :fixnum) (columns :- :fixnum))
+-  => :fixnum
+-  "gerbil_open_pty(___arg1, ___arg2, ___arg3)")
+-(def-C (__pty-master (fds :- pty_fds)) => :fixnum "___arg1->master")
+-(def-C (__pty-slave (fds :- pty_fds)) => :fixnum "___arg1->slave")
+-(def-C (__terminal-size-syscall (fd :- :fixnum) (size :- winsize))
+-  => :fixnum
+-  "gerbil_terminal_size(___arg1, ___arg2)")
+-(def-C (__terminal-rows (size :- winsize)) => :fixnum "___arg1->ws_row")
+-(def-C (__terminal-columns (size :- winsize)) => :fixnum "___arg1->ws_col")
+-(def-C (__terminal-resize (fd :- :fixnum) (rows :- :fixnum) (columns :- :fixnum))
+-  => :fixnum
+-  "gerbil_terminal_resize(___arg1, ___arg2, ___arg3)")
+-(def-C (__terminal-save (fd :- :fixnum) (saved :- terminal_state))
+-  => :fixnum
+-  "tcgetattr(___arg1, &___arg2->attributes) < 0 ? -errno : 0")
+-(def-C (__terminal-restore (fd :- :fixnum) (saved :- terminal_state))
+-  => :fixnum
+-  "tcsetattr(___arg1, TCSANOW, &___arg2->attributes) < 0 ? -errno : 0")
+-(def-C (__terminal-raw (fd :- :fixnum) (saved :- terminal_state))
+-  => :fixnum
+-  "({ struct termios raw = ___arg2->attributes;
+-      cfmakeraw(&raw);
+-      tcsetattr(___arg1, TCSANOW, &raw) < 0 ? -errno : 0; })")
++(cond-expand
++  (,(compilation-target? C)
++   (import :std/ffi)
++   (C-ffi-macrology)
++   (C-include-file "pty-native.h")
++   (def-C-struct pty_fds)
++   (def-C-struct terminal_state)
++   (def-C-struct winsize)
++
++   (def-C (__open-pty-fds (fds :- pty_fds) (rows :- :fixnum) (columns :- :fixnum))
++     => :fixnum
++     "gerbil_open_pty(___arg1, ___arg2, ___arg3)")
++   (def-C (__pty-master (fds :- pty_fds)) => :fixnum "___arg1->master")
++   (def-C (__pty-slave (fds :- pty_fds)) => :fixnum "___arg1->slave")
++   (def-C (__terminal-size-syscall (fd :- :fixnum) (size :- winsize))
++     => :fixnum
++     "gerbil_terminal_size(___arg1, ___arg2)")
++   (def-C (__terminal-rows (size :- winsize)) => :fixnum "___arg1->ws_row")
++   (def-C (__terminal-columns (size :- winsize)) => :fixnum "___arg1->ws_col")
++   (def-C (__terminal-resize (fd :- :fixnum) (rows :- :fixnum) (columns :- :fixnum))
++     => :fixnum
++     "gerbil_terminal_resize(___arg1, ___arg2, ___arg3)")
++   (def-C (__terminal-save (fd :- :fixnum) (saved :- terminal_state))
++     => :fixnum
++     "tcgetattr(___arg1, &___arg2->attributes) < 0 ? -errno : 0")
++   (def-C (__terminal-restore (fd :- :fixnum) (saved :- terminal_state))
++     => :fixnum
++     "tcsetattr(___arg1, TCSANOW, &___arg2->attributes) < 0 ? -errno : 0")
++   (def-C (__terminal-raw (fd :- :fixnum) (saved :- terminal_state))
++     => :fixnum
++     "({ struct termios raw = ___arg2->attributes;
++         cfmakeraw(&raw);
++         tcsetattr(___arg1, TCSANOW, &raw) < 0 ? -errno : 0; })"))
++  (,(compilation-target? js)
++   (def-js-missing "JavaScript has no terminals"
++     make-pty_fds make-winsize make-terminal_state
++     __open-pty-fds __pty-master __pty-slave
++     __terminal-size-syscall __terminal-resize
++     __terminal-save __terminal-restore __terminal-raw)
++   ;; make-winsize fails before these
++   (def (__terminal-rows size) => :fixnum 0)
++   (def (__terminal-columns size) => :fixnum 0)))
+diff --git a/src/std/os/shared-memory.ss b/src/std/os/shared-memory.ss
+index d9000a7b7..77e2a42f9 100644
+--- a/src/std/os/shared-memory.ss
++++ b/src/std/os/shared-memory.ss
+@@ -5,7 +5,6 @@
+ ;;; (a rate limit's counters, a list of refused addresses), with no locks: compare-and-swap and add.
+ ;;; A cell holds a fixnum (to 2^60 - 1 on 64-bit Gambit), so no value is ever a bignum.
+ (import :std/error
+-        :std/ffi
+         ./error)
+ (export shared-memory
+         open-shared-memory
+@@ -18,9 +17,12 @@
+         shared-memory-cas!
+         shared-memory-add!)
+ 
+-(C-ffi-macrology)
+-(C-include "<sys/types.h>" "<sys/stat.h>" "<sys/mman.h>" "<sys/file.h>" "<fcntl.h>" "<unistd.h>" "<errno.h>" "<stdint.h>")
+-(C-declare #<<END-C
++(cond-expand
++  (,(compilation-target? C)
++   (import :std/ffi)
++   (C-ffi-macrology)
++   (C-include "<sys/types.h>" "<sys/stat.h>" "<sys/mman.h>" "<sys/file.h>" "<fcntl.h>" "<unistd.h>" "<errno.h>" "<stdint.h>")
++   (C-declare #<<END-C
+ /* the mappings, by handle: Scheme holds a small number, never a pointer */
+ #define GERBIL_SHM_MAX 256
+ static int64_t *gerbil_shm_base[GERBIL_SHM_MAX];
+@@ -113,17 +115,21 @@ static int gerbil_shm_cas (int h, int64_t i, int64_t old, int64_t new)
+ static int64_t gerbil_shm_add (int h, int64_t i, int64_t n)
+ { return GERBIL_SHM_CELL (h, i) ? __atomic_add_fetch (&gerbil_shm_base[h][i], n, __ATOMIC_ACQ_REL) : 0; }
+ END-C
+-)
+-
+-(def-C-lambda __shm-open (UTF-8-string int64 int) int "gerbil_shm_open")
+-(def-C-lambda __shm-unlock (int) void "gerbil_shm_unlock")
+-(def-C-lambda __shm-new? (int) bool "gerbil_shm_new_p")
+-(def-C-lambda __shm-length (int) int64 "gerbil_shm_length")
+-(def-C-lambda __shm-close (int) int "gerbil_shm_close")
+-(def-C-lambda __shm-ref (int int64) int64 "gerbil_shm_ref")
+-(def-C-lambda __shm-set (int int64 int64) void "gerbil_shm_set")
+-(def-C-lambda __shm-cas (int int64 int64 int64) bool "gerbil_shm_cas")
+-(def-C-lambda __shm-add (int int64 int64) int64 "gerbil_shm_add")
++   )
++
++   (def-C-lambda __shm-open (UTF-8-string int64 int) int "gerbil_shm_open")
++   (def-C-lambda __shm-unlock (int) void "gerbil_shm_unlock")
++   (def-C-lambda __shm-new? (int) bool "gerbil_shm_new_p")
++   (def-C-lambda __shm-length (int) int64 "gerbil_shm_length")
++   (def-C-lambda __shm-close (int) int "gerbil_shm_close")
++   (def-C-lambda __shm-ref (int int64) int64 "gerbil_shm_ref")
++   (def-C-lambda __shm-set (int int64 int64) void "gerbil_shm_set")
++   (def-C-lambda __shm-cas (int int64 int64 int64) bool "gerbil_shm_cas")
++   (def-C-lambda __shm-add (int int64 int64) int64 "gerbil_shm_add"))
++  (,(compilation-target? js)
++   (def-js-missing "JavaScript has no shared memory"
++     __shm-open __shm-unlock __shm-new? __shm-length __shm-close
++     __shm-ref __shm-set __shm-cas __shm-add)))
+ 
+ (defstruct shared-memory
+   ((handle :- :fixnum)
+diff --git a/src/std/os/signal-handler.js b/src/std/os/signal-handler.js
+new file mode 100644
+index 000000000..c6685fc2f
+--- /dev/null
++++ b/src/std/os/signal-handler.js
+@@ -0,0 +1,31 @@
++// Signals for signal-handler.ss, with the events of node's process, which bun and deno have too.
++// add and remove are like system calls, and return a number below 0 for an error.
++(() => {
++  const EINVAL = 22;
++  const process = globalThis.process;
++  const signals = process?.getBuiltinModule?.('os')?.constants?.signals ?? {};
++  const listeners = new Map(), pending = [];
++  let wake;
++  return {
++    add(signo) {
++      if (listeners.has(signo)) return 0;
++      // node only knows them by name, and has none for the real-time signals
++      const name = Object.keys(signals).find((name) => signals[name] === signo);
++      if (!name) return -EINVAL;
++      const listener = () => { pending.push(signo); wake?.(); };
++      try { process.on(name, listener); } catch { return -EINVAL; }     // SIGKILL and SIGSTOP
++      listeners.set(signo, () => process.off(name, listener));
++      return 0;
++    },
++    remove(signo) {
++      listeners.get(signo)?.();
++      listeners.delete(signo);
++      return 0;
++    },
++    // the next signal, or a promise of it
++    async next() {
++      while (!pending.length) await new Promise((resolve) => { wake = resolve; });
++      return pending.shift();
++    },
++  };
++})()
+diff --git a/src/std/os/signal-handler.ss b/src/std/os/signal-handler.ss
+index 84a00b8ac..862f6120a 100644
+--- a/src/std/os/signal-handler.ss
++++ b/src/std/os/signal-handler.ss
+@@ -3,7 +3,6 @@
+ ;;; OS signal handler interface
+ 
+ (import :std/error
+-        :std/ffi
+         :std/log
+         :std/time/timeout
+         ./device
+@@ -11,8 +10,12 @@
+         ./signal)
+ 
+ (cond-expand
+-  (bsd (import ./kqueue))
+-  (else))
++  (,(compilation-target? C)
++   (import :std/ffi)
++   (cond-expand
++     (bsd (import ./kqueue))
++     (else)))
++  (,(compilation-target? js)))
+ 
+ (export add-signal-handler! remove-signal-handler!)
+ 
+@@ -39,7 +42,7 @@
+     (signal-handler-remove! handler signo)))
+ 
+ (cond-expand
+-  (linux
++  ((and linux ,(compilation-target? C))
+    ;; POSIX handlers can run on any native processor; the self-pipe transfers dispatch to a Scheme thread.
+    (defstruct signal-handler
+      ((handlers :- :vector)
+@@ -318,7 +321,7 @@ END-C
+                                  (previous :- ffi_signal_action))
+      "ffi_restore_signal_handler(___arg1, ___arg2)"))
+ 
+-  (bsd
++  ((and bsd ,(compilation-target? C))
+    (def no-signal-handler
+      (gensym 'no-signal-handler))
+ 
+@@ -478,6 +481,55 @@ END-C
+                              (previous :- ffi_bsd_signal_action))
+      "ffi_restore_bsd_signal(___arg1, ___arg2)"))
+ 
++  (,(compilation-target? js)
++   (def signals (include-js "signal-handler.js"))
++
++   (defstruct signal-handler
++     ((handlers :- :vector))
++     final: #t constructor: :init!)
++
++   (defmethod {:init! signal-handler}
++     (lambda (self)
++       (set! self.handlers (make-vector SIGMAX #f))
++       (spawn/name 'signal-handler signal-handler-wait self)))
++
++   ;; this returns a promise, so that only the current thread waits
++   (def next-signal
++     (##inline-host-expression "@host2scm@(() => @foreign2host@(@1@).next())" signals))
++
++   (def (signal-handler-wait (sh : signal-handler))
++     (let wait-loop ()
++       (let (handler (vector-ref sh.handlers (:- (next-signal) :fixnum)))
++         (when handler
++           (signal-handler-dispatch (:- handler :procedure))))
++       (wait-loop)))
++
++   (def (signal-handler-add! (sh    : signal-handler)
++                             (signo : :fixnum)
++                             (thunk : :procedure))
++     => :void
++     (unless (vector-ref sh.handlers signo)
++       (do-syscall (add-signal-listener! signo)))
++     (vector-set! sh.handlers signo thunk))
++
++   (def (signal-handler-remove! (sh : signal-handler) (signo : :fixnum))
++     => :void
++     (when (vector-ref sh.handlers signo)
++       (do-syscall (remove-signal-listener! signo))
++       (vector-set! sh.handlers signo #f)))
++
++   (def (add-signal-listener! (signo :- :fixnum))
++     => :fixnum
++     (:- (##inline-host-expression
++          "@host2scm@(@foreign2host@(@1@).add(@scm2host@(@2@)))" signals signo)
++         :fixnum))
++
++   (def (remove-signal-listener! (signo :- :fixnum))
++     => :fixnum
++     (:- (##inline-host-expression
++          "@host2scm@(@foreign2host@(@1@).remove(@scm2host@(@2@)))" signals signo)
++         :fixnum)))
++
+   (else
+    (def (make-signal-handler)
+      => :t
+diff --git a/src/std/os/signal.ss b/src/std/os/signal.ss
+index ee37da334..105f87839 100644
+--- a/src/std/os/signal.ss
++++ b/src/std/os/signal.ss
+@@ -2,8 +2,7 @@
+ ;;; (C) Gerbil contributors
+ ;;; OS signal primitives
+ 
+-(import :std/ffi
+-        ./error)
++(import ./error)
+ 
+ (export
+   SIGHUP SIGINT SIGQUIT SIGILL SIGTRAP SIGABRT SIGBUS SIGFPE
+@@ -71,97 +70,158 @@
+   => :fixnum
+   (do-syscall (ffi-sigismember sigset signo)))
+ 
+-(C-ffi-macrology)
+-(C-include "<sys/types.h>"
+-           "<signal.h>"
+-           "<errno.h>")
+-
+-(def-C-const*
+-  SIGHUP
+-  SIGINT
+-  SIGQUIT
+-  SIGILL
+-  SIGTRAP
+-  SIGABRT
+-  SIGBUS
+-  SIGFPE
+-  SIGKILL
+-  SIGUSR1
+-  SIGSEGV
+-  SIGUSR2
+-  SIGPIPE
+-  SIGALRM
+-  SIGTERM
+-  SIGCHLD
+-  SIGCONT
+-  SIGSTOP
+-  SIGTSTP
+-  SIGTTIN
+-  SIGTTOU
+-  SIGURG
+-  SIGXCPU
+-  SIGXFSZ
+-  SIGVTALRM
+-  SIGPROF
+-  SIGWINCH
+-  SIGIO
+-  SIGSYS
+-
+-  SIG_BLOCK
+-  SIG_UNBLOCK
+-  SIG_SETMASK)
+-
+ (cond-expand
+-  (linux
+-   (def-C-const*
+-     SIGIOT
+-     SIGSTKFLT
+-     SIGPOLL
+-     SIGPWR
+-     SIGRTMIN
+-     SIGRTMAX))
+-  (bsd
+-   (def-C-const*
+-     SIGEMT
+-     SIGINFO
+-     NSIG)))
++  (,(compilation-target? C)
++   (import :std/ffi)
++   (C-ffi-macrology)
++   (C-include "<sys/types.h>"
++              "<signal.h>"
++              "<errno.h>")
+ 
+-(cond-expand
+-  (openbsd
+-   (def-C-const SIGTHR))
+-  (netbsd
+-   (def-C-const SIGPWR)
+-   #;(def-C-const SIGRTMIN)
+-   #;(def-C-const SIGRTMAX))
+-  (darwin
+-   (def-C-const SIGIOT)))
+-
+-(def-C-type/pointer sigset_t release: "ffi_free")
+-
+-(def-C-lambda (ffi-kill (pid   : int)
+-                        (signo : int))
+-  => int
+-  "___return (___TRAP_ERRNO(kill(___arg1, ___arg2)));")
+-
+-(def-C-lambda (ffi-sigprocmask (how        : int)
+-                               (sigset     : sigset_t*)
+-                               (old-sigset : sigset_t*))
+-  => int
+-  "___return (___TRAP_ERRNO(sigprocmask(___arg1, ___arg2, ___arg3)));")
+-
+-(def-C-lambda ffi-make-sigset () sigset_t*
+-  "___return ((sigset_t*)malloc(sizeof(sigset_t)));")
+-
+-(def-C-lambda ffi-sigemptyset (sigset_t*) int
+-  "___return (___TRAP_ERRNO(sigemptyset(___arg1)));")
+-(def-C-lambda ffi-sigfillset (sigset_t*) int
+-  "___return (___TRAP_ERRNO(sigfillset(___arg1)));")
+-(def-C-lambda ffi-sigaddset (sigset_t* int) int
+-  "___return (___TRAP_ERRNO(sigaddset(___arg1, ___arg2)));")
+-(def-C-lambda ffi-sigdelset (sigset_t* int) int
+-  "___return (___TRAP_ERRNO(sigdelset(___arg1, ___arg2)));")
+-(def-C-lambda ffi-sigismember (sigset_t* int) int
+-  "___return (___TRAP_ERRNO(sigismember(___arg1, ___arg2)));")
++   (def-C-const*
++     SIGHUP
++     SIGINT
++     SIGQUIT
++     SIGILL
++     SIGTRAP
++     SIGABRT
++     SIGBUS
++     SIGFPE
++     SIGKILL
++     SIGUSR1
++     SIGSEGV
++     SIGUSR2
++     SIGPIPE
++     SIGALRM
++     SIGTERM
++     SIGCHLD
++     SIGCONT
++     SIGSTOP
++     SIGTSTP
++     SIGTTIN
++     SIGTTOU
++     SIGURG
++     SIGXCPU
++     SIGXFSZ
++     SIGVTALRM
++     SIGPROF
++     SIGWINCH
++     SIGIO
++     SIGSYS
++
++     SIG_BLOCK
++     SIG_UNBLOCK
++     SIG_SETMASK)
++
++   (cond-expand
++     (linux
++      (def-C-const*
++        SIGIOT
++        SIGSTKFLT
++        SIGPOLL
++        SIGPWR
++        SIGRTMIN
++        SIGRTMAX))
++     (bsd
++      (def-C-const*
++        SIGEMT
++        SIGINFO
++        NSIG)))
++
++   (cond-expand
++     (openbsd
++      (def-C-const SIGTHR))
++     (netbsd
++      (def-C-const SIGPWR)
++      #;(def-C-const SIGRTMIN)
++      #;(def-C-const SIGRTMAX))
++     (darwin
++      (def-C-const SIGIOT)))
++
++   (def-C-type/pointer sigset_t release: "ffi_free")
++
++   (def-C-lambda (ffi-kill (pid   : int)
++                           (signo : int))
++     => int
++     "___return (___TRAP_ERRNO(kill(___arg1, ___arg2)));")
++
++   (def-C-lambda (ffi-sigprocmask (how        : int)
++                                  (sigset     : sigset_t*)
++                                  (old-sigset : sigset_t*))
++     => int
++     "___return (___TRAP_ERRNO(sigprocmask(___arg1, ___arg2, ___arg3)));")
++
++   (def-C-lambda ffi-make-sigset () sigset_t*
++     "___return ((sigset_t*)malloc(sizeof(sigset_t)));")
++
++   (def-C-lambda ffi-sigemptyset (sigset_t*) int
++     "___return (___TRAP_ERRNO(sigemptyset(___arg1)));")
++   (def-C-lambda ffi-sigfillset (sigset_t*) int
++     "___return (___TRAP_ERRNO(sigfillset(___arg1)));")
++   (def-C-lambda ffi-sigaddset (sigset_t* int) int
++     "___return (___TRAP_ERRNO(sigaddset(___arg1, ___arg2)));")
++   (def-C-lambda ffi-sigdelset (sigset_t* int) int
++     "___return (___TRAP_ERRNO(sigdelset(___arg1, ___arg2)));")
++   (def-C-lambda ffi-sigismember (sigset_t* int) int
++     "___return (___TRAP_ERRNO(sigismember(___arg1, ___arg2)));"))
++  (,(compilation-target? js)
++   (defsyntax-case def-js-signal* ()
++     ((_ signal ...)
++      (with-syntax (((code ...)
++                     (map (lambda (signal)
++                            (string-append
++                             "@host2scm@(globalThis.process?.getBuiltinModule?.('os')?.constants?.signals?."
++                             (symbol->string (stx-e signal)) " ?? -1)"))
++                          #'(signal ...))))
++        #'(begin (def signal (##inline-host-expression code)) ...))))
++
++   ;; the numbers depend on the system; -1 for a signal that it doesn't have. It isn't 0, as
++   ;; kill with that only looks for the process.
++   (def-js-signal*
++     SIGHUP SIGINT SIGQUIT SIGILL SIGTRAP SIGABRT SIGBUS SIGFPE
++     SIGKILL SIGUSR1 SIGSEGV SIGUSR2 SIGPIPE SIGALRM SIGTERM
++     SIGCHLD SIGCONT SIGSTOP SIGTSTP SIGTTIN SIGTTOU SIGURG
++     SIGXCPU SIGXFSZ SIGVTALRM SIGPROF SIGWINCH SIGIO SIGSYS)
++
++   (cond-expand
++     (linux
++      (def-js-signal* SIGIOT SIGSTKFLT SIGPOLL SIGPWR)
++      (def SIGRTMIN 34)
++      (def SIGRTMAX 64))
++     (bsd
++      (def-js-signal* SIGEMT SIGINFO)
++      (def NSIG 32)))
++
++   (cond-expand
++     (openbsd
++      (def-js-signal* SIGTHR))
++     (netbsd
++      (def-js-signal* SIGPWR))
++     (darwin
++      (def-js-signal* SIGIOT)))
++
++   (def SIG_BLOCK 0)
++   (def SIG_UNBLOCK 1)
++   (def SIG_SETMASK 2)
++
++   (def (ffi-kill (pid :- :fixnum) (signo :- :fixnum))
++     => :fixnum
++     (cond
++      ((fx< signo 0)
++       (error "This signal isn't available in JavaScript here" pid signo))
++      ((##inline-host-expression "@host2scm@(globalThis.process?.kill !== undefined)")
++       (process-kill pid signo))
++      (else
++       (error "JavaScript can't send signals here" pid signo))))
++
++   (def-js-syscall (process-kill (pid :- :fixnum) (signo :- :fixnum))
++     "((pid, signo) => { try { process.kill(pid, signo); } catch (exn) { if (exn.code === 'ESRCH') return -3; throw exn; } })(@scm2host@(@1@), @scm2host@(@2@))")
++
++   (defrule (check-pointer where expr) expr)
++   (def (sigset_t? obj) #f)
++   (def-js-missing "JavaScript has no signal masks"
++     ffi-make-sigset ffi-sigprocmask ffi-sigemptyset ffi-sigfillset
++     ffi-sigaddset ffi-sigdelset ffi-sigismember)))
+ 
+ (def SIGMAX
+   (cond-expand
 diff --git a/src/tools/gxc.md b/src/tools/gxc.md
-index d56ef957c..962b9dd06 100644
+index b508b046c..962b9dd06 100644
 --- a/src/tools/gxc.md
 +++ b/src/tools/gxc.md
-@@ -32,7 +32,12 @@ the program's module before linking the executable:
+@@ -32,6 +32,42 @@ the program's module before linking the executable:
  (compile-exe "hello.ss" [output-dir: "lib" output-file: "hello" invoke-gsc: #t])
  ```
  
--## JavaScript programs
 +## JavaScript
 +
 +With `-target js`, a module is compiled to Gambit Scheme for JavaScript, as with
 +`-S`, without native objects (`.o1`). To get JavaScript, make a program with
 +`-exe`. For a web application, [gerbil-loader](../gerbil/js/gerbil-loader/README.md)
 +compiles the modules.
- 
- With `-target js`, `-exe` makes one JavaScript file with the program, the
- modules it uses and the runtime. It runs in Node.js:
-@@ -44,18 +49,24 @@ gxc -target js -exe -o hello.js hello.ss
- 
- Without `-o`, the file has the name of the module and the extension `.js`.
- This needs a Gerbil that was configured with `--enable-targets=js`.
++
++With `-target js`, `-exe` makes one JavaScript file with the program, the
++modules it uses and the runtime. It runs in Node.js:
++
++```sh
++gxc -target js -exe -o hello.js hello.ss
++./hello.js
++```
++
++Without `-o`, the file has the name of the module and the extension `.js`.
++This needs a Gerbil that was configured with `--enable-targets=js`.
 +Node.js runs it as a CommonJS module. In a package with `"type": "module"`,
 +use the extension `.cjs`, as in `-o hello.cjs`.
- 
--Compile the program's own modules for the same target, and keep them out
--of the directory of the native ones, as both use the same file names:
++
 +Compile the program's own modules for the same target. They go to
 +`$GERBIL_PATH/lib/js`, which is on the load path for this target:
- 
- ```sh
--gxc -target js -d js util.ss
--GERBIL_LOADPATH="$PWD/js" gxc -target js -d js -exe -o hello.js hello.ss
++
++```sh
 +gxc -target js util.ss
 +gxc -target js -exe -o hello.js hello.ss
- ```
- 
++```
++
 +With `-d`, use a directory other than that of the native modules, as both
 +have the same file names. Put it in `GERBIL_LOADPATH` for the program.
 +
- The options for the C compiler and linker, such as `-static`, `-cc-options`
- and `-ld-options`, have no effect here. A module that needs a C library,
--such as one that uses `:std/ffi`, can't be compiled for JavaScript.
++The options for the C compiler and linker, such as `-static`, `-cc-options`
++and `-ld-options`, have no effect here. A module that needs a C library,
 +such as one that uses `:std/ffi`, can't be compiled for JavaScript. Neither
 +can a program in `#lang :javascript`, as its runtime library is only built for C.
- 
++
  ## Linking standard library overlays
  
-@@ -71,7 +82,7 @@ for a compatibility package example and the risks of unchecked calls.
+ Both `gxc -exe` and `gxc -exe -full-program-optimization` allow new
+@@ -46,7 +82,7 @@ for a compatibility package example and the risks of unchecked calls.
  
  | Option | Effect |
  | --- | --- |
@@ -786,7 +2361,7 @@ index d56ef957c..962b9dd06 100644
  | `-exe` | Build an executable. |
  | `-o file` | Name the executable or build result. |
  | `-static` | Link external library dependencies statically. |
-@@ -79,7 +90,7 @@ for a compatibility package example and the risks of unchecked calls.
+@@ -54,7 +90,7 @@ for a compatibility package example and the risks of unchecked calls.
  | `-l lang`, `--lang lang` | Select the prelude language. |
  | `-deps` | Write the dependency graph for the supplied modules. |
  | `-s` | Keep intermediate Scheme source. |
