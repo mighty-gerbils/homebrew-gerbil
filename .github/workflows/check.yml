@@ -13,6 +13,8 @@ defaults:
 env:
   COMMIT: 3c8c82e3ba9e8fe72ab019f30e34375ea247d58f
   GERBIL_BUILD_CORES: 3
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
 jobs:
   build:
     strategy:
@@ -65,16 +67,13 @@ jobs:
           tail -30 "$GITHUB_WORKSPACE/logs/test-gerbil.log"
       - name: std tests
         if: ${{ !cancelled() }}
-        run: |
-          cd "$HOME/gerbil"
-          ./build.sh test std/... > "$GITHUB_WORKSPACE/logs/test-std.log" 2>&1 || { tail -150 "$GITHUB_WORKSPACE/logs/test-std.log"; exit 1; }
-          tail -30 "$GITHUB_WORKSPACE/logs/test-std.log"
+        run: sh measure/tests.sh "$HOME/gerbil" "$GITHUB_WORKSPACE/logs" 2>&1 | tee logs/tests-summary.log; exit ${PIPESTATUS[0]}
       - name: Results
         if: ${{ !cancelled() }}
         run: |
           grep 'size:' logs/sizes.log || :
           cat logs/bench.log || :
-          grep -iE 'FAILURE|failed|ERROR' logs/test-*.log | tail -60 || :
+          cat logs/tests-summary.log || :
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
