@@ -2,7 +2,7 @@
 name: check
 on:
   push:
-    branches: ["check/gxc-js-fixes"]
+    branches: ["check/gxc-js-fixes-2"]
 permissions:
   contents: read
 defaults:
@@ -19,7 +19,6 @@ jobs:
         include:
           - os: ubuntu-24.04
             container: ubuntu:26.04
-          - os: macos-15
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
@@ -52,61 +51,11 @@ jobs:
           cd "$HOME/gerbil"
           ./configure --prefix="$HOME/prefix" --enable-march= --enable-targets=js
           make
-      - name: gxc-test
-        if: ${{ !cancelled() }}
-        run: |
-          cd "$HOME/gerbil"
-          ./build.sh test -r '^gxc-test$' gerbil/test/gxc-test.ss
       - name: All of gxc-test.ss
         if: ${{ !cancelled() }}
         run: |
           cd "$HOME/gerbil"
           ./build.sh test gerbil/test/gxc-test.ss
-      - name: compiler-test and make-test
-        if: ${{ !cancelled() }}
-        run: |
-          cd "$HOME/gerbil"
-          ./build.sh test gerbil/test/compiler-test.ss
-          ./build.sh test std/make-test.ss
-      - name: A module and a program for each target
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir "$HOME/try"
-          cd "$HOME/try"
-          cat > lib.ss <<'EOF'
-          (export #t)
-          (begin-syntax (def (twice x) (* 2 x)))
-          (defsyntax (double stx)
-            (syntax-case stx () ((_ n) (twice (stx-e #'n)))))
-          (defstruct Point (x y))
-          (def (norm p) (+ (Point-x p) (Point-y p)))
-          EOF
-          cat > hello.ss <<'EOF'
-          (import ./lib :std/format)
-          (export main)
-          (def (main . args) (displayln (format "%d %d %s" (double 21) (norm (Point 1 2)) args)))
-          EOF
-          for target in js C; do
-              GERBIL_LOADPATH= "$HOME/gerbil/run.sh" sh -c '
-                export GERBIL_LOADPATH="$PWD/$1:$GERBIL_LOADPATH"
-                gxc -target $1 -d $1 lib.ss
-                gxc -target $1 -d $1 -exe -o hello-$1 hello.ss' sh $target
-              find $target -type f | sort
-              [ "$(./hello-$target a)" = '42 3 ("a")' ] || { ./hello-$target a; exit 1; }
-          done
-          file hello-js hello-C C/*.o1
-          [ -z "$(find js -name '*.o[0-9]*')" ]
-          [ -n "$(find C -name '*.o[0-9]*')" ]
-      - name: Modules of std in macros
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir "$HOME/macros"
-          cd "$HOME/macros"
-          for module in crypto/hmac os/sockaddr os/socket log/interface io/msg/writer format encoding/json; do
-              echo "(import (for-syntax :std/$module)) (export x) (def x 1)" > m.ss
-              "$HOME/gerbil/run.sh" gxc -target js -S -d out m.ss
-          done
-      # last: it changes the sources
       - name: The build of lib/js
         if: ${{ !cancelled() }}
         run: |

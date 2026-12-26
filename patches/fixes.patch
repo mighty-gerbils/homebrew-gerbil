@@ -360,10 +360,10 @@ index a93201607..415b081b4 100644
  ## Versions
  
 diff --git a/src/gerbil/js/lib.sh b/src/gerbil/js/lib.sh
-index bd7634012..9df9ff50d 100755
+index bd7634012..c84e72fce 100755
 --- a/src/gerbil/js/lib.sh
 +++ b/src/gerbil/js/lib.sh
-@@ -7,14 +7,33 @@
+@@ -7,14 +7,34 @@
  #   std/     the interfaces and the code for macros of the standard library. The code for the
  #            run time isn't there, so that a macro that runs a module of :std gets the native one.
  # It is Gambit code, as in lib/static: gxc compiles what a program uses to js.
@@ -381,9 +381,10 @@ index bd7634012..9df9ff50d 100755
  . "${here}/modules.sh"
 +
 +gambit="$(gsc -i -e '(display (path-expand "~~lib"))')"
-+# the checksums of the code of Gerbil and Gambit that it is made from
++# the checksums of the code of Gerbil and Gambit that it is made from. gxc-test leaves programs
++# in gerbil/test.
 +sources() {
-+    { find gerbil std -name node_modules -prune -o \
++    { find gerbil std \( -name node_modules -o -path gerbil/test \) -prune -o \
 +           -type f ! -name '*-test.ss' ! -name '*.md' ! -name boot-gxi -print
 +      ls "${gambit}/_gambit.js" "${gambit}"/*\#.scm
 +    } | LC_ALL=C sort | tr '\n' '\0' | xargs -0 cksum | cksum
@@ -401,7 +402,7 @@ index bd7634012..9df9ff50d 100755
  build="${out}/build"
  
  files=""
-@@ -22,21 +41,30 @@ for m in $(package core ${core}) $(package runtime ${runtime}) $(package expande
+@@ -22,21 +42,30 @@ for m in $(package core ${core}) $(package runtime ${runtime}) $(package expande
           $(package compiler ${compiler}) interpreter base; do
      files="${files} gerbil/${m}.ss"
  done
