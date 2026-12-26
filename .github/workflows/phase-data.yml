@@ -1,0 +1,82 @@
+# The branch phase-init-data of https://git.cons.io/mighty-gerbils/gerbil: a full build
+# with tests, and the time of the stdlib on one runner with and without the changes
+name: phase-data
+on:
+  push:
+    branches: ["measure/phase-data"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  PACKAGES: ca-certificates gcc g++ git libc6-dev libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+  CLONE: |
+    git config --global user.name check
+    git config --global user.email check@localhost
+    git config --global --add safe.directory '*'
+    git clone --branch expander-postpone-bodies https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 3
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $PACKAGES
+          eval "$CLONE"
+      - working-directory: /var/tmp/gerbil
+        run: |
+          git merge -q -m merge origin/phase-init-data
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j3
+          grep -c phase-value build/lib/std/getopt~1.scm
+      - name: Test the compiler and std/make
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./build.sh test std/make-test.ss
+          ./build.sh test gerbil/test/...
+      - name: Test the stdlib
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          for d in iter serde text format list string getopt-test.ss crypto encoding; do
+            [ -e src/std/$d ] || continue
+            [ -d src/std/$d ] && t=std/$d/... || t=std/$d
+            timeout 1500 ./build.sh test $t > /tmp/log 2>&1 && echo "RESULT $t passed" || { echo "RESULT $t FAILED"; tail -60 /tmp/log; bad=1; }
+          done
+          [ -z "${bad:-}" ]
+  time:
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $PACKAGES
+          eval "$CLONE"
+      - working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --enable-c-entries=192
+          make -j4 boot; make -j4 stage0
+          cp -a /var/tmp/gerbil /var/tmp/clean
+      - run: |
+          grep -m1 'model name' /proc/cpuinfo
+          for v in before interface-code-size phase-init-data; do
+            cd /var/tmp; rm -rf gerbil; cp -a clean gerbil; cd gerbil
+            [ $v = before ] || git merge -q -m merge origin/$v
+            make -j4 stage1 > /tmp/log 2>&1 || { tail -60 /tmp/log; exit 1; }
+            start=$(date +%s); c0=$(awk '{print $16+$17}' /proc/$$/stat)
+            make stdlib > /tmp/log 2>&1 || { tail -60 /tmp/log; exit 1; }
+            echo "RESULT $v stdlib seconds=$(($(date +%s)-start)) cpu-seconds=$((($(awk '{print $16+$17}' /proc/$$/stat)-c0)/100)) lib-MB=$(du -sm build/lib/std | cut -f1)"
+          done
