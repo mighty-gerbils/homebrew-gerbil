@@ -14,11 +14,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scheduler: [after]
-        memory: [6g, 14g]
         include:
-          - {memory: 6g, jobs: 8}
-          - {memory: 14g, jobs: 4}
+          - {scheduler: after, memory: 6g, jobs: 8, entries: 192}
+          - {scheduler: before, memory: 6g, jobs: 8, entries: 32}
+          - {scheduler: after, memory: 6g, jobs: 8, entries: 32}
+          - {scheduler: after, memory: 14g, jobs: 4, entries: 192}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -37,7 +37,7 @@ jobs:
       - name: Gambit and stage1
         run: |
           sudo podman run --rm -v /var/tmp/gerbil:/var/tmp/gerbil -w /var/tmp/gerbil build sh -ec '
-            ./configure --prefix=/var/tmp/prefix --enable-march= --enable-c-entries=192
+            ./configure --prefix=/var/tmp/prefix --enable-march= --enable-c-entries=${{ matrix.entries }}
             make -j4 boot; make -j4 stage0; make -j4 stage1'
       - name: stdlib
         run: |
