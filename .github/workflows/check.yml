@@ -1,0 +1,48 @@
+# Gambit's unit tests in JavaScript and C, with and without gambit/*.patch
+name: check
+on:
+  push:
+    branches: ["check/gambit-js-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        patch: [before, after]
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 180
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev libssl-dev make nodejs zlib1g-dev
+          git config --global user.name check
+          git config --global user.email check@localhost
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v4
+      - run: |
+          git clone --branch gerbil-patches https://git.cons.io/mighty-gerbils/gambit.git /var/tmp/gambit
+          cd /var/tmp/gambit
+          git checkout -q 7cdd266678b226791750087be9cbcaa75edbd82a
+          [ ${{ matrix.patch }} = before ] || git am "$GITHUB_WORKSPACE"/gambit/top-level-macros.patch
+          # The new test fails without the change, so leave it out of the comparison
+          ./configure --enable-targets=js --enable-c-entries=192
+          make -j4
+          make -C lib _gambit.js
+      - name: Tests
+        run: |
+          cd /var/tmp/gambit/tests
+          for d in 13-modules 14-control 15-misc; do for f in unit-tests/$d/*.scm; do
+            case $f in *'#.scm') continue;; esac
+            for t in js C; do
+              if timeout 120 ../gsi/gsi -:tl,~~bin=../bin,~~lib=../lib,~~include=../include -f ./run-unit-tests.scm -$t -gsc $f > /tmp/log 2>&1 && ! grep -qi 'FAILED [1-9]\|\*\*\* ERROR' /tmp/log; then
+                echo "RESULT $t pass $f"
+              else echo "RESULT $t fail $f"; tail -c 1500 /tmp/log; fi
+            done
+          done; done 2>&1 | tee /tmp/all | grep -v '^+'
+          grep '^RESULT' /tmp/all | cut -d' ' -f2,3 | sort | uniq -c
