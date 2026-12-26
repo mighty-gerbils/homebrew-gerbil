@@ -1,0 +1,32 @@
+# The case of https://git.cons.io/mighty-gerbils/gerbil/pulls/1741 on v0.19.1-staging:
+# the whole Debian image in 8 GB, without swap, on one core
+name: check
+on:
+  push:
+    branches: ["check/staging-8g"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  small:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - run: |
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$RUNNER_TEMP/gerbil"
+          git -C "$RUNNER_TEMP/gerbil" log --oneline -1
+          git -C "$RUNNER_TEMP/gerbil" submodule update --init
+          printf 'FROM docker.io/library/debian:13\nRUN cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max\n' |
+              sudo podman build --memory=8g --memory-swap=8g -
+      - run: |
+          # The peak of the unswappable memory of any container that runs, twice a second
+          (while sleep 0.5; do
+             find /sys/fs/cgroup/machine.slice /sys/fs/cgroup/system.slice -path '*libpod*' -name memory.stat -o -path '*buildah*' -name memory.stat 2>/dev/null |
+               xargs -r awk '$1 == "anon" { print $2 }' 2>/dev/null
+           done > /tmp/anon) &
+          start=$(date +%s)
+          make -C "$RUNNER_TEMP/gerbil/dist/container" debian docker="sudo podman" jobs=1 \
+              build_args="--memory=8g --memory-swap=8g"
+          echo "RESULT seconds=$(($(date +%s)-start)) peak-MB=$(($(sort -n /tmp/anon | tail -1)/1048576))"
