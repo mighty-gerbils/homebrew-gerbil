@@ -29,7 +29,7 @@ jobs:
       - run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
-            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+            libsqlite3-dev libssl-dev make pkg-config procps wget xz-utils zlib1g-dev
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -46,7 +46,7 @@ jobs:
           make -j3
       - name: build.sh
         working-directory: /var/tmp/gerbil
-        run: ./run.sh src/gerbil/js/build.sh /var/tmp/gerbil/build-js
+        run: GERBIL_BUILD_CORES=4 ./run.sh src/gerbil/js/build.sh /var/tmp/gerbil/build-js
       - name: pnpm install and build
         working-directory: /var/tmp/gerbil/src/gerbil/js
         run: |
@@ -69,6 +69,6 @@ jobs:
           printf '%s' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
           exit $status
       - name: test/run.mjs node
-        if: always()
+        if: success() || failure()
         working-directory: /var/tmp/gerbil/src/gerbil/js
         run: timeout 1200 node test/run.mjs node
