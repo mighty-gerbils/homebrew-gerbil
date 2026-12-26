@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [no-c-entries, data-split]
+        variant: [no-c-entries, data-split, data]
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     timeout-minutes: 355
@@ -29,8 +29,9 @@ jobs:
           git config --global user.name check
           git config --global user.email check@localhost
           git config --global --add safe.directory '*'
-          git clone --branch expander-postpone-bodies https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
           cd /var/tmp/gerbil
+          git checkout -q -B measured 017e4de8fd915d98fb47175c452eb4f6f39539ef
           ./configure --prefix=/var/tmp/prefix --enable-march= --enable-c-entries=192
           make -j4 boot > /tmp/log 2>&1 || { tail -60 /tmp/log; exit 1; }
           cp -a /var/tmp/gerbil /var/tmp/clean
@@ -41,6 +42,7 @@ jobs:
             cd /var/tmp; rm -rf gerbil; cp -a clean gerbil; cd gerbil
             case $v in
               no-c-entries) git merge -q -m merge origin/interface-code-size;;
+              data) git merge -q -m merge origin/phase-init-data;;
               data-split) git merge -q -m merge origin/phase-init-data
                 sed -i 's/^    \["-no-c-entries"\]$/    []/' src/gerbil/compiler/driver.ss
                 git diff --stat; git commit -q -a -m split;;
@@ -52,9 +54,19 @@ jobs:
             run make boot-clean; run make -j4 stage0
             /usr/bin/time -o /tmp/t -f '%e %U %S' make -j4 stage1 > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }
             echo "RESULT $v stage1 wall/user/sys $(tail -1 /tmp/t)"
-            echo "RESULT $v core-phase-KB second $(du -ck build/lib/gerbil/core/*~[1-9]*.o1 | tail -1 | cut -f1)"
+            core=$(cat build/lib/gerbil/core/*~[1-9]*.o1 | wc -c)
+            echo "RESULT $v core-phase-bytes second $core"
+            # the measurement is worth nothing if the core is the same
+            if [ $v = before ]; then core0=$core; else [ $((core0 - core)) -gt 200000 ]; fi
             /usr/bin/time -o /tmp/t -f '%e %U %S' make stdlib > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }
             echo "RESULT $v stdlib wall/user/sys $(tail -1 /tmp/t)"
+            if [ $v != data-split ]; then
+              GERBIL_BUILD_CORES=4 make tools > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }
+              ./build.sh test gerbil/test/compiler-test.ss > /tmp/log 2>&1 && echo "RESULT $v compiler-test passed" ||
+                { echo "RESULT $v compiler-test FAILED"; tail -40 /tmp/log; }
+            fi
+            # both compilers are timed on the same sources
+            git checkout -q 017e4de8fd915d98fb47175c452eb4f6f39539ef -- src/gerbil
             cd ..; mv gerbil tree-$v
           done
       - name: Measure
