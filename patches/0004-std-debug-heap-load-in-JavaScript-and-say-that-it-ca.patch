@@ -1,6 +1,6 @@
 From 8150c02f826909e5e9df5a9ca71d3b319ae55018 Mon Sep 17 00:00:00 2001
 Date: Sat, 26 Dec 2026 00:56:50 -0700
-Subject: [PATCH 4/4] std/debug/heap: load in JavaScript, and say that it can't
+Subject: [PATCH 4/5] std/debug/heap: load in JavaScript, and say that it can't
  see the heap
 
 c-lambda stopped a program for JavaScript when it started, for instance one

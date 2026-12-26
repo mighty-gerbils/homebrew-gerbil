@@ -1,0 +1,46 @@
+From 5513999026c514241fc0f16e3a513698396960e4 Mon Sep 17 00:00:00 2001
+Date: Sat, 26 Dec 2026 02:02:47 -0700
+Subject: [PATCH 5/5] std/os/memory-native: ask node for the available memory
+ in JavaScript
+
+On macOS and the BSDs :std/os/memory uses it, and with that most of
+:std/ensemble couldn't be linked into a program for JavaScript there.
+---
+ src/std/os/memory-native.ss | 18 ++++++++++++++----
+ 1 file changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/src/std/os/memory-native.ss b/src/std/os/memory-native.ss
+index 125e4cbba..f198a7723 100644
+--- a/src/std/os/memory-native.ss
++++ b/src/std/os/memory-native.ss
+@@ -1,13 +1,23 @@
+ ;;; -*- Gerbil -*-
+ ;;; © Gerbil contributors
+ ;;; Native available-memory estimates for Darwin and BSD
+-(import :std/ffi
+-        :std/os/error)
++(import :std/os/error)
+ (export native-available-memory)
+ 
+-(C-include-file "memory-native.h")
++(cond-expand
++  (,(compilation-target? C)
++   (import :std/ffi)
++   (C-include-file "memory-native.h")
+ 
+-(def-C-lambda native-memory-bytes () int64 "gerbil_available_memory")
++   (def-C-lambda native-memory-bytes () int64 "gerbil_available_memory"))
++  (,(compilation-target? js)
++   (def (native-memory-bytes)
++     (let (bytes (:- (##inline-host-expression
++                      "new @Flonum@(globalThis.process?.availableMemory?.() ?? globalThis.process?.getBuiltinModule?.('os')?.freemem() ?? -1)")
++                     :flonum))
++       (if (flnegative? bytes)
++         (error "JavaScript doesn't know the available memory here")
++         (inexact->exact bytes))))))
+ 
+ ;; The C boundary returns bytes or negative errno, never a truncated fixnum.
+ ;; do-syscall64 retries EINTR and preserves OS failures as OSError.
+-- 
+2.56.1
+
