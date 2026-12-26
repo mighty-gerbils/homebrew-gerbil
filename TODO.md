@@ -23,8 +23,12 @@ v0.19.1 doesn't wait for the native build.
       every system: `gsc-cc-options` in `src/gerbil/compiler/driver.ss` gives the C
       compiler `-I` and the path without quotes. Fixed in
       [#1763](https://git.cons.io/mighty-gerbils/gerbil/pulls/1763), which is open, not merged
-- [ ] A browser on Windows reaches a Gerbil HTTP server in WSL2
-- [ ] The tests of std pass in WSL2, or we know which ones don't
+- [x] A browser on Windows reaches a Gerbil HTTP server in WSL2: Edge and `curl.exe`,
+      at `localhost`, in [run 51914020343](https://github.com/mighty-gerbils/homebrew-gerbil/actions/runs/51914020343)
+- [x] The tests of std pass in WSL2: all 257 files with the package for Ubuntu 26.04, in
+      [run 51914020297](https://github.com/mighty-gerbils/homebrew-gerbil/actions/runs/51914020297)
+- [ ] `std/ensemble/svc/sys/loader-test.ss` failed once in WSL2, with "Cannot re-enter
+      unwind protected block", in [run 51909703576](https://github.com/mighty-gerbils/homebrew-gerbil/actions/runs/51909703576), and passed in the next
 - [ ] Windows on ARM64, on a real machine: GitHub's can't run WSL2. It needs nested
       virtualization, which the ARM64 sizes of Azure don't have, according to
       [a change of the images](https://github.com/actions/runner-images/pull/14444) for
@@ -35,8 +39,12 @@ v0.19.1 doesn't wait for the native build.
 
 - [ ] Gambit's JavaScript loses the last line of output in Node.js if it doesn't end
       with a newline; seen on macOS and in WSL2, so it isn't Windows
-- [ ] The npm packages pass their tests with Node.js on Windows
-- [ ] The loaders work with vite and webpack on Windows (paths with `\` and `C:`)
+- [x] The published `gambit-scheme` and `gerbil-scheme` start and evaluate code with Node.js
+      on Windows, x86-64 and ARM64: [run 51914020429](https://github.com/mighty-gerbils/homebrew-gerbil/actions/runs/51914020429)
+- [ ] Their own tests, with Node.js on Windows
+- [ ] The loaders work with vite and webpack on Windows. `gambit-loader` 0.2.0 does, but
+      `gerbil-loader` 0.1.0 doesn't find files with a path such as `D:\a.ss`: the same run.
+      A fix passes in [run 51911063198](https://github.com/mighty-gerbils/homebrew-gerbil/actions/runs/51911063198); it isn't merged or published
 
 ## 3. Native core, with MinGW in MSYS2
 
