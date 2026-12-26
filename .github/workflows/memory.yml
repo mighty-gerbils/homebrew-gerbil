@@ -1,4 +1,4 @@
-# The stdlib of https://git.cons.io/mighty-gerbils/gerbil with eight jobs, in a
+# The stdlib of https://git.cons.io/mighty-gerbils/gerbil with four or eight jobs, in a
 # container without swap: before and after the memory limit of std/make.
 name: memory
 on:
@@ -14,8 +14,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scheduler: [before, after]
-        memory: [6g]
+        scheduler: [after]
+        memory: [6g, 14g]
+        include:
+          - {memory: 6g, jobs: 8}
+          - {memory: 14g, jobs: 4}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -44,7 +47,7 @@ jobs:
           (while sleep 0.5; do awk '$1 == "anon" { print $2 }' $cg/memory.stat; done > /tmp/anon) &
           sampler=$!
           start=$(date +%s); r=0
-          GERBIL_BUILD_VERBOSE=1 GERBIL_BUILD_CORES=8 make stdlib > /tmp/log 2>&1 || r=$?
+          GERBIL_BUILD_VERBOSE=1 GERBIL_BUILD_CORES=${{ matrix.jobs }} make stdlib > /tmp/log 2>&1 || r=$?
           kill $sampler
           grep '^\.\.\. dependency\|^\.\.\. memory' /tmp/log || true
           echo "RESULT exit=$r seconds=$(($(date +%s)-start)) peak-MB=$(($(sort -n /tmp/anon | tail -1)/1048576)) $(grep oom_kill $cg/memory.events | tr '\n' ' ')"
