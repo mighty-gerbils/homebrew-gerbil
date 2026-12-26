@@ -1,0 +1,75 @@
+# Small faults of Gambit on Windows. The changes are for https://git.cons.io/mighty-gerbils/gambit
+# and upstream; GitHub only runs the build and the tests.
+name: gambit-small
+
+on:
+  push:
+    branches:
+      - windows/gambit-small
+
+permissions:
+  contents: read
+
+jobs:
+  mingw:
+    name: MinGW UCRT64, ${{ matrix.tree }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    strategy: &trees
+      fail-fast: false
+      matrix:
+        tree: [fork, upstream]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: git make diffutils
+          pacboy: gcc:p
+      - run: OPT=-O0 UNDEF_CLOCK=1 ./run.sh ${{ matrix.tree }}
+      - &logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ github.job }}-${{ matrix.tree }}
+          path: logs
+          retention-days: 14
+
+  msvc:
+    name: Microsoft's compiler, ${{ matrix.tree }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    strategy: *trees
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          path-type: inherit
+          install: git make diffutils patch tar
+      - run: OPT=-Od ./run.sh ${{ matrix.tree }} CC=cl
+      - *logs
+
+  linux:
+    name: ubuntu, ${{ matrix.tree }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy: *trees
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - run: OPT=-O0 ./run.sh ${{ matrix.tree }}
+      - *logs

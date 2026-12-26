@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 14:10:12 -0700
+Subject: [PATCH] Report the failure of the C compiler on Windows
+
+gambuild-C.bat kept the status of the C compiler in _errorlevel, but ended with
+exit /b 0. So gsc succeeded without making the file, and a failure of pkg-config
+was hidden too.
+
+Co-authored-by: Drew Crampsie <481757+drewc@users.noreply.github.com>
+---
+ bin/gambuild-C.bat.windows.in                | Bin 22403 -> 22415 bytes
+ tests/unit-tests/12-os/c_compiler_status.scm |  45 +++++++++++++++++++
+ 2 files changed, 45 insertions(+)
+ create mode 100644 tests/unit-tests/12-os/c_compiler_status.scm
+
+diff --git a/bin/gambuild-C.bat.windows.in b/bin/gambuild-C.bat.windows.in
+index 89775268800362f7761080589918fccc0aa0d33d..fb733ed050bf078178dc34677604e2eef3cd6fe4 100644
+GIT binary patch
+delta 13
+UcmZo(&)C17aYIA+WNkTq04Gxf<p2Nx
+
+delta 13
+UcmeBQ&)B@4aYI8mvjHy`03{y;L;wH)
+
+diff --git a/tests/unit-tests/12-os/c_compiler_status.scm b/tests/unit-tests/12-os/c_compiler_status.scm
+new file mode 100644
+index 00000000..03800359
+--- /dev/null
++++ b/tests/unit-tests/12-os/c_compiler_status.scm
+@@ -0,0 +1,45 @@
++;;; gsc must fail when the C compiler or the linker does.
++
++(include "#.scm")
++
++(cond-expand
++  ((compilation-target js python ruby php java)) ;; no processes there
++
++  (else
++
++   (define (delete name)
++     (if (file-exists? name) (delete-file name)))
++
++   ;; The build scripts and gambit.h of the gsi that runs this test.
++
++   (define options
++     (string-append "-:~~bin=" (path-expand "~~bin")
++                    ",~~lib=" (path-expand "~~lib")
++                    ",~~include=" (path-expand "~~include")))
++
++   (define (gsc . args)
++     (let ((port
++            (open-process
++             (list path: "../gsc/gsc"
++                   arguments: (cons options (cons "-f" args))
++                   stderr-redirection: #t))))
++       (read-line port #f)
++       (let ((status (process-status port)))
++         (close-port port)
++         status)))
++
++   (define (compile source . args)
++     (write-file-string "_ccstatus.scm" source)
++     (let ((status (apply gsc (append args '("_ccstatus.scm")))))
++       (for-each delete
++                 '("_ccstatus.scm" "_ccstatus.c" "_ccstatus_.c"
++                   "_ccstatus.o1" "_ccstatus.o" "_ccstatus.obj"))
++       status))
++
++   (define good "(define (_ccstatus-f x) x)")
++   (define bad "(c-declare \"#error this must not compile\")")
++
++   (test-equal 0 (compile good "-o" "_ccstatus.o1"))
++   (test-assert (not (= 0 (compile bad "-o" "_ccstatus.o1"))))
++   (test-assert (not (= 0 (compile bad "-obj"))))
++   (test-assert (not (= 0 (compile bad "-exe" "-o" "_ccstatus.exe"))))))
