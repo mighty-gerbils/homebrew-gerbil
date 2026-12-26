@@ -1,0 +1,121 @@
+diff --git a/gambit-patches/README.md b/gambit-patches/README.md
+index 48da7476..257a69f2 100644
+--- a/gambit-patches/README.md
++++ b/gambit-patches/README.md
+@@ -33,6 +33,7 @@ Gambit and the changes we maintain in this fork.
+ | [Split C entries](#split-c-entries) | Give externally reachable GVM labels their own C entry points with `gsc -c-entries` | Gerbil fork only |
+ | [Entry wrappers](#split-c-entries) | Preserve proper tail calls through split and grouped C entries at `-O0` | Gerbil fork only |
+ | [#20](https://git.cons.io/mighty-gerbils/gambit/pulls/20) | Run the host code of an `##inline-host-expression` whose value is not used, on the universal targets | no PR yet |
++| [End of program](#testing-the-end-of-a-program) | [js, python] Force the output of stdout and stderr when a program ends without calling `exit` | no PR yet |
+ 
+ When you add a fix, commit it with its tests, and then add it to this table. When Gambit merges one,
+ write that here too: the next merge of upstream may conflict with our version, and then upstream's
+@@ -128,6 +129,17 @@ runtime for Node, then run `./gambit-patches/test-inline-host-expression.sh`. It
+ `##fx+` is not, and runs the program with node if it is installed.
+ `make ut-js` runs `tests/unit-tests/15-misc/inline_host_expression.scm`.
+ 
++## Testing the end of a program
++
++A program compiled to C runs `##exit-cleanup` after its last module, which
++forces the output of the predefined ports. The universal targets only did
++that in `exit`, so `(display "x")` as a whole program printed nothing.
++They now have the same default `##main` as C.
++
++From the root of a Gambit build, run `make _gambit.js` and then
++`./gambit-patches/test-js-end-of-program.sh`. It needs node. `make ut-js`
++can't check this, because it adds a call to `##exit` to each test.
++
+ ## Testing x87 precision
+ 
+ On x86-64, run `./gambit-patches/test-x87-precision.sh` from the root of a
+diff --git a/gambit-patches/test-js-end-of-program.sh b/gambit-patches/test-js-end-of-program.sh
+new file mode 100755
+index 00000000..1edd3767
+--- /dev/null
++++ b/gambit-patches/test-js-end-of-program.sh
+@@ -0,0 +1,58 @@
++#!/bin/sh
++# Run from the root of a Gambit build, after `make _gambit.js`. A program
++# compiled with -target js must force the output of stdout and stderr when it
++# ends without calling exit, like a program compiled to C.
++# `make ut-js` can't check this: it adds a call to ##exit to each test.
++set -eu
++if ! command -v node > /dev/null; then
++    echo "node not found, skipping the test"
++    exit 0
++fi
++root=$PWD
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT
++cd "$work"
++status=0
++
++# check NAME EXIT-CODE STDOUT STDERR: run the program read from stdin with its
++# output going to files, and then with stdout going to a pipe
++check() {
++    cat > "$1.scm"
++    "$root/gsc/gsc" -:~~bin="$root/bin",~~lib="$root/lib",~~include="$root/include" \
++        -f -target js -exe -o "$1.js" "$1.scm"
++    code=0
++    node "$1.js" > out 2> err < /dev/null || code=$?
++    printf %s "$3" > out.ok
++    printf %s "$4" > err.ok
++    if [ $code != "$2" ] || ! cmp out.ok out || ! cmp err.ok err; then
++        echo "FAILED: $1, exit code $code"
++        status=1
++    fi
++    node "$1.js" 2> /dev/null < /dev/null | cat > out
++    if ! cmp out.ok out; then
++        echo "FAILED: $1, with a pipe"
++        status=1
++    fi
++}
++
++check end 0 "one
++two" "three" <<'SCM'
++(display "one\n")
++(display "two")
++(display "three" (current-error-port))
++SCM
++
++check exit 3 "two" "three" <<'SCM'
++(display "two")
++(display "three" (current-error-port))
++(exit 3)
++SCM
++
++# more than the buffer of a port and of a pipe
++check large 0 "$(printf '%0200000d' 0)END" "" <<'SCM'
++(display (make-string 200000 #\0))
++(display "END")
++SCM
++
++[ $status = 0 ] && echo "end of program tests passed"
++exit $status
+diff --git a/lib/_kernel.scm b/lib/_kernel.scm
+index f0b0a556..b6bba36b 100644
+--- a/lib/_kernel.scm
++++ b/lib/_kernel.scm
+@@ -5130,17 +5130,17 @@ end-of-code
+       (and module-struct
+            (##c-code
+             "___RESULT = ___CAST(___module_struct*,___FOREIGN_PTR_FIELD(___ARG1))->init_mod (___PSPNC);"
+-            module-struct))))
+-
+-  (##main-set!
+-   (lambda ()
+-     (##exit-cleanup))))
++            module-struct)))))
+ 
+  (else
+ 
+   (define-prim (##init-mod module-descr)
+     #f)))
+ 
++(##main-set!
++ (lambda ()
++   (##exit-cleanup)))
++
+ (define ##registered-modules '()) ;; collection of modules registered in the system
+ 
+ (define-prim (##lookup-registered-module module-ref)

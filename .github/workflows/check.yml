@@ -1,0 +1,77 @@
+# Build Gambit for JavaScript and Python with and without the patch, and test it.
+name: check
+on:
+  push:
+    branches: ["check/gambit-js-flush"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: 05c60954211d6cde021e82f5341b6b05a967a8d6
+jobs:
+  gambit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        patch: [without, with]
+    name: ${{ matrix.os }}, ${{ matrix.patch }} the patch
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build
+        run: |
+          git clone --branch gerbil-patches https://git.cons.io/mighty-gerbils/gambit.git "$RUNNER_TEMP/gambit"
+          cd "$RUNNER_TEMP/gambit"
+          git checkout -q "$COMMIT"
+          git apply "$GITHUB_WORKSPACE/patches/js-flush-at-exit.patch"
+          if [ ${{ matrix.patch }} = without ]; then
+              git checkout -q "$COMMIT" -- lib/_kernel.scm
+          fi
+          ./configure --enable-targets=js,python
+          make -j3 bootstrap
+          make bootclean
+          make -j3 core
+          (cd lib && make -j2 _gambit.js _gambit.py)
+      - name: End of a program
+        run: |
+          cd "$RUNNER_TEMP/gambit"
+          code=0
+          ./gambit-patches/test-js-end-of-program.sh || code=$?
+          if [ ${{ matrix.patch }} = with ]; then [ $code = 0 ]; else [ $code != 0 ]; fi
+      - name: End of a program in Python
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/gambit"
+          echo '(display "x")' > "$RUNNER_TEMP/end.scm"
+          gsc/gsc -:~~bin="$PWD/bin",~~lib="$PWD/lib",~~include="$PWD/include" -f -target python -exe -o "$RUNNER_TEMP/end.py" "$RUNNER_TEMP/end.scm"
+          out=$(python3 "$RUNNER_TEMP/end.py")
+          echo "python printed '$out'"
+          [ "$out" = "$([ ${{ matrix.patch }} = without ] || echo x)" ]
+      - name: Other tests of the fork
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$RUNNER_TEMP/gambit"
+          ./gambit-patches/test-inline-host-expression.sh
+      - name: Unit tests for C and JavaScript
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$RUNNER_TEMP/gambit"
+          # a test that never ends fails after a minute
+          node=$(command -v node)
+          mkdir -p "$RUNNER_TEMP/shim"
+          printf '#!/usr/bin/env perl\nalarm 60; exec "%s", @ARGV;\n' "$node" > "$RUNNER_TEMP/shim/node"
+          chmod +x "$RUNNER_TEMP/shim/node"
+          export PATH="$RUNNER_TEMP/shim:$PATH"
+          for target in C js; do
+              make -C tests ut-$target < /dev/null > ut-$target.log 2>&1 || true
+              echo "== $target"
+              tail -c 300 ut-$target.log
+              grep -a '^\*\*\* FAILED' ut-$target.log | sort || true
+          done
