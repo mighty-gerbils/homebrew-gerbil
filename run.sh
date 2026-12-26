@@ -25,7 +25,16 @@ build() {
     --disable-multiple-threaded-vms "$@" > "$here/logs/configure-$name.log" 2>&1 || return 1
   if [ "${UNDEF_CLOCK:-}" ]; then echo "#undef HAVE_CLOCK_GETTIME" >> include/config.h; fi
   make clean > /dev/null 2>&1
-  make -j"$jobs" core > "$here/logs/build-$name.log" 2>&1 || { tail -40 "$here/logs/build-$name.log"; return 1; }
+  if [ $name = changed ]; then
+    # The C files of the repository are older than the Scheme files. Without this, make core
+    # uses them as they are. The same steps as in Gerbil's build.sh.
+    regs=; if [ $tree = fork ]; then regs=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1; fi
+    for i in 1 2; do
+      make -j"$jobs" RC=: bootstrap $regs > "$here/logs/bootstrap$i.log" 2>&1 || { tail -40 "$here/logs/bootstrap$i.log"; return 1; }
+      make -j"$jobs" RC=: bootclean $regs > /dev/null 2>&1 || return 1
+    done
+  fi
+  make -j"$jobs" RC=: core > "$here/logs/build-$name.log" 2>&1 || { tail -40 "$here/logs/build-$name.log"; return 1; }
   grep -i -A3 'os_io\.c.*warning' "$here/logs/build-$name.log" | head -40
   return 0
 }
