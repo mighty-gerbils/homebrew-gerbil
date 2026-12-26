@@ -1,0 +1,104 @@
+# Prove gerbil#1770 (branch gambit-seed-c on git.cons.io): in one tree, build
+# Gerbil with an older Gambit pin, move to v0.19.1-staging (pins 05c6095) and
+# build without the fix, then build the fix.
+name: check
+on:
+  push:
+    branches: ["check/gambit-seed-c"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  FIX: 6491d946dc9ff6464fab8b9bac96fc2565c605d1
+  STAGING: 8961fd2bf50253d683149d44c6561dcd2a0a6925
+jobs:
+  seed:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # last commit pinning Gambit e566b3d
+          - from: d43ac6c25
+            pin: e566b3d
+          # last commit pinning Gambit 7e8280b
+          - from: 79ed1d8bd
+            pin: 7e8280b
+    name: from Gambit ${{ matrix.pin }}
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - name: Tools and clone
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps time zlib1g-dev
+          git --version
+          git clone https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git fetch origin gambit-seed-c
+          git cat-file -e "$FIX" && git cat-file -e "$STAGING"
+      - name: "A: build ${{ matrix.from }} (Gambit ${{ matrix.pin }})"
+        working-directory: /var/tmp/gerbil
+        run: |
+          git checkout -q ${{ matrix.from }}
+          git submodule update --init
+          git ls-tree HEAD src/gambit
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j4 boot
+          git -C src/gambit rev-parse HEAD
+          echo "A skip-worktree: $(git -C src/gambit ls-files -v | grep -c '^S')"
+      - name: "A2 (control): rebuild Gambit at the same commit, no pin move"
+        id: a2
+        continue-on-error: true
+        working-directory: /var/tmp/gerbil
+        run: |
+          echo "A2 skip-worktree: $(git -C src/gambit ls-files -v | grep -c '^S')"
+          code=0
+          make -j4 boot > /var/tmp/a2.log 2>&1 || code=$?
+          echo "A2 make exit: $code"
+          grep -n -a -i -E 'segmentation|setup_module_fixup|signal 11|core dumped|Error [0-9]|build failed' /var/tmp/a2.log | head -40 || true
+          tail -30 /var/tmp/a2.log
+          exit $code
+      - name: "B: build v0.19.1-staging without the fix (expect a crash)"
+        id: b
+        continue-on-error: true
+        working-directory: /var/tmp/gerbil
+        run: |
+          git checkout -q -f "$STAGING"
+          git submodule update
+          git -C src/gambit rev-parse HEAD
+          echo "B skip-worktree before build: $(git -C src/gambit ls-files -v | grep -c '^S')"
+          # how far the C on disk is from the C committed at the new pin
+          idx=$(mktemp)
+          cp "$(git -C src/gambit rev-parse --path-format=absolute --git-path index)" "$idx"
+          (cd src/gambit &&
+            GIT_INDEX_FILE=$idx git ls-files -z -- 'gsc/_*.c' 'gsi/_*.c' 'lib/_*.c' |
+              GIT_INDEX_FILE=$idx xargs -0 git update-index --no-skip-worktree -- &&
+            GIT_INDEX_FILE=$idx git diff --stat -- 'gsc/_*.c' 'gsi/_*.c' 'lib/_*.c' | tail -5)
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          git -C src/gambit rev-parse HEAD
+          echo "B skip-worktree after configure: $(git -C src/gambit ls-files -v | grep -c '^S')"
+          code=0
+          make -j4 > /var/tmp/b.log 2>&1 || code=$?
+          echo "B make exit: $code"
+          grep -n -a -i -E 'segmentation|setup_module_fixup|signal 11|core dumped|Error [0-9]|build failed' /var/tmp/b.log | head -40 || true
+          tail -60 /var/tmp/b.log
+          exit $code
+      - name: "B outcome"
+        run: echo "A2 outcome=${{ steps.a2.outcome }} B outcome=${{ steps.b.outcome }}"
+      - name: "C: build gambit-seed-c (the fix) in the same tree"
+        working-directory: /var/tmp/gerbil
+        run: |
+          git checkout -q -f "$FIX"
+          git submodule update
+          git -C src/gambit rev-parse HEAD
+          echo "C skip-worktree before build: $(git -C src/gambit ls-files -v | grep -c '^S')"
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j4
+          echo "C skip-worktree after build: $(git -C src/gambit ls-files -v | grep -c '^S')"
+          ./build/bin/gxi -e '(displayln (gerbil-version-string))' || true
