@@ -12,7 +12,8 @@ function T([string]$name, [string]$want, [scriptblock]$run) {
   if ($lines.Count -gt 40) { $lines = $lines[0..19] + '...' + $lines[-10..-1] }
   $lines | ForEach-Object { "        $_" }
 }
-$dir = "$env:RUNNER_TEMP\a user\t$([guid]::NewGuid().ToString('N').Substring(0,6))"
+# On C:, which has short names; the drive of the runner has none
+$dir = "C:\a user\t$([guid]::NewGuid().ToString('N').Substring(0,6))"
 New-Item -ItemType Directory $dir | Out-Null; Set-Location $dir
 "PATH=$env:PATH"; "gcc: $((Get-Command gcc -ErrorAction SilentlyContinue).Source)"
 # Scripts, because Windows PowerShell and pwsh quote arguments in different ways
@@ -41,7 +42,7 @@ T "gxi returns the exit status" "" { gxi -e "(exit 3)"; if ($LASTEXITCODE -eq 3)
 (printf "format %05d %s\n" 42 (iota 3))
 '@)
 T "gxi uses :std" "format 00042 (0 1 2)" { gxi std.ss }
-T "gxrun runs a script" "(2 4 6)" { gxrun a.ss }
+T "gxrun shows its help" "run a compiled Gerbil module" { gxrun --help }
 T "the REPL has :std/interactive" "42" { "(import :std/interactive) (* 6 7)" | gxi }
 T "gxc shows its help" "compile an executable" { gxc -h }
 if ($Gcc) {
@@ -49,7 +50,7 @@ if ($Gcc) {
   T "gxc compiles a module" "" { gxc -d lib hello.ss }
   Get-ChildItem -Recurse lib | ForEach-Object { "        $($_.FullName.Substring($dir.Length)) $($_.Length)" }
   T "gxi loads the compiled module" "ten: 3628800" { gxi use.ss }
-  T "the module is native code" ".o1" { gxi -e "(import :demo/hello)" -e "(displayln (hash-get __modules ""demo/hello""))" }
+  T "gxrun runs the compiled module" "hello (a b c)" { gxrun demo/hello a "b c" }
   # The names of these files are like the short names that Windows gives
   [IO.File]::WriteAllText("$dir\shapesandmore.ss", '(export #t) (defstruct other (a)) (begin-syntax (def (g x) x)) (defsyntax (m2 stx) (syntax-case stx () ((_ x) (g #''x))))')
   [IO.File]::WriteAllText("$dir\shapes.ss", '(export #t) (defstruct point (x y)) (def (sum (p : point)) (+ p.x p.y)) (begin-syntax (def (twice x) [#''begin x x])) (defsyntax (do-twice stx) (syntax-case stx () ((_ x) (twice #''x))))')
@@ -58,6 +59,8 @@ if ($Gcc) {
   T "gxc compiles them again" "" { gxc -d lib shapesandmore.ss shapes.ss }
   cmd /c "dir /x lib\demo" | ForEach-Object { "        $_" }
   T "gxi uses them" "again again 75" { gxi use2.ss }
+  [IO.File]::WriteAllText("$dir\native.ss", '(import :demo/shapesandmore :demo/shapes) (def files (map cdr (filter (lambda (m) (string-prefix? "demo/" (car m))) (list-modules)))) (displayln files) (displayln (if (and (pair? files) (andmap (lambda (f) (string-prefix? ".o" (path-extension f))) files)) "all native" "NOT NATIVE"))')
+  T "and they are native code" "all native" { gxi native.ss }
   [IO.File]::WriteAllText("$dir\bad.ss", '(import :std/ffi) (C-ffi-macrology) (C-include "<no-such-file.h>")')
   T "gxc fails when the C compiler does" "no-such-file" { gxc -d lib bad.ss; $global:LASTEXITCODE = [int]($LASTEXITCODE -eq 0) }
   [IO.File]::WriteAllText("$dir\prog.ss", '(import :std/format :std/encoding/json) (export main) (def (main . args) (printf "%s %05d\n" (json->string [1 2 args]) 42))')
