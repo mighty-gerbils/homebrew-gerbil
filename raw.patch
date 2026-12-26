@@ -848,10 +848,10 @@ index f9631ee8..29855365 100644
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
-index 00000000..bd98431b
+index 00000000..9b41e382
 --- /dev/null
 +++ b/tests/raw-devices.scm
-@@ -0,0 +1,859 @@
+@@ -0,0 +1,851 @@
 +;;; Waiting for input and output on raw devices, which are opened from
 +;;; a file descriptor.  The program does the I/O itself.
 +
@@ -1137,21 +1137,14 @@ index 00000000..bd98431b
 +  return fd;
 +}
 +
-+static int bind_socket ()
++static int listen_socket ()
 +{
 +  struct sockaddr_in addr;
 +  int fd = new_socket ();
 +  local_address (&addr, 0);
 +  if (fd < 0 ||
-+      bind (SOCK_FROM_FD(fd), (struct sockaddr*)&addr, sizeof (addr)) != 0)
-+    return -1;
-+  return fd;
-+}
-+
-+static int listen_socket ()
-+{
-+  int fd = bind_socket ();
-+  if (fd < 0 || listen (SOCK_FROM_FD(fd), 128) != 0)
++      bind (SOCK_FROM_FD(fd), (struct sockaddr*)&addr, sizeof (addr)) != 0 ||
++      listen (SOCK_FROM_FD(fd), 128) != 0)
 +    return -1;
 +  return fd;
 +}
@@ -1222,7 +1215,6 @@ index 00000000..bd98431b
 +(define open-console  (c-lambda () int "open_console"))
 +(define type-key      (c-lambda (int int bool) void "type_key"))
 +(define new-socket    (c-lambda () int "new_socket"))
-+(define bind-socket   (c-lambda () int "bind_socket"))
 +(define listen-socket (c-lambda () int "listen_socket"))
 +(define accept-socket (c-lambda (int) int "accept_socket"))
 +(define socket-port   (c-lambda (int) int "socket_port"))
@@ -1616,19 +1608,19 @@ index 00000000..bd98431b
 +
 +(println "refused connection")
 +
-+;; Nothing listens on the port, and it stays in use so that nothing else
-+;; can get it.
++;; Nothing listens on the port anymore.  The socket must be closed, because
++;; macOS doesn't answer for a port that is only bound.
 +
-+(let* ((bound-fd (bind-socket))
-+       (bound (open-raw bound-fd in))
++(let* ((lfd (listen-socket))
++       (port (socket-port lfd))
 +       (fd (new-socket))
 +       (s (open-raw fd inout)))
-+  (connect-socket fd (socket-port bound-fd))
++  (close-port (open-raw lfd in))
++  (connect-socket fd port)
 +  (let ((err (connect-waiting s)))
 +    (check (string-append "refused connection: " (object->string err))
 +           (and err (not (= err 0)))))
-+  (close-port s)
-+  (close-port bound))
++  (close-port s))
 +
 +(println "many sockets")
 +
