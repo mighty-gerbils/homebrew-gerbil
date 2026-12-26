@@ -1,99 +1,70 @@
-# Build Gerbil with target js and the patches, and test what gxc makes of modules for js.
+# Build packed-exe of https://git.cons.io/mighty-gerbils/gerbil with the patches,
+# test std/make and gxc, and measure packed against ordinary executables.
 name: check
 on:
   push:
-    branches: ["check/gxc-js-modules"]
+    branches: ["check/packed-exe-review"]
 permissions:
   contents: read
 defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  COMMIT: 1f83fa7a29dd2ebcb30804db9078238a589fed1b
+  COMMIT: 8cfb25a2507351f1bd49525c88f99af3ac18ba4c
   GERBIL_BUILD_CORES: 3
 jobs:
-  gxc:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            container: ubuntu:26.04
-          - os: macos-15
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    container: ${{ matrix.container }}
+  packed:
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:26.04
+      options: --init
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
-      - name: Packages for Linux
-        if: runner.os == 'Linux'
+      - name: Packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates file gcc g++ git libc6-dev \
-            libsqlite3-dev libssl-dev make nodejs pkg-config procps zlib1g-dev
-      - name: Packages for macOS
-        if: runner.os == 'macOS'
-        run: |
-          brew list pkgconf || brew install pkgconf
-          brew list openssl@3 || brew install openssl@3
-          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig" >> "$GITHUB_ENV"
+          apt-get install -y --no-install-recommends bc binutils ca-certificates file gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps time zlib1g-dev
       - name: Source
         run: |
           top=$PWD
-          git clone --branch gxc-js-exe https://git.cons.io/mighty-gerbils/gerbil.git "$HOME/gerbil"
+          git clone --branch packed-exe https://git.cons.io/mighty-gerbils/gerbil.git "$HOME/gerbil"
           cd "$HOME/gerbil"
           git checkout -q "$COMMIT"
           for patch in "$top"/patches/*.patch; do git apply "$patch"; done
           git diff --stat
-          node --version
+          mkdir -p "$top/logs"
       - name: Build
         run: |
           cd "$HOME/gerbil"
-          ./configure --prefix="$HOME/prefix" --enable-march= --enable-targets=js
-          make
-      - name: gxc-test
+          ./configure --prefix="$HOME/prefix" --enable-march= 2>&1 | tee "$GITHUB_WORKSPACE/logs/configure.log"
+          /usr/bin/time -v make -j3 > "$GITHUB_WORKSPACE/logs/build.log" 2>&1 || { tail -200 "$GITHUB_WORKSPACE/logs/build.log"; exit 1; }
+          tail -40 "$GITHUB_WORKSPACE/logs/build.log"
+      - name: std/make tests
         if: ${{ !cancelled() }}
         run: |
           cd "$HOME/gerbil"
-          ./build.sh test -r '^gxc-test$' gerbil/test/gxc-test.ss
-      - name: All of gxc-test.ss
+          ./build.sh test std/make/... std/make-test.ss 2>&1 | tee "$GITHUB_WORKSPACE/logs/test-std-make.log"
+      - name: gxc tests
         if: ${{ !cancelled() }}
         run: |
           cd "$HOME/gerbil"
-          ./build.sh test gerbil/test/gxc-test.ss
-      - name: compiler-test and make-test
+          ./build.sh test gerbil/test/gxc-test.ss 2>&1 | tee "$GITHUB_WORKSPACE/logs/test-gxc.log"
+      - name: Measure packed against ordinary, 8 workers
         if: ${{ !cancelled() }}
         run: |
-          cd "$HOME/gerbil"
-          ./build.sh test gerbil/test/compiler-test.ss
-          ./build.sh test std/make-test.ss
-      - name: A module and a program for each target
+          nproc; free -m
+          sh measure/measure.sh "$HOME/gerbil" 8 2>&1 | tee "$GITHUB_WORKSPACE/logs/measure.log"
+      - name: Results
         if: ${{ !cancelled() }}
         run: |
-          mkdir "$HOME/try"
-          cd "$HOME/try"
-          cat > lib.ss <<'EOF'
-          (export #t)
-          (begin-syntax (def (twice x) (* 2 x)))
-          (defsyntax (double stx)
-            (syntax-case stx () ((_ n) (twice (stx-e #'n)))))
-          (defstruct Point (x y))
-          (def (norm p) (+ (Point-x p) (Point-y p)))
-          EOF
-          cat > hello.ss <<'EOF'
-          (import ./lib :std/format)
-          (export main)
-          (def (main . args) (displayln (format "%d %d %s" (double 21) (norm (Point 1 2)) args)))
-          EOF
-          for target in js C; do
-              GERBIL_LOADPATH= "$HOME/gerbil/run.sh" sh -c '
-                export GERBIL_LOADPATH="$PWD/$1:$GERBIL_LOADPATH"
-                gxc -target $1 -d $1 lib.ss
-                gxc -target $1 -d $1 -exe -o hello-$1 hello.ss' sh $target
-              find $target -type f | sort
-              [ "$(./hello-$target a)" = '42 3 ("a")' ] || { ./hello-$target a; exit 1; }
-          done
-          file hello-js hello-C C/*.o1
-          [ -z "$(find js -name '*.o[0-9]*')" ]
-          [ -n "$(find C -name '*.o[0-9]*')" ]
+          grep -E 'size:|startup:|PSS total|throughput:' logs/measure.log || :
+          grep -iE 'passed|failed|FAILURE|ERROR' logs/test-*.log | tail -60 || :
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: packed-exe-logs
+          path: |
+            logs/
+            measure/out/bench-*

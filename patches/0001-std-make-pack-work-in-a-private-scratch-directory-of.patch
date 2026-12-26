@@ -1,0 +1,93 @@
+From 527f929be3896a31958f580cb5d9d5d3815076bf Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Fri, 25 Dec 2026 23:36:29 -0700
+Subject: [PATCH 1/2] std/make/pack: work in a private scratch directory of its
+ own
+
+pack-executable used <output>.pack and removed it recursively afterwards,
+even when it already existed. It now creates a new directory next to the
+output, <output>.pack-<random hex>, with mode 0700, trying another name
+when one is taken, and removes only that directory.
+
+A test checks that an existing <output>.pack and its contents survive.
+---
+ src/std/make/pack-test.ss | 14 +++++++++++++-
+ src/std/make/pack.md      |  4 ++++
+ src/std/make/pack.ss      | 14 ++++++++++++--
+ 3 files changed, 29 insertions(+), 3 deletions(-)
+
+diff --git a/src/std/make/pack-test.ss b/src/std/make/pack-test.ss
+index 7a9b4c011..76e8d9a9a 100644
+--- a/src/std/make/pack-test.ss
++++ b/src/std/make/pack-test.ss
+@@ -70,4 +70,16 @@
+             (check (directory-files directory) => ["sh"])
+             ;; in place, and packed twice
+             (pack-executable packed packed)
+-            (check (run packed "-c" "echo again") => ["again\n" 0])))))))
++            (check (run packed "-c" "echo again") => ["again\n" 0]))))
++      (test-case "packing leaves the files next to the output alone"
++        (call-with-temporary-directory "gerbil-pack-test-"
++          (lambda (directory)
++            (def packed (path-expand "sh" directory))
++            (def mine (path-expand "sh.pack" directory))
++            (create-directory mine)
++            (write-file-string (path-expand "keep" mine) "mine")
++            (pack-executable "/bin/sh" packed)
++            (check (run packed "-c" "echo packed") => ["packed\n" 0])
++            (check (list-sort string<? (directory-files directory)) => ["sh" "sh.pack"])
++            (check (directory-files mine) => ["keep"])
++            (check (read-file-string (path-expand "keep" mine)) => "mine")))))))
+diff --git a/src/std/make/pack.md b/src/std/make/pack.md
+index 7a2d2bcc5..ad6db1691 100644
+--- a/src/std/make/pack.md
++++ b/src/std/make/pack.md
+@@ -75,6 +75,10 @@ Writes the executable file *input* as a packed one to *output*, which may be
+ the same path. With *static?*, the unpacker is linked statically. The
+ program may be any Linux executable, but a script can't be packed.
+ 
++The work is done in a new private directory next to *output*, named
++*output*`.pack-` and a random suffix; only that directory is removed
++afterwards.
++
+ ::: tip Examples:
+ ```scheme
+ (pack-executable "tally" "tally-packed" static?: #t)
+diff --git a/src/std/make/pack.ss b/src/std/make/pack.ss
+index 736075e1e..81fa7673d 100644
+--- a/src/std/make/pack.ss
++++ b/src/std/make/pack.ss
+@@ -338,11 +338,10 @@
+ ;; With static?, the unpacker needs no shared libraries.
+ (def (pack-executable (input : :string) (output : :string) static?: (static? : :boolean := #f))
+   => :void
+-  (def directory (string-append output ".pack"))
++  (def directory (create-scratch-directory output))
+   (def data (path-expand "program" directory))
+   (def source (path-expand "unpack.c" directory))
+   (def result (path-expand "result" directory))
+-  (create-directory* directory)
+   (unwind-protect
+     (begin
+       (write-file-u8vector data (compress-u8vector (read-file-u8vector input)))
+@@ -353,6 +352,17 @@
+       (rename-file result output #t))
+     (delete-file-or-directory directory #t)))
+ 
++;; A new directory next to output, only for this invocation: what is already there stays.
++;; Another name is tried when one is taken.
++(def (create-scratch-directory (output : :string))
++  => :string
++  (let loop ()
++    (let (directory (string-append output ".pack-" (number->string (random-integer (expt 2 48)) 16)))
++      (if (with-catch (lambda (e) (if (file-exists? directory #f) #f (raise e)))
++                      (lambda () (create-directory [path: directory permissions: #o700]) #t))
++        directory
++        (loop)))))
++
+ (def (run-compiler arguments)
+   (let* ((process (open-process [path: (getenv "GERBIL_GCC" "gcc") arguments: arguments stdout-redirection: #f]))
+          (status (process-status process)))
+-- 
+2.56.1
+

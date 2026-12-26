@@ -1,0 +1,153 @@
+From 3f78b7bd7898aa9591cb40e926f2c909bf2b8ee4 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Fri, 25 Dec 2026 23:36:29 -0700
+Subject: [PATCH 2/2] Honor GERBIL_PACKED_EXECUTABLE only in packed executables
+
+Every Gerbil program took its executable path from GERBIL_PACKED_EXECUTABLE
+and cleared it. The unpacker now names its file in memory gerbil-packed,
+and the runtime uses the variable, and clears it, only when /proc/self/exe
+is that file (/memfd:gerbil-packed (deleted) after fexecve). Other
+programs ignore the variable and pass it on unchanged.
+
+The gxc test builds an ordinary executable next to the packed one and
+checks both with and without the variable set.
+---
+ src/gerbil/runtime/init.ss               | 12 +++++++++---
+ src/gerbil/test/gxc-test.ss              | 13 +++++++++++--
+ src/gerbil/test/test-build-packed-exe.ss |  3 ++-
+ src/gerbil/test/test-ordinary-program.ss |  7 +++++++
+ src/gerbil/test/test-packed-program.ss   |  7 ++++---
+ src/std/make/pack.md                     |  4 +++-
+ src/std/make/unpack.c                    |  7 ++++---
+ 7 files changed, 40 insertions(+), 13 deletions(-)
+ create mode 100644 src/gerbil/test/test-ordinary-program.ss
+
+diff --git a/src/gerbil/runtime/init.ss b/src/gerbil/runtime/init.ss
+index 25a789e2a..1bbe80be6 100644
+--- a/src/gerbil/runtime/init.ss
++++ b/src/gerbil/runtime/init.ss
+@@ -54,11 +54,17 @@ namespace: #f
+         (hash-put! __modules (string-append mod "~0") 'builtin))
+       builtin-modules)
+ 
+-    ;; a packed executable runs from memory: it was told which file it came from
++    ;; a packed executable runs from a file in memory that its unpacker named,
++    ;; and was told which file it came from; other programs leave that alone
+     (let (path (getenv "GERBIL_PACKED_EXECUTABLE" #f))
+       (when path
+-        (##global-var-set! (##make-global-var '##os-executable-path) (lambda () path))
+-        (setenv "GERBIL_PACKED_EXECUTABLE")))
++        (let ((self (##os-executable-path))
++              (memfd "/memfd:gerbil-packed"))
++          (when (and (string? self)
++                     (fx>= (string-length self) (string-length memfd))
++                     (string=? (substring self 0 (string-length memfd)) memfd))
++            (##global-var-set! (##make-global-var '##os-executable-path) (lambda () path))
++            (setenv "GERBIL_PACKED_EXECUTABLE")))))
+ 
+     ;; set the interrupt-handler
+     (current-user-interrupt-handler __interrupt-handler)
+diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
+index fc3f5202e..fbd4fe1a3 100644
+--- a/src/gerbil/test/gxc-test.ss
++++ b/src/gerbil/test/gxc-test.ss
+@@ -913,8 +913,17 @@
+         (delete-file-or-directory gerbil-path #t))
+       (create-directory* gerbil-path)
+       (check (invoke (path-expand "test-build-packed-exe.ss" this-directory) []) => 0)
+-      (let (program (path-expand "bin/test-packed-program" gerbil-path))
+-        (check (execute program) => (path-normalize program))))
++      (let ((packed (path-expand "bin/test-packed-program" gerbil-path))
++            (ordinary (path-expand "bin/test-ordinary-program" gerbil-path)))
++        (check (execute packed) => (string-append (path-normalize packed) " unset"))
++        (check (execute ordinary) => (string-append (path-normalize ordinary) " unset"))
++        ;; only a packed executable takes its path from the variable, and clears it
++        (setenv "GERBIL_PACKED_EXECUTABLE" "/nowhere")
++        (unwind-protect
++          (begin
++            (check (execute packed) => (string-append (path-normalize packed) " unset"))
++            (check (execute ordinary) => (string-append (path-normalize ordinary) " /nowhere")))
++          (setenv "GERBIL_PACKED_EXECUTABLE"))))
+ 
+     (test-case "build optimized executable"
+       (when (file-exists? gerbil-path)
+diff --git a/src/gerbil/test/test-build-packed-exe.ss b/src/gerbil/test/test-build-packed-exe.ss
+index 131b51eef..26b4900b6 100755
+--- a/src/gerbil/test/test-build-packed-exe.ss
++++ b/src/gerbil/test/test-build-packed-exe.ss
+@@ -2,4 +2,5 @@
+ (import :std/build-script)
+ (defbuild-script
+   '("test-lib"
+-    (exe: "test-packed-program" packed: #t)))
++    (exe: "test-packed-program" packed: #t)
++    (exe: "test-ordinary-program")))
+diff --git a/src/gerbil/test/test-ordinary-program.ss b/src/gerbil/test/test-ordinary-program.ss
+new file mode 100644
+index 000000000..898a1b0f1
+--- /dev/null
++++ b/src/gerbil/test/test-ordinary-program.ss
+@@ -0,0 +1,7 @@
++;;; © Gerbil contributors
++;;; An ordinary executable ignores GERBIL_PACKED_EXECUTABLE: it reports its own file.
++(export main)
++(def (main . args)
++  (display (executable-path))
++  (display " ")
++  (display (getenv "GERBIL_PACKED_EXECUTABLE" "unset")))
+diff --git a/src/gerbil/test/test-packed-program.ss b/src/gerbil/test/test-packed-program.ss
+index b64a5cf37..e220b52d7 100644
+--- a/src/gerbil/test/test-packed-program.ss
++++ b/src/gerbil/test/test-packed-program.ss
+@@ -1,6 +1,7 @@
+ ;;; A packed executable runs from memory, but knows its file, and doesn't pass that on.
++;;; test-ordinary-program.ss prints the same, but is not packed.
+ (export main)
+ (def (main . args)
+-  (display (if (getenv "GERBIL_PACKED_EXECUTABLE" #f)
+-             "GERBIL_PACKED_EXECUTABLE is still set"
+-             (executable-path))))
++  (display (executable-path))
++  (display " ")
++  (display (getenv "GERBIL_PACKED_EXECUTABLE" "unset")))
+diff --git a/src/std/make/pack.md b/src/std/make/pack.md
+index ad6db1691..4f6519646 100644
+--- a/src/std/make/pack.md
++++ b/src/std/make/pack.md
+@@ -31,7 +31,9 @@ needs no libraries.
+   25 MB, and the memory isn't shared between processes that run the same file.
+ - The program is linked without symbols.
+ - `/proc/self/exe` leads to the file in memory. `(executable-path)` gives the
+-  path of the packed executable.
++  path of the packed executable: the unpacker passes it in the environment
++  variable `GERBIL_PACKED_EXECUTABLE`, which the runtime takes and removes only
++  when it runs from the unpacker's file in memory. Other programs ignore it.
+ - A system that forbids executing files in memory (`vm.memfd_noexec=2`)
+   can't run it.
+ 
+diff --git a/src/std/make/unpack.c b/src/std/make/unpack.c
+index cf732b1d0..c55c925e6 100644
+--- a/src/std/make/unpack.c
++++ b/src/std/make/unpack.c
+@@ -138,14 +138,15 @@ int main(int argc, char **argv) {
+   uint32_t size = unpacked_size();
+ 
+   /* The program runs from a file in memory, so /proc/self/exe no longer leads
+-   * to this one. The Gerbil runtime takes its executable-path from here. */
++   * to this one. The Gerbil runtime takes its executable-path from here, but
++   * only when it runs from a file in memory with the name given below. */
+   static char path[65536];
+   ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
+   if (n > 0) setenv("GERBIL_PACKED_EXECUTABLE", path, 1);
+ 
+   /* MFD_EXEC: Linux 6.3 can be told to refuse a file without it, and older ones refuse the flag. */
+-  int fd = memfd_create("packed", MFD_CLOEXEC | 0x0010U);
+-  if (fd < 0 && errno == EINVAL) fd = memfd_create("packed", MFD_CLOEXEC);
++  int fd = memfd_create("gerbil-packed", MFD_CLOEXEC | 0x0010U);
++  if (fd < 0 && errno == EINVAL) fd = memfd_create("gerbil-packed", MFD_CLOEXEC);
+   if (fd < 0) return fail(name, "memfd_create");
+   if (ftruncate(fd, size)) return fail(name, "ftruncate");
+   uint8_t *out = mmap(0, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, fd, 0);
+-- 
+2.56.1
+
