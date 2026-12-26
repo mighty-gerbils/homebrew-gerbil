@@ -1,0 +1,43 @@
+# Try a fix of gerbil-loader for the paths of Windows with the published gerbil-scheme.
+# loader is src/gerbil/js/gerbil-loader of https://git.cons.io/mighty-gerbils/gerbil and
+# npm-check.mjs is from its dist/windows; GitHub only runs it.
+name: loader-windows
+
+on:
+  push:
+    branches:
+      - "windows/loader"
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            node: 22
+          - os: windows-2025
+            node: 24
+          - os: windows-11-arm
+            node: 24
+          - os: ubuntu-24.04
+            node: 24
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Get pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.4.1 --activate
+      - name: Install the packages, change the loader and use them
+        run: node npm-check.mjs "$env:RUNNER_TEMP/a directory" loader
