@@ -6,7 +6,7 @@
 name: check
 on:
   push:
-    branches: ["check/gambit-seed-record"]
+    branches: ["check/gambit-seed-test-macos"]
 permissions:
   contents: read
 defaults:
@@ -15,131 +15,14 @@ defaults:
 env:
   FIX: 67412aca1cb89a472d34dd56821134c306fcf5e1
 jobs:
-  fresh:
-    name: fresh tree, rebuild, refusals
-    runs-on: ubuntu-24.04
-    container: ubuntu:26.04
-    timeout-minutes: 350
-    env:
-      GERBIL_BUILD_CORES: 4
-    steps:
-      - &tools
-        name: Tools and clone
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
-            libsqlite3-dev libssl-dev make pkg-config procps time zlib1g-dev
-          git --version
-          command -v paste
-          git clone https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
-          cd /var/tmp/gerbil
-          git fetch origin gambit-seed-c
-          git cat-file -e "$FIX"
-          cat > /var/tmp/seedstate.sh <<'EOF'
-          set +x
-          cd /var/tmp/gerbil/src/gambit
-          echo "== seed state: $1"
-          echo "src/gambit/.git: $(cat .git)"
-          r=$(git rev-parse --git-path gerbil-seed-built)
-          echo "record path: $r -> $(realpath -m "$r")"
-          if [ -e "$r" ]; then echo "record lines: $(wc -l < "$r")"; head -3 "$r"; else echo "record: none"; fi
-          echo "skip-worktree seed files: $(git ls-files -t -- 'gsc/_*.c' 'gsi/_*.c' 'lib/_*.c' | grep -c '^S ' || true)"
-          idx=$(mktemp)
-          cp "$(git rev-parse --path-format=absolute --git-path index)" "$idx"
-          GIT_INDEX_FILE=$idx git ls-files -z -- 'gsc/_*.c' 'gsi/_*.c' 'lib/_*.c' |
-            GIT_INDEX_FILE=$idx xargs -0 git update-index --no-skip-worktree --
-          echo "seed files differing from HEAD: $(GIT_INDEX_FILE=$idx git diff --name-only HEAD -- 'gsc/_*.c' 'gsi/_*.c' 'lib/_*.c' | wc -l)"
-          rm -f "$idx"
-          echo "staged: $(git diff --cached --name-only HEAD | tr '\n' ' ')"
-          EOF
-      - name: "1: full build of gambit-seed-c (submodule)"
-        working-directory: /var/tmp/gerbil
-        run: |
-          git checkout -q "$FIX"
-          git submodule update --init
-          ./configure --prefix=/var/tmp/prefix --enable-march=
-          bash /var/tmp/seedstate.sh "before build 1"
-          code=0
-          make -j4 > /var/tmp/b1.log 2>&1 || code=$?
-          echo "build 1 exit: $code"
-          grep -n -a -E "seeding Gambit|bootstrap C|build failed" /var/tmp/b1.log || true
-          tail -20 /var/tmp/b1.log
-          bash /var/tmp/seedstate.sh "after build 1"
-          ./build/bin/gxi -e '(displayln (gerbil-version-string))'
-          exit $code
-      - name: "2: second full build in the same tree (record + restore)"
-        working-directory: /var/tmp/gerbil
-        run: |
-          code=0
-          make -j4 > /var/tmp/b2.log 2>&1 || code=$?
-          echo "build 2 exit: $code"
-          grep -n -a -E "seeding Gambit|bootstrap C|build failed" /var/tmp/b2.log || true
-          tail -20 /var/tmp/b2.log
-          bash /var/tmp/seedstate.sh "after build 2"
-          ./build/bin/gxi -e '(displayln (gerbil-version-string))'
-          test $code -eq 0
-          grep -q -a -F "seeding Gambit's bootstrap from the committed C" /var/tmp/b2.log
-      - name: "3a: hand edit of a skip-worktree seed file stops the build"
-        if: always()
-        working-directory: /var/tmp/gerbil
-        run: |
-          f=gsc/_arm.c
-          git -C src/gambit ls-files -t -- $f
-          echo '/* seed check: hand edit 1 */' >> src/gambit/$f
-          code=0
-          ./build.sh gambit > /var/tmp/e1.log 2>&1 || code=$?
-          echo "exit: $code"
-          cat /var/tmp/e1.log
-          test $code -ne 0
-          grep -a -F "no recorded build of ours wrote" /var/tmp/e1.log
-          grep -a -x -F "  $f" /var/tmp/e1.log
-          tail -1 src/gambit/$f | grep -F 'hand edit 1'
-          git -C src/gambit ls-files -t -- $f
-      - name: "3b: same edit with skip-worktree cleared stops the build"
-        if: always()
-        working-directory: /var/tmp/gerbil
-        run: |
-          f=gsc/_arm.c
-          git -C src/gambit update-index --no-skip-worktree -- $f
-          echo '/* seed check: hand edit 2 */' >> src/gambit/$f
-          git -C src/gambit ls-files -t -- $f
-          git -C src/gambit status --short -- $f
-          code=0
-          ./build.sh gambit > /var/tmp/e2.log 2>&1 || code=$?
-          echo "exit: $code"
-          cat /var/tmp/e2.log
-          test $code -ne 0
-          grep -a -F "no recorded build of ours wrote" /var/tmp/e2.log
-          grep -a -x -F "  $f" /var/tmp/e2.log
-          tail -2 src/gambit/$f
-          tail -1 src/gambit/$f | grep -F 'hand edit 2'
-          git -C src/gambit status --short -- $f | grep -q .
-      - name: "3c: staged edit stops the build"
-        if: always()
-        working-directory: /var/tmp/gerbil
-        run: |
-          f=gsc/_arm.c
-          git -C src/gambit add -- $f
-          git -C src/gambit status --short -- $f
-          code=0
-          ./build.sh gambit > /var/tmp/e3.log 2>&1 || code=$?
-          echo "exit: $code"
-          cat /var/tmp/e3.log
-          test $code -ne 0
-          grep -a -F "staged changes" /var/tmp/e3.log
-          grep -a -x -F "  $f" /var/tmp/e3.log
-          git -C src/gambit diff --cached --name-only HEAD | grep -x -F $f
-          tail -1 src/gambit/$f | grep -F 'hand edit 2'
-          bash /var/tmp/seedstate.sh "after refusals"
-
   seed-test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [macos-15, macos-15-intel, macos-14]
     name: build-seed-test.sh on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: build-seed-test.sh
         run: |
@@ -153,74 +36,3 @@ jobs:
           echo "== bash"; bash src/build-seed-test.sh
           if command -v dash; then echo "== dash"; dash src/build-seed-test.sh; fi
 
-  stale:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # last commit pinning Gambit e566b3d
-          - from: d43ac6c25
-            pin: e566b3d
-          # last commit pinning Gambit 7e8280b
-          - from: 79ed1d8bd
-            pin: 7e8280b
-    name: from Gambit ${{ matrix.pin }} to gambit-seed-c
-    runs-on: ubuntu-24.04
-    container: ubuntu:26.04
-    timeout-minutes: 350
-    env:
-      GERBIL_BUILD_CORES: 4
-    steps:
-      - *tools
-      - name: "A: boot ${{ matrix.from }} (Gambit ${{ matrix.pin }}), no record"
-        working-directory: /var/tmp/gerbil
-        run: |
-          git checkout -q ${{ matrix.from }}
-          git submodule update --init
-          ./configure --prefix=/var/tmp/prefix --enable-march=
-          make -j4 boot > /var/tmp/a.log 2>&1 || { tail -40 /var/tmp/a.log; exit 1; }
-          bash /var/tmp/seedstate.sh "after A"
-      - name: "B: gambit-seed-c in the same tree stops on the stale C"
-        working-directory: /var/tmp/gerbil
-        run: |
-          git checkout -q -f "$FIX"
-          git submodule update
-          bash /var/tmp/seedstate.sh "before B"
-          ./configure --prefix=/var/tmp/prefix --enable-march=
-          code=0
-          make -j4 > /var/tmp/b.log 2>&1 || code=$?
-          echo "B exit: $code"
-          grep -a -v -E '^  (gsc|gsi|lib)/' /var/tmp/b.log | tail -25
-          echo "listed files: $(grep -a -c -E '^  (gsc|gsi|lib)/' /var/tmp/b.log || true)"
-          test $code -ne 0
-          grep -a -F "no recorded build of ours wrote" /var/tmp/b.log
-          if grep -a -F "seeding Gambit" /var/tmp/b.log; then exit 1; fi
-          bash /var/tmp/seedstate.sh "after B (refused)"
-          # the recovery, exactly as printed
-          sed -n 's/^\*\*\* ERROR;   \(git -C src\/gambit .*\)$/\1/p' /var/tmp/b.log > /var/tmp/recover.sh
-          wc -c /var/tmp/recover.sh
-          cut -c1-200 /var/tmp/recover.sh
-          test "$(wc -l < /var/tmp/recover.sh)" -eq 2
-      - name: "B2: run the printed recovery, then the full build"
-        working-directory: /var/tmp/gerbil
-        run: |
-          sh /var/tmp/recover.sh
-          bash /var/tmp/seedstate.sh "after recovery"
-          code=0
-          make -j4 > /var/tmp/b2.log 2>&1 || code=$?
-          echo "B2 exit: $code"
-          grep -n -a -i -E "seeding Gambit|bootstrap C|segmentation|setup_module_fixup|signal 11|core dumped|build failed" /var/tmp/b2.log | head -40 || true
-          tail -20 /var/tmp/b2.log
-          bash /var/tmp/seedstate.sh "after B2"
-          ./build/bin/gxi -e '(displayln (gerbil-version-string))'
-          exit $code
-      - name: "C: boot again (restore from the record)"
-        working-directory: /var/tmp/gerbil
-        run: |
-          code=0
-          make -j4 boot > /var/tmp/c.log 2>&1 || code=$?
-          echo "C exit: $code"
-          grep -n -a -E "seeding Gambit|bootstrap C|build failed" /var/tmp/c.log || true
-          tail -20 /var/tmp/c.log
-          bash /var/tmp/seedstate.sh "after C"
-          exit $code
