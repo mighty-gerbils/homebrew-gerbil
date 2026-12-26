@@ -20,9 +20,10 @@ cat > hello.ss <<'S'
 S
 sed -i 1d hello.ss
 echo '(package: demo)' > gerbil.pkg
-t gxc.exe -V -d lib hello.ss
+t gxc.exe -d lib hello.ss
 find lib -type f | xargs ls -l
 GERBIL_LOADPATH=$(cygpath -m "$PWD/lib") t gxi.exe -e '(import :demo/hello)' -e '(displayln (fact 10))'
-t gxc.exe -V -exe -o hello.exe hello.ss
+t gxc.exe -exe -o hello.exe hello.ss
 t ./hello.exe a "b c"
+objdump -p hello.exe | grep "DLL Name"
 exit $failed

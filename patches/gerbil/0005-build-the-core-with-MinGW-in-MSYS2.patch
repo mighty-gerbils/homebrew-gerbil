@@ -7,18 +7,18 @@ Pass native paths to the programs, use the names with .exe and .bat, and wait fo
 the bootstrap shim. The tools are a small launcher for gerbil.exe instead of symbolic
 links. Gambit finds its files from the place of the program.
 ---
- configure             | 13 ++++++++-
+ configure             | 16 ++++++++++-
  src/build.sh          | 53 +++++++++++++++++++++++++++--------
  src/gerbil/boot-gxi.c | 17 +++++++++++
  src/gerbil/launcher.c | 65 +++++++++++++++++++++++++++++++++++++++++++
- 4 files changed, 135 insertions(+), 13 deletions(-)
+ 4 files changed, 138 insertions(+), 13 deletions(-)
  create mode 100644 src/gerbil/launcher.c
 
 diff --git a/configure b/configure
-index 5c781cbe1..09c831133 100755
+index 5c781cbe1..75134c616 100755
 --- a/configure
 +++ b/configure
-@@ -147,6 +147,17 @@ else
+@@ -147,6 +147,20 @@ else
      readonly rpath_sep="="
  fi
  
@@ -27,6 +27,9 @@ index 5c781cbe1..09c831133 100755
 +case $(uname) in
 +    MINGW*|UCRT*|CLANG*)
 +        gambit_dir="--enable-gambitdir=~~execdir/.."
++        # the DLL of winpthread, which MinGW links by default, isn't a part of Windows
++        LIBS="${LIBS:+$LIBS }-l:libwinpthread.a"
++        export LIBS
 +        ;;
 +    *)
 +        gambit_dir=""
@@ -36,7 +39,7 @@ index 5c781cbe1..09c831133 100755
  case $(uname) in
      OpenBSD)
          gambit_march=""
-@@ -158,7 +169,7 @@ esac
+@@ -158,7 +172,7 @@ esac
  
  gerbil_shared=f
  gambit_tag="${default_gambit_tag}"

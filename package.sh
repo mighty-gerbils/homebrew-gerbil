@@ -1,0 +1,53 @@
+#!/bin/bash
+# Make the zip from a finished build, in MSYS2.
+set -euxo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+version=$(cat "$here/VERSION")
+name=gerbil-$version-windows-x86_64
+out=$here/dist/$name
+rm -rf "$out"; mkdir -p "$out/licenses"
+cp -r gerbil/build/bin gerbil/build/lib gerbil/build/include "$out/"
+rm -rf "$out/lib/.make"
+# the GCC runtime and winpthreads are linked in the programs
+for pkg in gcc libs crt headers winpthreads libwinpthread; do
+  for f in "$MINGW_PREFIX/share/licenses/"*$pkg*; do
+    if [ -e "$f" ]; then mkdir -p "$out/licenses/mingw"; cp -r "$f" "$out/licenses/mingw/"; fi
+  done
+done
+find "$out/bin" -name '*.exe' -exec strip {} +
+cp gerbil/LICENSE-*.txt "$out/licenses/"
+cp gerbil/src/gambit/LICENSE-2.0.txt "$out/licenses/gambit-LICENSE-2.0.txt"
+cp gerbil/src/gambit/LGPL.txt "$out/licenses/gambit-LGPL.txt"
+# The DLLs of MinGW that the programs and modules load, and what those load
+all=$here/logs/dlls.txt; : > "$all"
+todo=$(find "$out" -name '*.exe' -o -name '*.o[0-9]*' -type f)
+while [ -n "$todo" ]; do
+  next=
+  for f in $todo; do
+    objdump -p "$f" 2>/dev/null | sed -n 's/.*DLL Name: //p' | tr -d '\r' | sed "s|\$| ${f#"$out"/}|" >> "$all"
+  done
+  for dll in $(cut -d' ' -f1 "$all" | sort -u); do
+    if [ -e "$MINGW_PREFIX/bin/$dll" ] && [ ! -e "$out/bin/$dll" ]; then
+      cp "$MINGW_PREFIX/bin/$dll" "$out/bin/"
+      next="$next $out/bin/$dll"
+      pkg=$(pacman -Qqo "$MINGW_PREFIX/bin/$dll")
+      mkdir -p "$out/licenses/$pkg"
+      pacman -Ql "$pkg" | sed -n 's/^[^ ]* //p' | grep -i '/licenses/.*[^/]$' | xargs -r -I{} cp {} "$out/licenses/$pkg/"
+      pacman -Q "$pkg" >> "$out/licenses/$pkg/PACKAGE"
+      ls "$out/licenses/$pkg"
+    fi
+  done
+  todo=$next
+done
+cut -d' ' -f1 "$all" | sort | uniq -c | sort -rn
+cat > "$out/README.txt" <<R
+Gerbil $version for Windows, x86-64: an experiment, not a release.
+
+  bin\\gxi.exe      the interpreter
+  bin\\gxc.exe      the compiler; it needs gcc of a MinGW-w64 with UCRT on the PATH
+
+The folder can be anywhere. What works and what is missing: std-modules.txt has the modules
+of the standard library that this build has. There are no sockets, processes or raw devices of :std yet.
+R
+if [ -f logs/std-built.txt ]; then cp logs/std-built.txt "$out/std-modules.txt"; fi
+du -sh "$out" "$out"/*

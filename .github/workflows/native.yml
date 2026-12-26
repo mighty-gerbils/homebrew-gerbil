@@ -12,29 +12,25 @@ permissions:
 
 concurrency:
   group: windows-native
-  cancel-in-progress: false
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: msys2 {0}
 
 jobs:
   core:
-    name: ${{ matrix.msystem }}
-    strategy:
-      fail-fast: false
-      matrix:
-        msystem: [UCRT64, MINGW64]
     runs-on: windows-2025
-    timeout-minutes: 240
-    defaults:
-      run:
-        shell: msys2 {0}
+    timeout-minutes: 180
     steps:
       - run: git config --global core.autocrlf false
         shell: bash
       - uses: actions/checkout@v6
       - uses: msys2/setup-msys2@v2
-        with:
-          msystem: ${{ matrix.msystem }}
+        with: &msys2
+          msystem: UCRT64
           install: git make
-          pacboy: gcc:p pkgconf:p
+          pacboy: gcc:p pkgconf:p openssl:p zlib:p sqlite3:p
       - run: mkdir -p logs && ./fetch.sh 2>&1 | tee logs/fetch.log
         timeout-minutes: 20
 
@@ -48,10 +44,10 @@ jobs:
             gerbil/src/gambit/config.log
             gerbil/src/gambit/include
             gerbil/src/gambit/bin
-          key: gambit-${{ matrix.msystem }}-${{ hashFiles('BASE', 'keys/gambit') }}
+          key: gambit-UCRT64-${{ hashFiles('BASE', 'keys/gambit') }}
       - if: steps.gambit.outputs.cache-hit != 'true'
         run: ./gambit.sh 2>&1 | tee logs/gambit.log
-        timeout-minutes: 120
+        timeout-minutes: 90
       - if: steps.gambit.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
@@ -62,10 +58,10 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: gerbil/bootstrap
-          key: stage0-${{ matrix.msystem }}-${{ hashFiles('BASE', 'keys/*') }}
+          key: stage0-UCRT64-${{ hashFiles('BASE', 'keys/gambit', 'keys/stage0') }}
       - if: steps.stage0.outputs.cache-hit != 'true'
         run: ./stage0.sh 2>&1 | tee logs/stage0.log
-        timeout-minutes: 90
+        timeout-minutes: 60
       - if: steps.stage0.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
@@ -73,22 +69,92 @@ jobs:
           key: ${{ steps.stage0.outputs.cache-primary-key }}
 
       - run: ./stage1.sh 2>&1 | tee logs/stage1.log
-        timeout-minutes: 120
+        timeout-minutes: 60
       - run: ./smoke.sh 2>&1 | tee logs/smoke.log
-        timeout-minutes: 30
+        timeout-minutes: 20
 
       - if: always()
         run: cp gerbil/src/gambit/config.log gerbil/src/gambit/include/config.h logs/ || true
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: logs-${{ matrix.msystem }}
+          name: logs-core
           path: logs
           retention-days: 14
+      # A tar, as the upload of a folder of many files is slow.
+      - run: tar -C gerbil -czf core.tgz build build-env.sh src/gerbil/runtime/version.ss
       - uses: actions/upload-artifact@v6
         with:
-          name: core-${{ matrix.msystem }}
-          path: |
-            gerbil/build
-            gerbil/build-env.sh
+          name: core
+          path: core.tgz
           retention-days: 7
+          compression-level: 0
+
+  # Which modules of std compile? This doesn't fail; the log has the list.
+  survey:
+    needs: core
+    runs-on: windows-2025
+    timeout-minutes: 240
+    steps: &std-setup
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with: *msys2
+      - run: mkdir -p logs && ./fetch.sh 2>&1 | tee logs/fetch.log
+      - uses: actions/download-artifact@v7
+        with:
+          name: core
+      - run: tar -C gerbil -xzf core.tgz
+      - run: ./$GITHUB_JOB.sh 2>&1 | tee logs/$GITHUB_JOB.log
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ github.job }}
+          path: logs
+          retention-days: 14
+      - if: github.job == 'package'
+        uses: actions/upload-artifact@v6
+        with:
+          name: gerbil-windows-x86_64
+          path: dist
+          retention-days: 30
+
+  package:
+    needs: core
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps: *std-setup
+
+  clean:
+    name: clean PC, gcc ${{ matrix.gcc }}
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    strategy:
+      fail-fast: false
+      matrix:
+        gcc: [none, of the image, of MSYS2]
+    steps:
+      - uses: actions/checkout@v6
+      - if: matrix.gcc == 'of MSYS2'
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          pacboy: gcc:p
+      - uses: actions/download-artifact@v7
+        with:
+          name: gerbil-windows-x86_64
+          path: C:\Some Folder
+      - run: |
+          $gcc = switch ('${{ matrix.gcc }}') {
+            'none' { '' }
+            'of the image' { Split-Path (Get-Command gcc).Source }
+            'of MSYS2' { '${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin' }
+          }
+          if ($gcc) { & "$gcc\gcc.exe" --version }
+          ./clean-test.ps1 -Root (Get-ChildItem 'C:\Some Folder' -Directory).FullName -Gcc $gcc

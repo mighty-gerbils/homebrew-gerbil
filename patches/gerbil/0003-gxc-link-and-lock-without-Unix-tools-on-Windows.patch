@@ -7,11 +7,11 @@ MinGW has no libdl, and Gambit needs the libraries of Windows for sockets, users
 timers. There is no flock or /bin/sh, so concurrent builds only share the atomic rename.
 ---
  src/build/build-bach.ss       |  2 ++
- src/gerbil/compiler/driver.ss | 60 +++++++++++++++++++++++------------
- 2 files changed, 42 insertions(+), 20 deletions(-)
+ src/gerbil/compiler/driver.ss | 62 ++++++++++++++++++++++++-----------
+ 2 files changed, 44 insertions(+), 20 deletions(-)
 
 diff --git a/src/build/build-bach.ss b/src/build/build-bach.ss
-index 120e95d2f..3cfe57a28 100644
+index 120e95d2f..9c6e6c642 100644
 --- a/src/build/build-bach.ss
 +++ b/src/build/build-bach.ss
 @@ -34,6 +34,8 @@
@@ -19,23 +19,25 @@ index 120e95d2f..3cfe57a28 100644
   (visualc
    (def default-ld-options ["Kernel32.Lib" "User32.Lib" "Gdi32.Lib" "WS2_32.Lib" "/subsystem:console" "/entry:WinMainCRTStartup"]))
 + ((or windows mingw64 mingw32)
-+  (def default-ld-options ["-lws2_32" "-lnetapi32" "-lwinmm" "-lm"]))
++  (def default-ld-options ["-lws2_32" "-lnetapi32" "-lwinmm" "-lm" "-l:libwinpthread.a"]))
   (else
    (def default-ld-options ["-ldl" "-lm"])))
  
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index 37b16b68c..1f1694688 100644
+index 37b16b68c..3abfe25f4 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
-@@ -436,6 +436,7 @@ namespace: gxc
+@@ -436,6 +436,9 @@ namespace: gxc
    (def system-options
      (cond-expand
       ((or freebsd netbsd) ["-lutil" "-lm" "-lpthread"])
-+     ((or windows mingw64 mingw32) ["-lws2_32" "-lnetapi32" "-lwinmm" "-lm"])
++     ;; the static winpthread, as its DLL isn't a part of Windows
++     ((or windows mingw64 mingw32)
++      ["-lws2_32" "-lnetapi32" "-lwinmm" "-lm" "-l:libwinpthread.a"])
       (else ["-ldl" "-lm"])))
    (let loop ((rest modules) (cc []) (ld system-options))
      (match rest
-@@ -479,13 +480,6 @@ namespace: gxc
+@@ -479,13 +482,6 @@ namespace: gxc
          (else (reverse result))))
      options))
  
@@ -49,7 +51,7 @@ index 37b16b68c..1f1694688 100644
  (def (make-atomic-temp-path target)
    (string-append (path-strip-extension target)
                   ".tmp."
-@@ -494,19 +488,45 @@ namespace: gxc
+@@ -494,19 +490,45 @@ namespace: gxc
                   (symbol->string (gensym))
                   (path-extension target)))
  
