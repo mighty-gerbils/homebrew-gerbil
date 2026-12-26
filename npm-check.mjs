@@ -1,9 +1,11 @@
 // Install the published npm packages in a new directory and use them: in Node.js,
 // and in small vite and webpack projects.
 //
-// usage: node npm-check.mjs DIRECTORY
+// usage: node npm-check.mjs DIRECTORY [LOADER]
 //
 // DIRECTORY must not exist. Give it a name with a space, as many paths of Windows have.
+// LOADER is src/gerbil/js/gerbil-loader of a checkout, to try that instead of the
+// published gerbil-loader, with its own tests.
 import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +19,7 @@ const versions = {
 const bundlers = { vite: '8.4.6', webpack: '5.114.4' };
 const limit = 10 * 60 * 1000;            // milliseconds, for each step
 
-if (!process.argv[2]) throw new Error('usage: node npm-check.mjs DIRECTORY');
+if (!process.argv[2]) throw new Error('usage: node npm-check.mjs DIRECTORY [LOADER]');
 const dir = path.resolve(process.argv[2]);
 fs.mkdirSync(dir);
 const write = (name, text) => {
@@ -54,6 +56,28 @@ write('package.json', JSON.stringify({
 write('pnpm-workspace.yaml', 'registry: https://registry.npmjs.org/\nminimumReleaseAge: 0\n');
 // pnpm is a .cmd file on Windows, which needs a shell
 execSync('pnpm install', { cwd: dir, stdio: 'inherit', timeout: limit });
+
+const loader = process.argv[3] && path.resolve(process.argv[3]);
+if (loader) {
+  const dist = path.join(dir, 'node_modules/gerbil-loader/dist');
+  fs.rmSync(dist, { recursive: true });  // its files can be links to those of pnpm's store
+  fs.cpSync(path.join(loader, 'src'), dist, { recursive: true });
+  // the tests import from ../src
+  for (const part of ['src', 'test']) {
+    fs.cpSync(path.join(loader, part), path.join(dir, 'loader', part), { recursive: true });
+  }
+  step('gerbil-loader, test/paths.mjs', () => node('loader/test/paths.mjs'));
+  step('gerbil-loader, test/test.mjs', () => {
+    let output;
+    try { output = node('loader/test/test.mjs'); } catch (exn) {
+      output = exn.stdout ?? '';
+      // it is for the gerbil-scheme of the same checkout; the published one has no js-sync
+      const failed = output.match(/^FAIL .*/gm) ?? [];
+      if (failed.length !== 1 || !failed[0].startsWith('FAIL js-sync')) throw exn;
+    }
+    console.log(output);
+  });
+}
 
 write('gambit.mjs', `
 import { createGambit } from 'gambit-scheme';

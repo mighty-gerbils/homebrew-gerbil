@@ -7,6 +7,12 @@ on:
   push:
     branches:
       - "windows/v*"
+    paths:
+      - "wsl-run.ps1"
+      - "wsl-check.ps1"
+      - "check.sh"
+      - "hello-server.ss"
+      - ".github/workflows/wsl.yml"
 
 permissions:
   contents: read

@@ -25,8 +25,9 @@ cat > "$out/one.sh" <<'END'
 out=$1 seconds=$2 file=$3
 log=$out/logs/$(echo "$file" | tr / _).log
 start=$(date +%s)
+# setsid: tests of the logger write to the terminal, which stops a background process
 status=0
-timeout -k 10 "$seconds" gxtest -v 1 "$file" > "$log" 2>&1 < /dev/null || status=$?
+setsid -w timeout -k 10 "$seconds" gxtest -v 1 "$file" > "$log" 2>&1 < /dev/null || status=$?
 case $status in
     0) result=ok ;;
     124 | 137) result=TIME ;;

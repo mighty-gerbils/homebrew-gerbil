@@ -7,6 +7,11 @@ on:
   push:
     branches:
       - "windows/v*"
+    paths:
+      - "std-*"
+      - "wsl-run.ps1"
+      - "wsl-std.ps1"
+      - ".github/workflows/std.yml"
 
 permissions:
   contents: read
@@ -44,7 +49,9 @@ jobs:
       matrix:
         part: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
-    container: ubuntu:26.04
+    container:
+      image: ubuntu:26.04
+      options: --init     # tests need an init that reaps processes
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6

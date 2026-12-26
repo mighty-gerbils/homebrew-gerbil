@@ -22,7 +22,7 @@ tar -xzf "$2" -C "$work/src" --strip-components 1
 cp "$here/std-tests.sh" "$work"
 chown -R tester "$work"
 status=0
-runuser -u tester -- env HOME=/home/tester \
+runuser -u tester -- env HOME=/home/tester LANG=C.UTF-8 \
     sh "$work/std-tests.sh" "$work/src" "$work/out" "$4" "$5" || status=$?
 mkdir -p "$3"
 cp -r "$work/out/." "$3"
