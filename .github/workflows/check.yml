@@ -1,15 +1,15 @@
-# Build Gerbil with the patch, and test syntax imports of large libraries.
+# Build Gerbil with the patch, and test create-directory* in several processes.
 name: check
 on:
   push:
-    branches: ["check/expander-import-visits"]
+    branches: ["check/create-directory-race"]
 permissions:
   contents: read
 defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  COMMIT: 083676140327097363ca9fec59a5ad0cd345844e
+  COMMIT: 3c8c82e3ba9e8fe72ab019f30e34375ea247d58f
   GERBIL_BUILD_CORES: 4
 jobs:
   linux:
@@ -29,34 +29,19 @@ jobs:
           git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$HOME/gerbil"
           cd "$HOME/gerbil"
           git checkout -q "$COMMIT"
-          git apply "$top"/patches/import-visits.patch
+          git apply "$top"/patches/create-dir.patch
           git diff --stat
       - name: Build
         run: |
           cd "$HOME/gerbil"
           ./configure --prefix="$HOME/prefix" --enable-march= --enable-targets=js
           make
-      - name: Interpreter test
+      - name: util-test, several times
         if: ${{ !cancelled() }}
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
           cd "$HOME/gerbil"
-          ./build.sh test gerbil/test/interpreter-test.ss
-      - name: Compile and run with json in a macro
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: |
-          mkdir "$HOME/try"
-          cd "$HOME/try"
-          cat > use.ss <<'EOF'
-          (import (for-syntax :std/encoding/json))
-          (export main)
-          (defsyntax (encoded stx) (json->string (list 1 2 3)))
-          (def (main . args) (displayln (encoded)))
-          EOF
-          time "$HOME/gerbil/run.sh" gxc -d out -exe -o use use.ss
-          test "$(./use)" = "[1,2,3]"
-          time "$HOME/gerbil/run.sh" gxc -d outjs -target js -S use.ss
+          for i in 1 2 3 4 5; do ./build.sh test gerbil/test/util-test.ss; done
       - name: Core tests
         if: ${{ !cancelled() }}
         run: |
