@@ -39,6 +39,8 @@ jobs:
           msystem: ${{ matrix.system }}
           install: git make diffutils
           pacboy: gcc:p
+      - run: gcc -o probe.exe probe.c -lws2_32 && ./probe.exe
+        timeout-minutes: 2
       - if: matrix.opts == 'ci'
         run: UNDEF_CLOCK=1 ./run.sh ${{ matrix.where }} changed $CI_OPTS
         timeout-minutes: 12

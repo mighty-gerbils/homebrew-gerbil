@@ -833,10 +833,10 @@ index f9631ee8..29855365 100644
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
-index 00000000..b109875f
+index 00000000..6bb8445e
 --- /dev/null
 +++ b/tests/raw-devices.scm
-@@ -0,0 +1,816 @@
+@@ -0,0 +1,824 @@
 +;;; Waiting for input and output on raw devices, which are opened from
 +;;; a file descriptor.  The program does the I/O itself.
 +
@@ -938,9 +938,17 @@ index 00000000..b109875f
 +      DWORD m;
 +      if (GetFileType (h) == FILE_TYPE_PIPE)
 +        {
-+          if (!WriteFile (h, buf, len, &m, NULL))
-+            return ERROR_CODE;
-+          return m == 0 && len > 0 ? AGAIN : (int)m;
++          /* Nothing is written when there isn't room for all of it. */
++          do
++            {
++              if (!WriteFile (h, buf, len, &m, NULL))
++                return ERROR_CODE;
++              if (m > 0 || len == 0)
++                return m;
++              len /= 2;
++            }
++          while (len > 0);
++          return AGAIN;
 +        }
 +      n = _write (fd, buf, len);
 +      if (n < 0)
