@@ -56,9 +56,10 @@ R
 wc -l "$out/std-modules.txt"
 du -sh "$out" "$out"/*
 # On a drive with short names, system~0~types.o1 can get the name SYSTEM~1.O1, and unpacking
-# system~1.o1 would then replace it. So those files are first.
+# system~1.o1 would then replace it. So the files with a name like that are first.
 cd "$here/dist"
-{ find "$name" -type f | grep '~[0-9]*\.[^/]*$'; find "$name" -type f | grep -v '~[0-9]*\.[^/]*$'; } > files
+short='/([^/~]{1,6}~[0-9]|[^/~]{1,5}~[0-9][0-9])\.[^/]*$'
+{ find "$name" -type f | grep -E "$short"; find "$name" -type f | grep -vE "$short"; } > files
 xargs -d '\n' sha256sum < files | sed 's/ \*/  /' > "$name.sha256"
 rm -f "$name.zip"
 zip -X -q -9 "$name.zip" -@ < files

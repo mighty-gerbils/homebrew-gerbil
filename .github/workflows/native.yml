@@ -105,8 +105,21 @@ jobs:
         with:
           name: core
       - run: tar -C gerbil -xzf core.tgz
-      - run: ./std.sh 2>&1 | tee logs/std.log
+      - id: std
+        uses: actions/cache/restore@v5
+        with:
+          path: std.tgz
+          key: std-UCRT64-${{ hashFiles('BASE', 'keys/*', 'patches/**', 'stage1.sh', 'std.sh') }}
+      - if: steps.std.outputs.cache-hit == 'true'
+        run: rm -rf gerbil/build && tar -C gerbil -xzf std.tgz
+      - if: steps.std.outputs.cache-hit != 'true'
+        run: ./std.sh 2>&1 | tee logs/std.log && tar -C gerbil -czf std.tgz build build-env.sh src/gerbil/runtime/version.ss
         timeout-minutes: 200
+      - if: steps.std.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: std.tgz
+          key: ${{ steps.std.outputs.cache-primary-key }}
       - run: ./package.sh 2>&1 | tee logs/package.log
       - uses: actions/upload-artifact@v6
         with:
@@ -116,7 +129,6 @@ jobs:
             dist/*.sha256
           retention-days: 30
           compression-level: 0
-      - run: tar -C gerbil -czf std.tgz build build-env.sh src/gerbil/runtime/version.ss
       - uses: actions/upload-artifact@v6
         with:
           name: std
