@@ -54,9 +54,9 @@ jobs:
           (defsyntax (encoded stx) (json->string (list 1 2 3)))
           (def (main . args) (displayln (encoded)))
           EOF
-          time "$HOME/gerbil/run.sh" gxc -d out -exe -o use use.ss
+          time timeout 300 "$HOME/gerbil/run.sh" gxc -d out -exe -o use use.ss
           test "$(./use)" = "[1,2,3]"
-          time "$HOME/gerbil/run.sh" gxc -d outjs -target js -S use.ss
+          time timeout 300 "$HOME/gerbil/run.sh" gxc -d outjs -target js -S use.ss
       - name: Core tests
         if: ${{ !cancelled() }}
         run: |

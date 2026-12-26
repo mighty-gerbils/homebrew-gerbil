@@ -1,3 +1,24 @@
+diff --git a/src/gerbil/compiler/compile.ss b/src/gerbil/compiler/compile.ss
+index 341eb7d9a..a41d9a75b 100644
+--- a/src/gerbil/compiler/compile.ss
++++ b/src/gerbil/compiler/compile.ss
+@@ -1217,6 +1217,7 @@ namespace: gxc
+ ;; Follow phase shifts through import sets. The loader needs the dependencies
+ ;; that arrive at phase zero, including those reached via template imports.
+ (def (generate-runtime-loader-import% self stx)
++  (def first-visit? (make-import-visitor))
+   (def (import-set-template (in :- import-set) phi)
+     (let ((iphi (fx+ phi (import-set-phi in)))
+           (imports (module-context-import (import-set-source in))))
+@@ -1238,7 +1239,7 @@ namespace: gxc
+                (cond
+                 ((fxzero? xphi)
+                  (lp rest (cons (import-set-source in) r)))
+-                ((fxpositive? xphi)
++                ((and (fxpositive? xphi) (first-visit? (import-set-source in) xphi))
+                  (lp rest (foldl cons r (import-set-template in iphi))))
+                 (else
+                  (lp rest r)))))
 diff --git a/src/gerbil/expander/init.ss b/src/gerbil/expander/init.ss
 index 5bcb8c02a..8b3bc2dc5 100644
 --- a/src/gerbil/expander/init.ss
