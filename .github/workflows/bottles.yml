@@ -23,7 +23,7 @@ jobs:
         # A bottle of macOS 15 also installs on the later ones. The formulae
         # with their own OpenSSL are only for macOS. The Linux one is built on an
         # old Ubuntu, because it doesn't run with a glibc older than there.
-        os: ${{ fromJSON(endsWith(github.ref_name, '-with-ssl') && '["macos-15", "macos-15-intel"]' || '["macos-15", "macos-15-intel", "ubuntu-22.04", "ubuntu-22.04-arm"]') }}
+        os: ["macos-15"]  # a test of the build with GCC
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     env:
@@ -49,6 +49,23 @@ jobs:
       - run: brew install --build-bottle --verbose "$FORMULA"
 
       - run: brew test --verbose "$FORMULA"
+
+      - name: Check that GCC built it, and what gxc needs
+        run: |
+          bin=$(echo "$(brew --prefix "$FORMULA")"/libexec/v*/bin)
+          "$bin/gsc" -i -e '(println (configure-command-string))'
+          "$bin/gambuild-C" C_COMPILER || true
+          strings -a "$bin/gerbil" | grep -m3 'GCC: \|clang version' || true
+          brew linkage --test "$FORMULA"
+          brew linkage "$FORMULA"
+          brew deps --installed "$FORMULA"
+          mkdir "$RUNNER_TEMP/a path" && cd "$RUNNER_TEMP/a path"
+          printf '(export main)\n(def (main . args) (displayln "hello " args))\n' > hello.ss
+          export GERBIL_PATH=$RUNNER_TEMP/gerbil
+          "$bin/gxc" -V -exe -o hello hello.ss > log 2>&1 || { cat log; exit 1; }
+          grep -i 'gcc\|clang' log | cut -c1-200 || true
+          ./hello a b
+          "$bin/gxc" -target js -S -d js hello.ss && ls js/static
 
       - name: Make the bottle
         run: |
