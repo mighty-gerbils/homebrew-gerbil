@@ -2,7 +2,7 @@
 name: check
 on:
   push:
-    branches: ["check/gxc-js-modules"]
+    branches: ["check/gxc-js-fixes"]
 permissions:
   contents: read
 defaults:
@@ -106,3 +106,10 @@ jobs:
               echo "(import (for-syntax :std/$module)) (export x) (def x 1)" > m.ss
               "$HOME/gerbil/run.sh" gxc -target js -S -d out m.ss
           done
+      # last: it changes the sources
+      - name: The build of lib/js
+        if: ${{ !cancelled() }}
+        run: |
+          top=$PWD
+          cd "$HOME/gerbil"
+          bash "$top/lib-test.sh"
