@@ -1,0 +1,108 @@
+# The tests of std in WSL2, with the package and the sources of a release, and the
+# same on Linux to compare with. The source is dist/windows of
+# https://git.cons.io/mighty-gerbils/gerbil; GitHub only runs it.
+name: std
+
+on:
+  push:
+    branches:
+      - "windows/v*"
+
+permissions:
+  contents: read
+
+env:
+  WSL_UTF8: "1"
+
+jobs:
+  files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Get the files of the release
+        run: |
+          tag=${GITHUB_REF_NAME#windows/}
+          mkdir files && cd files
+          url=https://git.cons.io/mighty-gerbils/gerbil/releases/download/$tag
+          for file in SHA256SUMS "gerbil-$tag.tar.gz" "gerbil-scheme_${tag#v}-1.ubuntu26.04_amd64.deb"; do
+              curl -fsSL --retry 3 -o "$file" "$url/$file"
+          done
+          sha256sum -c --ignore-missing SHA256SUMS
+          mv gerbil-scheme_*.deb gerbil.deb
+          mv gerbil-*.tar.gz gerbil.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files
+          path: files/gerbil.*
+          compression-level: 0
+          if-no-files-found: error
+
+  linux:
+    needs: files
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: files
+          path: files
+      - run: sh ./std-check.sh files/gerbil.deb files/gerbil.tar.gz results ${{ matrix.part }} 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: linux-${{ matrix.part }}
+          path: results
+
+  wsl2:
+    needs: files
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: files
+          path: files
+      - name: Install the distribution
+        run: |
+          wsl --set-default-version 2
+          wsl --install Ubuntu-26.04 --no-launch --web-download
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Run the tests
+        run: |
+          ./wsl-std.ps1 -Distro Ubuntu-26.04 -Package files/gerbil.deb -Sources files/gerbil.tar.gz -Part ${{ matrix.part }} -Parts 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: wsl2-${{ matrix.part }}
+          path: results
+
+  compare:
+    needs: [linux, wsl2]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-*
+          path: linux
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wsl2-*
+          path: wsl2
+      - run: sh ./std-compare.sh linux wsl2

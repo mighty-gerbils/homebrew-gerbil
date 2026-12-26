@@ -1,0 +1,40 @@
+# The published npm packages with Node.js on Windows itself, without WSL2. The source
+# is dist/windows of https://git.cons.io/mighty-gerbils/gerbil; GitHub only runs it.
+name: npm-windows
+
+on:
+  push:
+    branches:
+      - "windows/v*"
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            node: 22
+          - os: windows-2025
+            node: 24
+          - os: windows-11-arm
+            node: 24
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Get pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.4.1 --activate
+      - name: Install the packages and use them
+        run: node npm-check.mjs "$env:RUNNER_TEMP\a directory"

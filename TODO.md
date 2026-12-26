@@ -16,15 +16,25 @@ v0.19.1 doesn't wait for the native build.
 
 ## 1. WSL2
 
-- [ ] The Debian and Ubuntu packages install and pass `check.sh` in WSL2 on x86-64
-- [ ] A program in a Windows directory (`/mnt/c`) compiles and runs
+- [x] The Debian 13 and Ubuntu 26.04 packages of v0.19 install and pass `check.sh` in
+      WSL2 on x86-64: [run 51863642053](https://github.com/mighty-gerbils/homebrew-gerbil/actions/runs/51863642053)
+- [x] A program in a Windows directory (`/mnt/d`) compiles and runs: the same run
+- [ ] `gxc -exe` in a path with a space, which Windows has many of. It fails on
+      every system: `gsc-cc-options` in `src/gerbil/compiler/driver.ss` gives the C
+      compiler `-I` and the path without quotes. Fixed in
+      [#1763](https://git.cons.io/mighty-gerbils/gerbil/pulls/1763), which is open, not merged
 - [ ] A browser on Windows reaches a Gerbil HTTP server in WSL2
 - [ ] The tests of std pass in WSL2, or we know which ones don't
-- [ ] Windows on ARM64, on a real machine if GitHub's can't run WSL2
-- [ ] A Windows section in the installation guide
+- [ ] Windows on ARM64, on a real machine: GitHub's can't run WSL2. It needs nested
+      virtualization, which the ARM64 sizes of Azure don't have, according to
+      [a change of the images](https://github.com/actions/runner-images/pull/14444) for
+      [this issue](https://github.com/actions/runner-images/issues/14076)
+- [x] A Windows section in the installation guide: `src/guide/windows.md`
 
 ## 2. JavaScript
 
+- [ ] Gambit's JavaScript loses the last line of output in Node.js if it doesn't end
+      with a newline; seen on macOS and in WSL2, so it isn't Windows
 - [ ] The npm packages pass their tests with Node.js on Windows
 - [ ] The loaders work with vite and webpack on Windows (paths with `\` and `C:`)
 

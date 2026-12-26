@@ -6,7 +6,7 @@ name: wsl
 on:
   push:
     branches:
-      - "windows/*"
+      - "windows/v*"
 
 permissions:
   contents: read
