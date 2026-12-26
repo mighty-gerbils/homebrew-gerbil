@@ -8,7 +8,9 @@ function T([string]$name, [string]$want, [scriptblock]$run) {
   $text = (& $run 2>&1 | Out-String).Trim(); $code = $LASTEXITCODE
   if ($code -eq 0 -and $text.Contains($want)) { "ok      $name" }
   else { "FAILED  $name (status $code)"; $script:failed++ }
-  ($text -split "`n" | Select-Object -Last 15) | ForEach-Object { "        $_" }
+  $lines = @($text -split "`r?`n" | Where-Object { $_.Trim() })
+  if ($lines.Count -gt 40) { $lines = $lines[0..19] + '...' + $lines[-10..-1] }
+  $lines | ForEach-Object { "        $_" }
 }
 $dir = "$env:RUNNER_TEMP\a user\t$([guid]::NewGuid().ToString('N').Substring(0,6))"
 New-Item -ItemType Directory $dir | Out-Null; Set-Location $dir

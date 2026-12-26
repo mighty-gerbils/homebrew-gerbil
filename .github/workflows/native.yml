@@ -158,3 +158,43 @@ jobs:
           }
           if ($gcc) { & "$gcc\gcc.exe" --version }
           ./clean-test.ps1 -Root (Get-ChildItem 'C:\Some Folder' -Directory).FullName -Gcc $gcc
+
+  # The same commits, and the commit below them, must do the same on Unix.
+  unix:
+    name: ${{ matrix.os }}, ${{ matrix.tree }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        tree: [changed, base]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v6
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=3" >> "$GITHUB_ENV"
+      - if: runner.os == 'macOS'
+        env: { HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1" }
+        run: |
+          brew install coreutils gcc openssl@3 pkg-config sqlite zlib
+          bin="$(brew --prefix gcc)/bin"
+          cc="$(ls -1 "$bin"/gcc-[0-9]* | sort -V | tail -n 1)"; cxx="$(ls -1 "$bin"/g++-[0-9]* | sort -V | tail -n 1)"
+          {
+            echo "CC=$cc"; echo "CXX=$cxx"; echo "GERBIL_GCC=$cc"; echo "GERBIL_BUILD_CORES=3"
+            echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig"
+          } >> "$GITHUB_ENV"
+      - run: mkdir -p logs && ./fetch.sh ${{ matrix.tree }} 2>&1 | tee logs/fetch.log
+      - run: ./unix-build.sh 2>&1 | tee logs/build.log
+      - run: ./unix-tests.sh 2>&1 | tee logs/tests.log
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ matrix.os }}-${{ matrix.tree }}
+          path: logs
+          retention-days: 14

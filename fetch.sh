@@ -1,5 +1,5 @@
 #!/bin/bash
-# Get the sources in ./gerbil, with the patches.
+# Get the sources in ./gerbil, with the patches unless $1 is base.
 set -euxo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 git config --global core.autocrlf false
@@ -12,7 +12,7 @@ git init -q
 git remote add origin https://git.cons.io/mighty-gerbils/gerbil.git
 for try in 1 2 3; do git fetch -q --depth 1 origin "$base" && break; sleep 10; done
 git checkout -q FETCH_HEAD
-git am -q "$here"/patches/gerbil/*.patch
+if [ "${1:-changed}" != base ]; then git am -q "$here"/patches/gerbil/*.patch; fi
 git submodule init
 # Without the tags of Gambit, its build starts from the C files in its repository
 # instead of building the last release first.

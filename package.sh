@@ -8,6 +8,9 @@ out=$here/dist/$name
 rm -rf "$out"; mkdir -p "$out/licenses"
 cp -r gerbil/build/bin gerbil/build/lib gerbil/build/include "$out/"
 rm -rf "$out/lib/.make"
+# Gambit prefers a .scm that is newer than the .o1 next to it, and unpacking may do that.
+# gxc -exe uses lib/static.
+find "$out/lib" -name '*.o1' | sed 's/o1$/scm/' | xargs -d '\n' rm -f
 # the GCC runtime and winpthreads are linked in the programs
 for pkg in gcc libs crt headers winpthreads libwinpthread; do
   for f in "$MINGW_PREFIX/share/licenses/"*$pkg*; do

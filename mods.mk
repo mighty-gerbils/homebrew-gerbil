@@ -139,7 +139,7 @@ $(OUT)/io/interface/msg.done: $(OUT)/error.done $(OUT)/io/interface/base.done $(
 	@./gxc1.sh io/interface/msg
 $(OUT)/io/interface/socket.done: $(OUT)/io/interface/base.done $(OUT)/net/address/types.done $(OUT)/os/sockopt.done $(OUT)/time/timeout.done
 	@./gxc1.sh io/interface/socket
-$(OUT)/io/interface.done: $(OUT)/io/interface/base.done $(OUT)/io/interface/bio.done $(OUT)/io/interface/msg.done $(OUT)/io/interface/socket.done
+$(OUT)/io/interface.done: $(OUT)/io/interface/base.done $(OUT)/io/interface/bio.done $(OUT)/io/interface/msg.done
 	@./gxc1.sh io/interface
 $(OUT)/io/bio/types.done: $(OUT)/io/interface/base.done $(OUT)/io/interface/bio.done
 	@./gxc1.sh io/bio/types
@@ -271,7 +271,7 @@ $(OUT)/time/precise.done: $(OUT)/interface.done $(OUT)/os/time.done $(OUT)/time/
 	@./gxc1.sh time/precise
 $(OUT)/time/calendar.done: 
 	@./gxc1.sh time/calendar
-$(OUT)/time/date.done: $(OUT)/error.done $(OUT)/ffi.done
+$(OUT)/time/date.done: $(OUT)/error.done $(OUT)/ffi.done $(OUT)/time/calendar.done
 	@./gxc1.sh time/date -cc-options '-D _GNU_SOURCE'
 $(OUT)/time/duration.done: $(OUT)/error.done $(OUT)/string/misc.done $(OUT)/text/rx.done $(OUT)/time/date.done $(OUT)/time/time.done
 	@./gxc1.sh time/duration

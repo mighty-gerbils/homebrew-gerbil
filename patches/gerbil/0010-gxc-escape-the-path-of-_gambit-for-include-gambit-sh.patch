@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 01:15:57 -0700
+Subject: [PATCH] gxc: escape the path of _gambit# for -include-gambit-sharp
+
+A path with backslashes was an invalid string.
+---
+ src/build/build-libgerbil.ss | 2 +-
+ src/gerbil/gxc-main.ss       | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/build/build-libgerbil.ss b/src/build/build-libgerbil.ss
+index fcf413a27..fcd0a6863 100755
+--- a/src/build/build-libgerbil.ss
++++ b/src/build/build-libgerbil.ss
+@@ -366,7 +366,7 @@
+   (let* ((static-module-c-paths (map module-c-file static-module-scm-paths))
+          (gambit-sharp (library-file-path "_gambit#.scm"))
+          (include-gambit-sharp
+-          (string-append "(include \"" gambit-sharp "\")"))
++          (string-append "(include " (object->string gambit-sharp) ")"))
+          (gsc-gx-macros
+           (if (gerbil-runtime-smp?)
+             ["-e" "(define-cond-expand-feature|enable-smp|)"
+diff --git a/src/gerbil/gxc-main.ss b/src/gerbil/gxc-main.ss
+index 6f6d24052..4ddec2973 100644
+--- a/src/gerbil/gxc-main.ss
++++ b/src/gerbil/gxc-main.ss
+@@ -175,7 +175,7 @@
+                    (path-expand "lib/_gambit#.scm"
+                                 (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
+                   (include-gambit-sharp
+-                   (string-append "(include \"" gambit-sharp "\")")))
++                   (string-append "(include " (object->string gambit-sharp) ")")))
+              (cond
+               ((gerbil-runtime-smp?)
+                `("-e" "(define-cond-expand-feature|enable-smp|)"
