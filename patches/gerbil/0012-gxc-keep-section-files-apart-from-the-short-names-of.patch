@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 03:03:12 -0700
+Subject: [PATCH] gxc: keep section files apart from the short names of Windows
+
+Drives with 8.3 names, as C: usually is, give system~0~types.scm the short name
+SYSTEM~1.SCM. Writing system~1.scm then replaced the types of the module.
+---
+ src/gerbil/compiler/driver.ss | 39 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 39 insertions(+)
+
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index 3abfe25f4..908afb08a 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -1098,8 +1098,47 @@ namespace: gxc
+   (let ((values ssi-code phi-code)
+         (generate-meta-code ctx))
+     (compile-ssi ssi-code)
++    (claim-section-files! ctx phi-code)
+     (for-each compile-phi phi-code)))
+ 
++;; On most Windows PCs, C: gives a long name a short one too: module~0~types.scm can be
++;; MODULE~1.SCM, and writing module~1.scm would then overwrite it. A file that is there
++;; before keeps its name to itself, so create those of the syntax sections first. gsc picks
++;; an unused name for the object file.
++(cond-expand
++  ((or windows mingw64 mingw32)
++   (def (claim-section-files! ctx phi-code)
++     (for-each
++       (match <>
++         ([_ _ (? number? n) _]
++          (claim-file-name! (compile-output-file ctx n ".scm"))
++          (when (or (current-compile-native-job-collector) (current-compile-invoke-gsc))
++            (claim-file-name! (compile-output-file ctx n ".c"))))
++         (_ (void)))
++       phi-code))
++
++   (def (claim-file-name! path)
++     (let* ((path (path-expand path))
++            (dir (path-directory path))
++            (name (path-strip-directory path)))
++       (def (create-file)
++         (call-with-output-file path void))
++       (with-driver-mutex
++        (let (files (directory-files dir))
++          (cond
++           ((ormap (cut string-ci=? name <>) files))
++           ((file-exists? path)
++            ;; the short name of another file, which gets a new one
++            (let (tmp (string-append path ".tmp"))
++              (rename-file path tmp)
++              (let* ((rest (directory-files dir))
++                     (owner (find (lambda (file) (not (member file rest))) files)))
++                (create-file)
++                (rename-file tmp (path-expand owner dir)))))
++           (else (create-file))))))))
++  (else
++   (defrule (claim-section-files! ctx phi-code) (void))))
++
+ ;; Publish the complete sidecar by renaming a temporary file. Associate it with
+ ;; this expansion only after the rename succeeds.
+ (def (compile-ssxi-code (ctx :- module-context) records)

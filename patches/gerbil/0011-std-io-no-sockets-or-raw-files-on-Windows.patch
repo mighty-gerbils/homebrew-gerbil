@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 03:03:12 -0700
+Subject: [PATCH] std/io: no sockets or raw files on Windows
+
+:std has neither there yet. The rest of :std/io is enough for JSON, CSV and the log.
+---
+ src/std/io/api.ss | 24 +++++++++++++++---------
+ 1 file changed, 15 insertions(+), 9 deletions(-)
+
+diff --git a/src/std/io/api.ss b/src/std/io/api.ss
+index 85b7b3286..eec2c0bf9 100644
+--- a/src/std/io/api.ss
++++ b/src/std/io/api.ss
+@@ -4,23 +4,29 @@
+ (import ./interface
+         ./bio/api
+         ./msg/api
+-        ./socket/api
+         ./dummy
+         ./counter
+         ./delimited
+         ./detachable
+-        ./file
+-        ./util
+-        ./tempfile)
++        ./util)
+ (export
+   (import: ./interface
+-            ./bio/api
+-            ./msg/api
+-            ./socket/api
++           ./bio/api
++           ./msg/api
+            ./dummy
+            ./counter
+            ./delimited
+            ./detachable
++           ./util))
++
++;; :std has no sockets and raw files on Windows yet
++(cond-expand
++  (windows)
++  (else
++   (import ./socket/api
+            ./file
+-           ./util
+-           ./tempfile))
++           ./tempfile)
++   (export
++     (import: ./socket/api
++              ./file
++              ./tempfile))))

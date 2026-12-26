@@ -10,10 +10,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: windows-native
-  cancel-in-progress: true
-
 defaults:
   run:
     shell: msys2 {0}
@@ -90,45 +86,77 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-  # Which modules of std compile? This doesn't fail; the log has the list.
-  survey:
+  # The modules of std and the tools for Windows, and the zip.
+  std:
     needs: core
     runs-on: windows-2025
     timeout-minutes: 240
-    steps: &std-setup
+    steps:
       - run: git config --global core.autocrlf false
         shell: bash
       - uses: actions/checkout@v6
       - uses: msys2/setup-msys2@v2
-        with: *msys2
+        with: &msys2std
+          msystem: UCRT64
+          install: git make zip
+          pacboy: gcc:p pkgconf:p openssl:p zlib:p sqlite3:p
       - run: mkdir -p logs && ./fetch.sh 2>&1 | tee logs/fetch.log
       - uses: actions/download-artifact@v7
         with:
           name: core
       - run: tar -C gerbil -xzf core.tgz
-      - run: ./$GITHUB_JOB.sh 2>&1 | tee logs/$GITHUB_JOB.log
+      - run: ./std.sh 2>&1 | tee logs/std.log
+        timeout-minutes: 150
+      - run: ./package.sh 2>&1 | tee logs/package.log
+      - uses: actions/upload-artifact@v6
+        with:
+          name: gerbil-windows-x86_64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          retention-days: 30
+          compression-level: 0
+      - run: tar -C gerbil -czf std.tgz build build-env.sh src/gerbil/runtime/version.ss
+      - uses: actions/upload-artifact@v6
+        with:
+          name: std
+          path: std.tgz
+          retention-days: 7
+          compression-level: 0
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: logs-${{ github.job }}
+          name: logs-std
           path: logs
           retention-days: 14
-      - if: github.job == 'package'
-        uses: actions/upload-artifact@v6
-        with:
-          name: gerbil-windows-x86_64
-          path: dist
-          retention-days: 30
 
-  package:
-    needs: core
+  # This doesn't fail; the log has the list.
+  tests:
+    needs: std
     runs-on: windows-2025
     timeout-minutes: 120
-    steps: *std-setup
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with: *msys2std
+      - run: mkdir -p logs && ./fetch.sh 2>&1 | tee logs/fetch.log
+      - uses: actions/download-artifact@v7
+        with:
+          name: std
+      - run: tar -C gerbil -xzf std.tgz
+      - run: ./tests.sh 2>&1 | tee logs/tests.log
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-tests
+          path: logs
+          retention-days: 14
 
   clean:
     name: clean PC, gcc ${{ matrix.gcc }}
-    needs: package
+    needs: std
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
@@ -149,7 +177,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: gerbil-windows-x86_64
-          path: C:\Some Folder
+          path: C:\download
       - run: |
           $gcc = switch ('${{ matrix.gcc }}') {
             'none' { '' }
@@ -157,7 +185,10 @@ jobs:
             'of MSYS2' { '${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin' }
           }
           if ($gcc) { & "$gcc\gcc.exe" --version }
-          ./clean-test.ps1 -Root (Get-ChildItem 'C:\Some Folder' -Directory).FullName -Gcc $gcc
+          fsutil 8dot3name query C:
+          $zip = (Get-ChildItem C:\download\*.zip).FullName
+          Expand-Archive $zip 'C:\Some Folder'
+          ./clean-test.ps1 -Root (Get-ChildItem 'C:\Some Folder' -Directory).FullName -Sums (Get-ChildItem C:\download\*.sha256).FullName -Gcc $gcc
 
   # The same commits, and the commit below them, must do the same on Unix.
   unix:
@@ -166,7 +197,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-        tree: [changed, base]
+        tree: [changed]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     defaults:

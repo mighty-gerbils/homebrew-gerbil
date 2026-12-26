@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 01:17:46 -0700
+Subject: [PATCH] gxc: quote the include paths of an executable for the shell
+
+They can have spaces, as in the folder of a Windows user. The same as #1763, with the
+quotes of cmd for Windows.
+---
+ src/gerbil/compiler/driver.ss | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index 908afb08a..a8ddb23e1 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -1245,7 +1245,23 @@ namespace: gxc
+   (let (user-staticdir
+         (path-expand
+             (path-expand "lib/static" (gerbil-path))))
+-    ["-cc-options" (string-append "-I " staticdir " -I "  user-staticdir)]))
++    ["-cc-options" (string-append "-I " (shell-quote staticdir)
++                                  " -I " (shell-quote user-staticdir))]))
++
++;; Gambit evaluates -cc-options in a shell command, so a path in them must be
++;; quoted: it can have spaces. On Windows the shell is cmd, and a path has no ".
++(def (shell-quote (str : :string))
++  => :string
++  (cond-expand
++    ((or windows mingw64 mingw32)
++     (string-append "\"" str "\""))
++    (else
++     (string-append
++      "'"
++      (apply string-append
++        (map (lambda (c) (if (eqv? c #\') "'\\''" (string c)))
++             (string->list str)))
++      "'"))))
+ 
+ (def (gcc-ld-options)
+     (let lp ((rest (current-compile-gsc-options)) (opts []))

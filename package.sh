@@ -50,7 +50,17 @@ Gerbil $version for Windows, x86-64: an experiment, not a release.
   bin\\gxc.exe      the compiler; it needs gcc of a MinGW-w64 with UCRT on the PATH
 
 The folder can be anywhere. What works and what is missing: std-modules.txt has the modules
-of the standard library that this build has. There are no sockets, processes or raw devices of :std yet.
+of the standard library that this build has. There are no sockets, processes or raw devices of :std yet, and no gxpkg or gxtest.
 R
-if [ -f logs/std-built.txt ]; then cp logs/std-built.txt "$out/std-modules.txt"; fi
+(cd "$out/lib/std" && find . -name '*.ssi' | sed 's,^\./,,;s,\.ssi$,,' | sort) > "$out/std-modules.txt"
+wc -l "$out/std-modules.txt"
 du -sh "$out" "$out"/*
+# On a drive with short names, system~0~types.o1 can get the name SYSTEM~1.O1, and unpacking
+# system~1.o1 would then replace it. So those files are first.
+cd "$here/dist"
+{ find "$name" -type f | grep '~[0-9]*\.[^/]*$'; find "$name" -type f | grep -v '~[0-9]*\.[^/]*$'; } > files
+xargs -d '\n' sha256sum < files | sed 's/ \*/  /' > "$name.sha256"
+rm -f "$name.zip"
+zip -X -q -9 "$name.zip" -@ < files
+unzip -l "$name.zip" | head -8 || true
+ls -l "$name.zip"; wc -l files
