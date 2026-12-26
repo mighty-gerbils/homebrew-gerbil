@@ -2,20 +2,17 @@ diff --git a/include/gambit.h.in b/include/gambit.h.in
 index 30cc465a..bb3c6db8 100644
 --- a/include/gambit.h.in
 +++ b/include/gambit.h.in
-@@ -12390,6 +12390,7 @@ typedef struct ___pstate_os_struct {
-    */
+@@ -12391,4 +12391,5 @@ typedef struct ___pstate_os_struct {
  #ifdef ___OS_WIN32
    HANDLE select_abort; /* WIN32 event */
 +  HANDLE raw_socket_event; /* WIN32 event for the sockets of raw devices */
  #else
    ___half_duplex_pipe select_abort; /* POSIX self-pipe */
-   ___fdset fdset; /* Dynamic fdsets for unlimited file descriptors */
 diff --git a/lib/os_io.c b/lib/os_io.c
 index 09fbd383..a49273ad 100644
 --- a/lib/os_io.c
 +++ b/lib/os_io.c
-@@ -916,7 +916,9 @@ HANDLE wait_obj;)
- {
+@@ -917,5 +917,7 @@ HANDLE wait_obj;)
    DWORD j = state->nb_wait_objs;
  
 -  if (j < MAXIMUM_WAIT_OBJECTS)
@@ -24,18 +21,14 @@ index 09fbd383..a49273ad 100644
 +  if (j < MAXIMUM_WAIT_OBJECTS-1)
      {
        state->wait_objs_buffer[j] = wait_obj;
-       state->wait_obj_to_dev_pos[j] = i;
-@@ -1012,6 +1014,8 @@ ___time timeout;)
-   state.message_queue_mask = 0;
+@@ -1013,4 +1015,6 @@ ___time timeout;)
    state.message_queue_dev_pos = -1;
  
 +  state.raw_socket_event_used = 0;
 +
    state.nb_wait_objs = 0;
  
-   state.wait_objs_buffer[state.nb_wait_objs++] = ___time_mod.heartbeat_thread;
-@@ -9973,7 +9977,14 @@ typedef struct ___device_raw_struct
- #endif
+@@ -9974,5 +9978,12 @@ typedef struct ___device_raw_struct
  
  #ifdef USE_WIN32
 -    HANDLE h;
@@ -49,9 +42,7 @@ index 09fbd383..a49273ad 100644
 +    DWORD full_since;     /* when that was first seen */
  #endif
  
-   } ___device_raw;
-@@ -9984,6 +9995,551 @@ typedef struct ___device_raw_vtbl_struct
-   } ___device_raw_vtbl;
+@@ -9985,4 +9996,549 @@ typedef struct ___device_raw_vtbl_struct
  
  
 +#ifdef USE_WIN32
@@ -601,9 +592,7 @@ index 09fbd383..a49273ad 100644
 +
  ___HIDDEN int ___device_raw_kind
     ___P((___device *self),
-         (self)
-@@ -10023,8 +10579,7 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
- #endif
+@@ -10024,6 +10580,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
  
  #ifdef USE_WIN32
 -      if (!CloseHandle (d->h))
@@ -611,18 +600,14 @@ index 09fbd383..a49273ad 100644
 +      return ___device_raw_close_fd (d);
  #endif
  
-     }
-@@ -10058,7 +10613,7 @@ ___device_select_state *state;)
-                ? d->base.read_stage
+@@ -10059,5 +10614,5 @@ ___device_select_state *state;)
                 : d->base.write_stage);
  
 -  if (pass == ___SELECT_PASS_1)
 +  if (pass != ___SELECT_PASS_CHECK)
      {
        if (stage != ___STAGE_OPEN)
-         state->timeout = ___time_mod.time_neg_infinity;
-@@ -10075,6 +10630,10 @@ ___device_select_state *state;)
- #ifdef USE_POSIX
+@@ -10076,4 +10631,8 @@ ___device_select_state *state;)
            ___device_select_add_fd (state, d->fd, for_op);
  #endif
 +
@@ -631,9 +616,7 @@ index 09fbd383..a49273ad 100644
 +#endif
          }
        return ___FIX(___SELECT_SETUP_DONE);
-     }
-@@ -10104,8 +10663,14 @@ ___device_select_state *state;)
- 
+@@ -10105,6 +10664,12 @@ ___device_select_state *state;)
  #ifdef USE_WIN32
  
 -      if (state->devs_next[i] != -1)
@@ -648,9 +631,7 @@ index 09fbd383..a49273ad 100644
 +        }
  
  #endif
-     }
-@@ -10143,7 +10708,15 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
-   }
+@@ -10144,5 +10709,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
  };
  
 -#ifdef USE_POSIX
@@ -665,9 +646,7 @@ index 09fbd383..a49273ad 100644
 +#ifdef ___RAW_DEVICE_SUPPORTED
  
  ___SCMOBJ ___device_raw_setup_from_fd
-    ___P((___device_raw **dev,
-@@ -10161,6 +10734,15 @@ int direction;)
- {
+@@ -10162,4 +10735,13 @@ int direction;)
    ___device_raw *d;
  
 +#ifdef USE_WIN32
@@ -681,9 +660,7 @@ index 09fbd383..a49273ad 100644
 +
  #ifdef USE_FDSET_RESIZING
  
-   if (!___fdset_resize (fd, fd))
-@@ -10192,6 +10774,18 @@ int direction;)
- 
+@@ -10193,4 +10775,16 @@ int direction;)
    d->fd = fd;
  
 +#ifdef USE_WIN32
@@ -700,16 +677,14 @@ index 09fbd383..a49273ad 100644
 +
    device_transfer_close_responsibility (___CAST(___device*,d));
  
-   *dev = d;
-@@ -10211,19 +10805,40 @@ ___SCMOBJ fd;
- ___SCMOBJ flags;)
+@@ -10212,5 +10806,5 @@ ___SCMOBJ flags;)
  {
  
 -#ifdef USE_POSIX
 +#ifdef ___RAW_DEVICE_SUPPORTED
    ___SCMOBJ e;
    ___device_raw *dev;
-   ___SCMOBJ result;
+@@ -10218,11 +10812,32 @@ ___SCMOBJ flags;)
  
    int ifd;
 -  int fl;
@@ -743,9 +718,7 @@ index 09fbd383..a49273ad 100644
 +
    ifd = ___INT(fd);
  
-   if ((e = ___device_raw_setup_from_fd
-@@ -11871,6 +12486,20 @@ ___processor_state ___ps;)
- 
+@@ -11872,4 +12487,18 @@ ___processor_state ___ps;)
    if (___ps->os.select_abort == NULL)
      e = err_code_from_GetLastError ();
 +  else
@@ -764,42 +737,34 @@ index 09fbd383..a49273ad 100644
 +    }
  
  #endif
- 
-@@ -11895,6 +12524,7 @@ ___processor_state ___ps;)
- 
+@@ -11896,4 +12525,5 @@ ___processor_state ___ps;)
  #ifdef USE_WIN32
  
 +  CloseHandle (___ps->os.raw_socket_event); /* ignore error */
    CloseHandle (___ps->os.select_abort); /* ignore error */
  
- #endif
 diff --git a/lib/os_io.h b/lib/os_io.h
 index ab23d259..7a905b12 100644
 --- a/lib/os_io.h
 +++ b/lib/os_io.h
-@@ -145,6 +145,7 @@ typedef struct ___device_select_state_struct
- #ifdef USE_MsgWaitForMultipleObjects
+@@ -146,4 +146,5 @@ typedef struct ___device_select_state_struct
      DWORD message_queue_mask;
      int message_queue_dev_pos;
 +    ___BOOL raw_socket_event_used; /* is the event of raw sockets waited for? */
      DWORD nb_wait_objs;
      HANDLE wait_objs_buffer[MAXIMUM_WAIT_OBJECTS];
-     int wait_obj_to_dev_pos[MAXIMUM_WAIT_OBJECTS];
 diff --git a/tests/makefile.in b/tests/makefile.in
 index f9631ee8..29855365 100644
 --- a/tests/makefile.in
 +++ b/tests/makefile.in
-@@ -70,7 +70,7 @@ mandir = @mandir@
- 
+@@ -71,5 +71,5 @@ mandir = @mandir@
  .SUFFIXES:
  
 -RCFILES = makefile.in \
 +RCFILES = makefile.in raw-devices.scm \
  debug.scm error.scm r4rstest.scm mix.scm mem.scm client.c server.scm server.h \
  test1.ok test2.ok test3.ok test4.ok test5.ok test6.ok test7.ok \
- test8.ok test9.ok test10.scm input run-unit-tests.scm \
-@@ -188,6 +188,13 @@ test11:
- 	@echo "------------ TEST 11 (run unit tests)"
+@@ -189,4 +189,11 @@ test11:
  	$(MAKE) ut
  
 +check: test-raw-devices
@@ -811,7 +776,6 @@ index f9631ee8..29855365 100644
 +
  ut-coverage:
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
- 
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
 index 00000000..3c56d79d
