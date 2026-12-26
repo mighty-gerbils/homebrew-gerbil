@@ -1,0 +1,101 @@
+# Raw devices for Windows in Gambit. The change is for https://git.cons.io/mighty-gerbils/gambit
+# and upstream; GitHub only runs the builds and the tests.
+name: gambit-raw
+
+on:
+  push:
+    branches:
+      - windows/gambit-raw
+
+permissions:
+  contents: read
+
+env:
+  CI_OPTS: --enable-c-opt=-O0 --enable-c-opt-rts=-O0 --enable-debug --enable-debug-c-backtrace --disable-multiple-threaded-vms
+  GERBIL_OPTS: --enable-march= --disable-shared --enable-targets= --enable-dynamic-clib --enable-default-runtime-options=tE8,f8,-8 --enable-trust-c-tco --enable-inline-jumps --enable-structure-tag --enable-gambitdir=~~execdir/..
+
+jobs:
+  mingw:
+    name: MinGW ${{ matrix.name }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "UCRT64, fork", system: UCRT64, where: fork, opts: ci }
+          - { name: "UCRT64, fork, as Gerbil", system: UCRT64, where: fork, opts: gerbil }
+          - { name: "UCRT64, upstream", system: UCRT64, where: upstream, opts: ci }
+          - { name: "MINGW64 (msvcrt), upstream", system: MINGW64, where: upstream, opts: ci }
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.system }}
+          install: git make diffutils
+          pacboy: gcc:p
+      - if: matrix.opts == 'ci'
+        run: UNDEF_CLOCK=1 ./run.sh ${{ matrix.where }} changed $CI_OPTS
+      - if: matrix.opts == 'gerbil'
+        run: |
+          export LIBS=-l:libwinpthread.a CFLAGS="-foptimize-sibling-calls -D___PASS_HOT_PS_IN_HOST_PROC_PARAMS"
+          ./run.sh ${{ matrix.where }} changed $GERBIL_OPTS
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}
+          path: logs
+          retention-days: 14
+
+  msvc:
+    name: Microsoft's compiler, ${{ matrix.where }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        where: [fork, upstream]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          path-type: inherit
+          install: git make diffutils patch tar
+      - run: ./run.sh ${{ matrix.where }} changed ${CI_OPTS//-O0/-Od} CC=cl
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-msvc-${{ matrix.where }}
+          path: logs
+          retention-days: 14
+
+  unix:
+    name: ${{ matrix.os }}, ${{ matrix.tree }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        tree: [changed, base]
+    steps:
+      - uses: actions/checkout@v6
+      - run: ./run.sh fork ${{ matrix.tree }} $CI_OPTS
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ matrix.os }}-${{ matrix.tree }}
+          path: logs
+          retention-days: 14
