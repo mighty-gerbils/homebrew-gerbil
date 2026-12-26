@@ -1,0 +1,57 @@
+# A build of branch httpd-dir-slash of https://git.cons.io/mighty-gerbils/gerbil and its tests;
+# then, as a control, the same tests with the fix taken out (expected to fail).
+name: check
+on:
+  push:
+    branches: ["check/httpd-dir-slash"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  TESTS: "std/net/... tools/gxhttpd-test.ss"
+  CONTROL_FILES: "src/std/net/http/server/mux/dynamic.ss"
+  CONTROL_TESTS: "std/net/http/server/mux/dynamic-test.ss"
+  CONTROL_MAKE: "stdlib"
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 3
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps time zlib1g-dev
+          git clone --branch "${GITHUB_REF_NAME#check/}" https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          git -C /var/tmp/gerbil log --oneline -3
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j3
+      - name: Test
+        working-directory: /var/tmp/gerbil
+        run: ./build.sh test $TESTS
+      - name: Control, without the fix (expected to fail)
+        id: control
+        if: env.CONTROL_FILES != ''
+        continue-on-error: true
+        working-directory: /var/tmp/gerbil
+        run: |
+          git checkout HEAD~1 -- $CONTROL_FILES
+          git status --short
+          make $CONTROL_MAKE
+          ./build.sh test $CONTROL_TESTS
+      - name: Control outcome
+        if: env.CONTROL_FILES != ''
+        run: |
+          echo "control outcome: ${{ steps.control.outcome }}"
+          test "${{ steps.control.outcome }}" = failure
