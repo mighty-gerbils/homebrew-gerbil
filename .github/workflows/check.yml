@@ -1,0 +1,82 @@
+# Branch js-import-forms (PR #1781) of https://git.cons.io/mighty-gerbils/gerbil, with
+# patches/import-js-fix.patch (the review: names with a * and __proto__) applied, and with
+# only its tests, baseline/test-only.patch, which should fail:
+# the build with target js, build.sh, then the npm packages' build and tests.
+name: check js-import-forms
+on:
+  push:
+    branches: ["check/js-import-forms"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  js:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the fix, and the new tests alone, which should fail on the old code
+          - { name: fix, branch: js-import-forms, commit: a589785328230c885d7331d29217e3f52d01a31d, patch: patches/import-js-fix.patch }
+          - { name: tests-only, branch: js-import-forms, commit: a589785328230c885d7331d29217e3f52d01a31d, patch: baseline/test-only.patch }
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 3
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps wget xz-utils zlib1g-dev
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Source
+        run: |
+          npm install -g pnpm@12.4.1
+          git clone --branch "${{ matrix.branch }}" https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          git -C /var/tmp/gerbil checkout -q "${{ matrix.commit }}"
+          git -C /var/tmp/gerbil log -1 --format='%H %s'
+      - uses: actions/checkout@v5
+        with:
+          path: check
+      - name: Patch
+        run: |
+          git -C /var/tmp/gerbil apply --index "$GITHUB_WORKSPACE/check/${{ matrix.patch }}"
+          git -C /var/tmp/gerbil diff --cached --stat
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --enable-targets=js
+          make -j3
+      - name: build.sh
+        working-directory: /var/tmp/gerbil
+        run: GERBIL_BUILD_CORES=4 ./run.sh src/gerbil/js/build.sh /var/tmp/gerbil/build-js
+      - name: pnpm install and build
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          if pnpm install --frozen-lockfile; then echo "INSTALL: frozen lockfile"
+          else echo "INSTALL: frozen lockfile failed, plain pnpm install"; pnpm install; fi
+          BUILD_DIR=/var/tmp/gerbil/build-js pnpm build
+      - name: Tests of the packages
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          set +e
+          status=0; summary=""
+          for p in gambit/gambit-scheme gambit/gambit-loader gerbil-scheme gerbil-loader socket-proxy; do
+            echo "::group::test $p"
+            (cd "$p" && timeout 1200 pnpm test); r=$?
+            echo "::endgroup::"
+            summary="$summary$p exit $r"$'\n'; [ $r = 0 ] || status=1
+          done
+          timeout 600 pnpm exec tsc; r=$?
+          summary="${summary}tsc exit $r"$'\n'; [ $r = 0 ] || status=1
+          printf '%s' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: test/run.mjs node
+        if: success() || failure()
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: timeout 1200 node test/run.mjs node

@@ -1,0 +1,55 @@
+From a63e8192994fb1a8c09bf1642bd5b516068b8dc8 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 10:16:13 -0700
+Subject: [PATCH] import-js: named imports with a * in the name, and __proto__
+
+The mark of import-js is a comment, and gerbil-loader's pattern for it
+stops at the first *. The path and the namespace had the * escaped as
+\u002a, but the named imports didn't, so (import-js (a*b) "./x.js") got
+no import declaration and failed at run time as if without the loader.
+Now the names are escaped as well.
+
+The function that returns the imported bindings had them in an object
+literal with "name": value, and "__proto__": value sets the prototype
+instead of a property. The keys are computed now, so each name is an
+own property.
+
+Tests: a module with exports "a*b" and __proto__, imported by name and
+as the namespace, and the declarations that the loader makes.
+---
+ src/gerbil/js/gerbil-loader/test/test.mjs | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/src/gerbil/js/gerbil-loader/test/test.mjs b/src/gerbil/js/gerbil-loader/test/test.mjs
+index 2227d48c9..0c23d8b4c 100644
+--- a/src/gerbil/js/gerbil-loader/test/test.mjs
++++ b/src/gerbil/js/gerbil-loader/test/test.mjs
+@@ -232,6 +232,25 @@ await test('import-js, the declarations', true, async () => {
+           'import { default as $gerbiljs2_0, answer as $gerbiljs2_1 } from "./shell.js";']
+     .every((line) => declarations.includes(line)) && !code.includes('gerbil-import-js');
+ });
++// a name with a * has to be escaped in the mark, a comment; __proto__ has to be a property
++write('imports/odd.js', `
++const star = 'star', proto = 'proto';
++export { star as "a*b", proto as __proto__ };
++`);
++write('imports/odd.ss', `
++(import :std/js)
++(export run)
++(import-js (a*b __proto__) "./odd.js")
++(import-js odd "./odd.js")
++(def (run) (list a*b __proto__ (js-get odd "a*b") (js-get odd "__proto__")))
++`);
++await test('import-js, odd names', ['star', 'proto', 'star', 'proto'],
++           async () => (await build('imports/odd.ss')).run());
++await test('import-js, the declarations of odd names', true, async () => {
++  const { code } = await webpack('imports/odd.ss');
++  return code.includes('import { "a*b" as $gerbiljs0_0, __proto__ as $gerbiljs0_1 } from "./odd.js";')
++    && code.includes('["__proto__"]: $gerbiljs0_1') && !code.includes('gerbil-import-js');
++});
+ write('imports/bad-spec.ss', '(import :std/js) (import-js (1) "./shell.js")');
+ await test('import-js, a bad spec', /Bad import-js spec/, () => webpack('imports/bad-spec.ss'));
+ write('imports/not-literal.ss', '(import :std/js) (export f) (def (f p) (js-import p))');
+-- 
+2.56.1
+
