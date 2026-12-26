@@ -9,7 +9,7 @@ defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  SHA: fb316c810c71f0434c36063866e3ab4fedfcd483
+  SHA: a990bd541f720f1dd2ca671175aa0928ff6f14e1
   TESTS: "std/net/http/... tools/gxhttpd-test.ss"
 jobs:
   tests:
