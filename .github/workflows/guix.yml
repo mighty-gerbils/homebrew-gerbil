@@ -52,11 +52,14 @@ jobs:
           guix time-machine -C /w/channels.scm -- build --cores=3 gerbil
           guix time-machine -C /w/channels.scm -- shell --pure gerbil node bash-minimal coreutils -- bash /guix/check.sh
           END
-          # Codeberg often answers Guix's own clone with 504. All branches: the
-          # keyring for the signatures is one of them.
-          for i in 1 2 3 4 5 6; do
-              git clone --quiet --mirror https://codeberg.org/guix/guix.git "$RUNNER_TEMP/guix.git" && break
-              [ $i -lt 6 ]; rm -rf "$RUNNER_TEMP/guix.git"; sleep 60
+          # Codeberg answers a whole clone with 504. Get the history from an old
+          # mirror, and only what is newer from Codeberg. Guix checks the
+          # signatures, with the keys of the keyring branch.
+          git clone --quiet --mirror https://github.com/guix-mirror/guix.git "$RUNNER_TEMP/guix.git"
+          for i in 1 2 3 4; do
+              git -C "$RUNNER_TEMP/guix.git" fetch --quiet https://codeberg.org/guix/guix.git \
+                  +master:master +keyring:keyring && break
+              [ $i -lt 4 ]; sleep 120
           done
           git -C "$RUNNER_TEMP/guix.git" log -1 --format='%H %cd' master
           sudo chown -R root:root "$RUNNER_TEMP/guix.git"
