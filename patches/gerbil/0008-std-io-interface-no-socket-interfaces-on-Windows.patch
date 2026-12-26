@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:06:26 -0700
+Subject: [PATCH] std/io/interface: no socket interfaces on Windows
+
+:std has no sockets there yet, and format, getopt and others need the rest of the interfaces.
+---
+ src/std/io/interface.ss | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/src/std/io/interface.ss b/src/std/io/interface.ss
+index 18ac99850..19bd1e4b0 100644
+--- a/src/std/io/interface.ss
++++ b/src/std/io/interface.ss
+@@ -3,9 +3,13 @@
+ ;;; Standard IO interfaces
+ (import ./interface/base
+         ./interface/bio
+-        ./interface/msg
+-        ./interface/socket)
++        ./interface/msg)
+ (export (import: ./interface/base
+                   ./interface/bio
+-                  ./interface/msg
+-                  ./interface/socket))
++                  ./interface/msg))
++;; :std has no sockets on Windows yet
++(cond-expand
++  (windows)
++  (else
++   (import ./interface/socket)
++   (export (import: ./interface/socket))))
