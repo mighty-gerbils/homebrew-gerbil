@@ -11,8 +11,10 @@ for d in src/std/*/; do
 done
 for f in src/std/*-test.ss; do groups="$groups ${f#src/}"; done
 status=0
-for g in $groups; do
+# std/ensemble has timing-dependent tests: run it three times
+for g in $groups std/ensemble/... std/ensemble/...; do
   log="$logs/test-$(echo "$g" | sed 's|[/.]\+|_|g').log"
+  [ -e "$log" ] && log="$log.$(ls "$log"* | wc -l)"
   if ./build.sh test "$g" > "$log" 2>&1; then
     echo "PASS $g"
   else

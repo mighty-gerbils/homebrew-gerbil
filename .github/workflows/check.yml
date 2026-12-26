@@ -67,7 +67,11 @@ jobs:
           tail -30 "$GITHUB_WORKSPACE/logs/test-gerbil.log"
       - name: std tests
         if: ${{ !cancelled() }}
-        run: sh measure/tests.sh "$HOME/gerbil" "$GITHUB_WORKSPACE/logs" 2>&1 | tee logs/tests-summary.log; exit ${PIPESTATUS[0]}
+        run: |
+          # not as root: std/shell-test checks that a file without permissions can't be read
+          useradd -m tester
+          chmod 755 "$HOME" && chown -R tester "$HOME/gerbil" && chmod 777 logs
+          runuser -u tester -- env LANG=C.UTF-8 LC_ALL=C.UTF-8 sh measure/tests.sh "$HOME/gerbil" "$GITHUB_WORKSPACE/logs" 2>&1 | tee logs/tests-summary.log; exit ${PIPESTATUS[0]}
       - name: Results
         if: ${{ !cancelled() }}
         run: |
