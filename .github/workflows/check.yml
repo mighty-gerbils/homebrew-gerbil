@@ -1,0 +1,74 @@
+# Branches js-defer-yield (PR #1773) and js-sync-unwrap (PR #1774) of
+# https://git.cons.io/mighty-gerbils/gerbil, and their base v0.19.1-staging to compare:
+# the build with target js, build.sh, then the npm packages' build and tests.
+name: check js-defer-sync
+on:
+  push:
+    branches: ["check/js-defer-sync"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  js:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { branch: js-defer-yield, commit: 6c21e7e1fd1d046703bf5c52f9be65a058393dbd }
+          - { branch: js-sync-unwrap, commit: 29a1b1ce5201f207701eb265152dc840d0880b3c }
+          - { branch: v0.19.1-staging, commit: 8961fd2bf50253d683149d44c6561dcd2a0a6925 }
+    name: ${{ matrix.branch }}
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 3
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Source
+        run: |
+          npm install -g pnpm@12.4.1
+          git clone --branch "${{ matrix.branch }}" https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          git -C /var/tmp/gerbil checkout -q "${{ matrix.commit }}"
+          git -C /var/tmp/gerbil log -1 --format='%H %s'
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --enable-targets=js
+          make -j3
+      - name: build.sh
+        working-directory: /var/tmp/gerbil
+        run: ./run.sh src/gerbil/js/build.sh /var/tmp/gerbil/build-js
+      - name: pnpm install and build
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          if pnpm install --frozen-lockfile; then echo "INSTALL: frozen lockfile"
+          else echo "INSTALL: frozen lockfile failed, plain pnpm install"; pnpm install; fi
+          BUILD_DIR=/var/tmp/gerbil/build-js pnpm build
+      - name: Tests of the packages
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          set +e
+          status=0; summary=""
+          for p in gambit/gambit-scheme gambit/gambit-loader gerbil-scheme gerbil-loader socket-proxy; do
+            echo "::group::test $p"
+            (cd "$p" && timeout 1200 pnpm test); r=$?
+            echo "::endgroup::"
+            summary="$summary$p exit $r"$'\n'; [ $r = 0 ] || status=1
+          done
+          timeout 600 pnpm exec tsc; r=$?
+          summary="${summary}tsc exit $r"$'\n'; [ $r = 0 ] || status=1
+          printf '%s' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: test/run.mjs node
+        if: always()
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: timeout 1200 node test/run.mjs node
