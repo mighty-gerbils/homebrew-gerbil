@@ -9,7 +9,7 @@ index 30cc465a..bb3c6db8 100644
  #else
    ___half_duplex_pipe select_abort; /* POSIX self-pipe */
 diff --git a/lib/os_io.c b/lib/os_io.c
-index 09fbd383..7a448c95 100644
+index 09fbd383..80804fc9 100644
 --- a/lib/os_io.c
 +++ b/lib/os_io.c
 @@ -917,5 +917,7 @@ HANDLE wait_obj;)
@@ -291,8 +291,8 @@ index 09fbd383..7a448c95 100644
 +SOCKET s;)
 +{
 +  /*
-+   * getpeername is not used, because it can succeed for a connection
-+   * that is refused.
++   * getpeername is not used, because it also succeeds while the
++   * connection is still being made.
 +   */
 +
 +  DWORD secs;
@@ -848,7 +848,7 @@ index f9631ee8..29855365 100644
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
-index 00000000..748e8af2
+index 00000000..bd98431b
 --- /dev/null
 +++ b/tests/raw-devices.scm
 @@ -0,0 +1,859 @@
@@ -1191,7 +1191,7 @@ index 00000000..748e8af2
 +static int is_connected (int fd)
 +{
 +#ifdef ___OS_WIN32
-+  /* getpeername can succeed for a connection that is refused */
++  /* getpeername also succeeds while the connection is being made */
 +  DWORD secs;
 +  int len = sizeof (secs);
 +  return getsockopt (SOCK_FROM_FD(fd), SOL_SOCKET, SO_CONNECT_TIME, (char*)&secs, &len) == 0 &&
