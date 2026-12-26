@@ -16,7 +16,11 @@ jobs:
     steps:
       - run: |
           git clone --branch "${GITHUB_REF_NAME#check/}" https://git.cons.io/mighty-gerbils/gerbil.git "$RUNNER_TEMP/gerbil"
-          make -C "$RUNNER_TEMP/gerbil/dist/container" debian docker=docker jobs=1 \
+          git -C "$RUNNER_TEMP/gerbil" submodule update --init
+          # Docker's builder has no limit for memory. Show that Podman's works.
+          printf 'FROM docker.io/library/debian:13\nRUN cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max\n' |
+              sudo podman build --memory=8g --memory-swap=8g -
+          make -C "$RUNNER_TEMP/gerbil/dist/container" debian docker="sudo podman" jobs=1 \
               build_args="--memory=8g --memory-swap=8g"
   tests:
     strategy:
