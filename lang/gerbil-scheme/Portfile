@@ -32,9 +32,8 @@ depends_lib-append      port:sqlite3 \
 set gerbil_base         ${prefix}/libexec/${name}
 set gerbil_home         ${gerbil_base}/v${version}
 
-# GCC, unless the variant clang is chosen: clang takes five times as long for the
-# C code of Gerbil, also when gxc compiles programs. That's why GCC is needed at
-# run time too.
+# GCC, unless the variant clang is chosen: it makes faster programs of the C code
+# of Gerbil. gxc calls it to compile programs, so it is needed at run time too.
 variant clang description {Use the clang of Xcode instead of GCC} {}
 if {![variant_isset clang]} {
     compiler.whitelist      macports-gcc-15
@@ -65,7 +64,8 @@ post-destroot {
 test.run                yes
 test.cmd                ./run.sh
 test.target
-test.args               gxi -e "(displayln (gerbil-version-string))"
+# single quotes: Tcl keeps those for the shell
+test.args               gxi -e '(displayln (gerbil-version-string))'
 
 livecheck.type          regex
 livecheck.url           https://git.cons.io/mighty-gerbils/gerbil/tags
