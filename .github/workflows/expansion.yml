@@ -1,0 +1,83 @@
+# What code for phase sections costs when the compiler runs: https://git.cons.io/mighty-gerbils/gerbil/pulls/1794
+# Per variant: stage1, its own bootstrap, and stage1 again, so that the new compiler has compiled
+# the core. Then 3 consecutive runs per group on one core, groups in the order A B B A.
+name: expansion
+on:
+  push:
+    branches: ["measure/expansion"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  pair:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [no-c-entries, data-split]
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 355
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps time util-linux zlib1g-dev
+          git config --global user.name check
+          git config --global user.email check@localhost
+          git config --global --add safe.directory '*'
+          git clone --branch expander-postpone-bodies https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          ./configure --prefix=/var/tmp/prefix --enable-march= --enable-c-entries=192
+          make -j4 boot > /tmp/log 2>&1 || { tail -60 /tmp/log; exit 1; }
+          cp -a /var/tmp/gerbil /var/tmp/clean
+      - name: Build both
+        run: |
+          run() { "$@" > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }; }
+          for v in before ${{ matrix.variant }}; do
+            cd /var/tmp; rm -rf gerbil; cp -a clean gerbil; cd gerbil
+            case $v in
+              no-c-entries) git merge -q -m merge origin/interface-code-size;;
+              data-split) git merge -q -m merge origin/phase-init-data
+                sed -i 's/^    \["-no-c-entries"\]$/    []/' src/gerbil/compiler/driver.ss
+                git diff --stat; git commit -q -a -m split;;
+            esac
+            run make -j4 stage0; run make -j4 stage1
+            echo "RESULT $v core-phase-KB first $(du -ck build/lib/gerbil/core/*~[1-9]*.o1 | tail -1 | cut -f1)"
+            run make rebootstrap
+            git diff --shortstat -- src/bootstrap; git add -A src/bootstrap; git commit -q --allow-empty -m bootstrap
+            run make boot-clean; run make -j4 stage0
+            /usr/bin/time -o /tmp/t -f '%e %U %S' make -j4 stage1 > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }
+            echo "RESULT $v stage1 wall/user/sys $(tail -1 /tmp/t)"
+            echo "RESULT $v core-phase-KB second $(du -ck build/lib/gerbil/core/*~[1-9]*.o1 | tail -1 | cut -f1)"
+            /usr/bin/time -o /tmp/t -f '%e %U %S' make stdlib > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }
+            echo "RESULT $v stdlib wall/user/sys $(tail -1 /tmp/t)"
+            cd ..; mv gerbil tree-$v
+          done
+      - name: Measure
+        env:
+          GERBIL_BUILD_CORES: 1
+        run: |
+          grep -m1 'model name' /proc/cpuinfo; lscpu -e; gcc --version | head -1
+          set +x
+          files="text/parser/ebnf/rx-parser.ss text/parser/ebnf/lang.ss encoding/json/reader.ss encoding/protobuf/io.ss ensemble/host/config.ss ensemble/network/connection.ss serde/serialize.ss text/markup/djot/inline.ss text/markup/html/tokenizer.ss text/markup/tal/compiler.ss format/reader.ss iter/iterators.ss make.ss"
+          for v in before ${{ matrix.variant }} ${{ matrix.variant }} before; do
+            mv /var/tmp/tree-$v /var/tmp/gerbil; cd /var/tmp/gerbil; sleep 60
+            for w in rebootstrap expand; do
+              for i in 0 1 2 3; do
+                case $w in
+                  rebootstrap) set -- make rebootstrap;;
+                  expand) set -- ./run.sh sh -c 'cd src/std; for f; do gxc -S -d /tmp/out $f || exit 1; done' sh $files;;
+                esac
+                taskset -c 2 /usr/bin/time -o /tmp/t -f '%e %U %S' "$@" > /tmp/log 2>&1 || { tail -40 /tmp/log; exit 1; }
+                # run 0 warms the caches
+                echo "RESULT $w $v run=$i wall/user/sys $(tail -1 /tmp/t)"
+              done
+              sleep 20
+            done
+            git status --short | head -3
+            cd /; mv /var/tmp/gerbil /var/tmp/tree-$v
+          done
