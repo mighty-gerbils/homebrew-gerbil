@@ -12,6 +12,13 @@ class GerbilScheme < Formula
     regex(/^v?(\d+(?:\.\d+)+)$/i)
   end
 
+  bottle do
+    root_url "https://git.cons.io/mighty-gerbils/homebrew-gerbil/releases/download/gerbil-scheme-0.19"
+    sha256 arm64_sequoia: "30f8e69683caa0db171826e0547fd423dd9ad5e67ae5d312c316b13da8ee3c0d"
+    sha256 arm64_linux: "fc00b728bb00826e83a80261b552a42fe2826cdd9d6120ab9680b92040a23a2b"
+    sha256 x86_64_linux: "ca07fa05d686a011e576255b1aac94fc368f6a205bb1a6111096da3a267a282f"
+  end
+
   depends_on "pkgconf" => :build
   depends_on "openssl@4"
 
