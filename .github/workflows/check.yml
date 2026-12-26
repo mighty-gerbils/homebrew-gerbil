@@ -1,0 +1,33 @@
+# A full build of v0.19.1-staging of https://git.cons.io/mighty-gerbils/gerbil, and the tests of std/make
+name: check
+on:
+  push:
+    branches: ["check/staging-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  tests:
+    runs-on: ubuntu-24.04-arm
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          git -C /var/tmp/gerbil log --oneline -3
+      - working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j4
+      - working-directory: /var/tmp/gerbil
+        run: |
+          ./build.sh test std/make-test.ss
+          ./build.sh test std/os/memory-test.ss
+          ./build.sh test gerbil/test/...
