@@ -234,7 +234,17 @@
           (new-http-server
            (ServerConfig
             mux: (new-static-mux path: "/base" (new-caching-file-handler path)
-                                 path: "/new" (patched-caching-file-handler path))
+                                 ;; the same handler, sending fields as long as those of /new
+                                 path: "/base-fields" (RequestHandler
+                                                       (make-caching-file-handler
+                                                        path
+                                                        [(cons "ETag" "\"640114-7-66391ae1eafb6\"")
+                                                         (cons "Last-Modified" "Sat, 26 Dec 2026 23:20:02 GMT")
+                                                         (cons "Content-Type" (mime-file-type path))
+                                                         (cons "Cache-Control" "no-cache")]
+                                                        #f #f))
+                                 path: "/new" (patched-caching-file-handler path)
+                                 path: "/new-without-cache-control" (patched-caching-file-handler path cache-control: #f))
             log: (stderr-log-sink)
             listen: [(string-append "inet4:127.0.0.1:" port)]))))
     (Server-start! server)
