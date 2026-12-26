@@ -27,6 +27,7 @@ build() {
   make clean > /dev/null 2>&1
   make -j"$jobs" core > "$here/logs/build-$name.log" 2>&1 || { tail -40 "$here/logs/build-$name.log"; return 1; }
   grep -i -A3 'os_io\.c.*warning' "$here/logs/build-$name.log" | head -40
+  return 0
 }
 unit() {
   (cd tests && timeout 300 ../gsi/gsi -:~~bin=../bin,~~lib=../lib,~~include=../include -f "unit-tests/12-os/$1.scm" \
