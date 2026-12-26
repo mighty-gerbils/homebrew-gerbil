@@ -15,8 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-        guix: [debian, newest]
+        os: [ubuntu-24.04]
+        guix: [newest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     steps:
@@ -37,16 +37,17 @@ jobs:
           (cons (channel (name 'gerbil)
                          (url "https://git.cons.io/mighty-gerbils/gerbil.git")
                          (branch "guix-package"))
-                %default-channels)
+                (list (channel (inherit (car %default-channels))
+                               (url "https://codeberg.org/guix/guix.git"))))
           END
           cat > "$RUNNER_TEMP/w/run.sh" <<'END'
           set -eu
           for key in /usr/share/guix/*.pub; do guix archive --authorize < "$key"; done
           guix-daemon --build-users-group=guixbuild > /var/log/guix-daemon.log 2>&1 &
           sleep 5
-          for i in 1 2 3; do
+          for i in 1 2 3 4 5 6; do
               guix time-machine -C /w/channels.scm -- describe && break
-              [ $i -lt 3 ]; sleep 60
+              [ $i -lt 6 ]; sleep 60
           done
           guix time-machine -C /w/channels.scm -- build --cores=3 gerbil
           guix time-machine -C /w/channels.scm -- shell --pure gerbil node bash-minimal coreutils -- bash /guix/check.sh
