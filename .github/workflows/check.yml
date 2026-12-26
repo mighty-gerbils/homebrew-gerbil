@@ -9,19 +9,6 @@ defaults:
   run:
     shell: bash -xeuo pipefail {0}
 jobs:
-  # The whole build within 8 GB, without swap, on one core
-  small:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    steps:
-      - run: |
-          git clone --branch "${GITHUB_REF_NAME#check/}" https://git.cons.io/mighty-gerbils/gerbil.git "$RUNNER_TEMP/gerbil"
-          git -C "$RUNNER_TEMP/gerbil" submodule update --init
-          # Docker's builder has no limit for memory. Show that Podman's works.
-          printf 'FROM docker.io/library/debian:13\nRUN cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max\n' |
-              sudo podman build --memory=8g --memory-swap=8g -
-          make -C "$RUNNER_TEMP/gerbil/dist/container" debian docker="sudo podman" jobs=1 \
-              build_args="--memory=8g --memory-swap=8g"
   tests:
     strategy:
       fail-fast: false
@@ -42,13 +29,6 @@ jobs:
         run: |
           ./configure --prefix=/var/tmp/prefix --enable-march=
           make -j3
-      - name: Memory and graph of the discovery
-        working-directory: /var/tmp/gerbil/src/std
-        run: |
-          find . -name '*.ss' ! -name '*-test.ss' ! -name 'build*' ! -path '*test-support*' | sed 's|^\./|'"$PWD"'/|' | sort > /tmp/files
-          ../../run.sh /usr/bin/time -v gxc -deps -o /tmp/graph $(cat /tmp/files) 2>&1 | grep -v '^\*\*\* WARN' | tail -25 || true
-      - name: Test the compiler and std/make
+      - name: Test the network
         working-directory: /var/tmp/gerbil
-        run: |
-          ./build.sh test std/make-test.ss
-          ./build.sh test gerbil/test/...
+        run: ./build.sh test std/ensemble/network/...
