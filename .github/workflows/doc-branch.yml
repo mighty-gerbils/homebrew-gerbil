@@ -1,0 +1,98 @@
+# The full build of a ref of https://git.cons.io/mighty-gerbils/gerbil (by default the doc
+# branch) with the JavaScript target, its JavaScript packages, and the documentation site with
+# the REPL. The site (build/doc) and the packages' dist are artifacts, so a deploy can take them
+# instead of building. The steps are those of the v0.19 docsite howto:
+#   gh workflow run doc-branch.yml -R mighty-gerbils/homebrew-gerbil --ref check/doc-branch -f ref=<ref>
+name: doc-branch
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "branch, tag or commit of git.cons.io/mighty-gerbils/gerbil"
+        default: v0.19.1-doc
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: doc-branch-${{ inputs.ref || 'v0.19.1-doc' }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+env:
+  REF: ${{ inputs.ref || 'v0.19.1-doc' }}
+  SRC: ${{ github.workspace }}/gerbil
+  LOGS: ${{ github.workspace }}/logs
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 12.4.1 }
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
+          mkdir -p "$LOGS"
+          nproc; free -g; df -h "$GITHUB_WORKSPACE"; node --version; pnpm --version
+      - name: Source
+        run: |
+          git clone https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
+          cd "$SRC"
+          git checkout -q --detach "origin/$REF" 2>/dev/null || git checkout -q --detach "$REF"
+          sha="$(git rev-parse HEAD)"
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+          echo "SHORT=${sha:0:9}" >> "$GITHUB_ENV"
+          git log -1 --format='%H %s' | tee "$LOGS/source.txt"
+      - name: Build (configure --enable-targets=js, make)
+        working-directory: gerbil
+        run: |
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= --enable-targets=js 2>&1 | tee "$LOGS/configure.log"
+          make -j"$(nproc)" 2>&1 | tee "$LOGS/make.log"
+      - name: Gerbil in JavaScript (build.sh build-js)
+        working-directory: gerbil
+        run: ./run.sh src/gerbil/js/build.sh "$PWD/build-js" 2>&1 | tee "$LOGS/build-js.log"
+      - name: JavaScript packages (pnpm install, build)
+        working-directory: gerbil/src/gerbil/js
+        run: |
+          # not frozen: the lockfile of a doc branch can lag behind its package.json files
+          pnpm install --no-frozen-lockfile 2>&1 | tee "$LOGS/pnpm-install.log"
+          BUILD_DIR="$SRC/build-js" pnpm build 2>&1 | tee "$LOGS/pnpm-build.log"
+      - name: JavaScript packages (pnpm test)
+        working-directory: gerbil/src/gerbil/js
+        run: pnpm test 2>&1 | tee "$LOGS/pnpm-test.log"
+      - name: Doc site (make doc)
+        working-directory: gerbil
+        run: |
+          (cd doc/app && pnpm install --no-frozen-lockfile) 2>&1 | tee "$LOGS/doc-app-install.log"
+          make doc 2>&1 | tee "$LOGS/make-doc.log"
+          test -f build/doc/index.html
+          test -f build/doc/repl/index.html || { echo "::error::build/doc has no REPL"; exit 1; }
+          printf 'ref %s\ncommit %s\nrun %s/%s/actions/runs/%s\n' "$REF" "$SHA" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build/doc/BUILD-INFO.txt
+          du -sh build/doc build-js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: doc-site-${{ env.SHORT }}
+          path: gerbil/build/doc
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: js-dist-${{ env.SHORT }}
+          path: |
+            gerbil/src/gerbil/js/gerbil-*/dist
+            gerbil/src/gerbil/js/gambit/*/dist
+            gerbil/src/gerbil/js/socket-proxy/dist
+          if-no-files-found: error
+          retention-days: 30
+      - if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ github.run_id }}
+          path: logs
+          retention-days: 14
