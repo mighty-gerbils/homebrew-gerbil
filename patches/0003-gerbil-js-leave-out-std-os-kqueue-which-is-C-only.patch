@@ -1,6 +1,6 @@
 From 26386707b285505be3defb233a45c107e3714f7e Mon Sep 17 00:00:00 2001
 Date: Fri, 25 Dec 2026 23:43:42 -0700
-Subject: [PATCH 3/3] gerbil/js: leave out std/os/kqueue, which is C only
+Subject: [PATCH 3/4] gerbil/js: leave out std/os/kqueue, which is C only
 
 Its only importer, os/signal-handler, doesn't need it in JavaScript. So the
 library for js is complete on macOS and the BSDs, and an error there stops

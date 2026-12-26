@@ -1,0 +1,5 @@
+(import :std/debug/heap)
+(export main)
+(def (try-it name thunk)
+  (displayln name ": " (with-catch (lambda (e) (call-with-output-string (cut display-exception e <>))) thunk)))
+(def (main . args) (displayln "loaded") (try-it "usage" memory-usage) (try-it "count" (lambda () (count-still) 1)) (try-it "walk" walk-heap!)  (try-it "dump" dump-heap-stats!) (displayln "end"))
