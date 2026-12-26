@@ -1,0 +1,73 @@
+# Branch js-pife of https://git.cons.io/mighty-gerbils/gerbil (module functions compiled
+# eagerly), and its base js-module-trim (PRs #1660 and #1732) to compare:
+# the build with target js, build.sh, then the npm packages' build and tests.
+name: check js-pife
+on:
+  push:
+    branches: ["check/js-pife"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  js:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { branch: js-pife, commit: ef98705818425ee5d5e5f0feebea06637517fc1f }
+          - { branch: js-module-trim, commit: a4f3c72ed934d4ceb50b22aff1d7ecf5532118fe }
+    name: ${{ matrix.branch }}
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 3
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps wget xz-utils zlib1g-dev
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Source
+        run: |
+          npm install -g pnpm@12.4.1
+          git clone --branch "${{ matrix.branch }}" https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          git -C /var/tmp/gerbil checkout -q "${{ matrix.commit }}"
+          git -C /var/tmp/gerbil log -1 --format='%H %s'
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --enable-targets=js
+          make -j3
+      - name: build.sh
+        working-directory: /var/tmp/gerbil
+        run: GERBIL_BUILD_CORES=4 ./run.sh src/gerbil/js/build.sh /var/tmp/gerbil/build-js
+      - name: pnpm install and build
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          if pnpm install --frozen-lockfile; then echo "INSTALL: frozen lockfile"
+          else echo "INSTALL: frozen lockfile failed, plain pnpm install"; pnpm install; fi
+          BUILD_DIR=/var/tmp/gerbil/build-js pnpm build
+      - name: Tests of the packages
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          set +e
+          status=0; summary=""
+          for p in gambit/gambit-scheme gambit/gambit-loader gerbil-scheme gerbil-loader socket-proxy; do
+            echo "::group::test $p"
+            (cd "$p" && timeout 1200 pnpm test); r=$?
+            echo "::endgroup::"
+            summary="$summary$p exit $r"$'\n'; [ $r = 0 ] || status=1
+          done
+          timeout 600 pnpm exec tsc; r=$?
+          summary="${summary}tsc exit $r"$'\n'; [ $r = 0 ] || status=1
+          printf '%s' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: test/run.mjs node
+        if: success() || failure()
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: timeout 1200 node test/run.mjs node
