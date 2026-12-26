@@ -1,0 +1,287 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 23:35:56 -0700
+Subject: [PATCH] build: the core with MinGW in MSYS2
+
+Pass native paths to the programs, use the names with .exe and .bat, and wait for gsi in
+the bootstrap shim. The tools are a small launcher for gerbil.exe instead of symbolic
+links. Gambit finds its files from the place of the program.
+---
+ configure             | 13 ++++++++-
+ src/build.sh          | 53 +++++++++++++++++++++++++++--------
+ src/gerbil/boot-gxi.c | 17 +++++++++++
+ src/gerbil/launcher.c | 65 +++++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 135 insertions(+), 13 deletions(-)
+ create mode 100644 src/gerbil/launcher.c
+
+diff --git a/configure b/configure
+index 5c781cbe1..09c831133 100755
+--- a/configure
++++ b/configure
+@@ -147,6 +147,17 @@ else
+     readonly rpath_sep="="
+ fi
+ 
++# A native Windows build finds its files from the place of the program, so that
++# the package works in any directory.
++case $(uname) in
++    MINGW*|UCRT*|CLANG*)
++        gambit_dir="--enable-gambitdir=~~execdir/.."
++        ;;
++    *)
++        gambit_dir=""
++        ;;
++esac
++
+ case $(uname) in
+     OpenBSD)
+         gambit_march=""
+@@ -158,7 +169,7 @@ esac
+ 
+ gerbil_shared=f
+ gambit_tag="${default_gambit_tag}"
+-gambit_config="${default_gambit_config}"
++gambit_config="${default_gambit_config} ${gambit_dir}"
+ gambit_shared="--disable-shared"
+ case $(uname -sm) in
+     "Linux x86_64") c_entries=auto ;;
+diff --git a/src/build.sh b/src/build.sh
+index da47978da..408617ab6 100755
+--- a/src/build.sh
++++ b/src/build.sh
+@@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
+     exit 1
+ fi
+ 
++# On Windows this script runs in MSYS2, but the programs that it builds are native.
++# They need D:/x where the shell has /d/x, except in PATH, which MSYS2 converts.
++case "$(uname -s)" in
++    MINGW*|UCRT*|CLANG*)
++        readonly windows=t exe=.exe bat=.bat
++        native_path() { cygpath -m "$1"; }
++        ;;
++    *)
++        readonly windows=f exe="" bat=""
++        native_path() { echo "$1"; }
++        ;;
++esac
++
+ ## global constants
+-readonly GERBIL_SOURCE="$(pwd -P)"
++readonly GERBIL_SOURCE="$(native_path "$(pwd -P)")"
+ readonly GERBIL_BASE="$(dirname "${GERBIL_SOURCE}")"
+ readonly GERBIL_STAGE0="${GERBIL_BASE}/bootstrap"
+ 
+@@ -39,7 +52,7 @@ export GERBIL_SOURCE GERBIL_STAGE0
+ GERBIL_BUILD_PREFIX="${GERBIL_BASE}/build"
+ export GERBIL_BUILD_PREFIX
+ 
+-GERBIL_GSC="${GERBIL_BUILD_PREFIX}/bin/gsc"
++GERBIL_GSC="${GERBIL_BUILD_PREFIX}/bin/gsc${exe}"
+ export GERBIL_GSC
+ 
+ GERBIL_LOADPATH="${GERBIL_BUILD_PREFIX}/lib"
+@@ -48,7 +61,8 @@ export GERBIL_LOADPATH
+ GAMBOPT="~~bin=${GERBIL_BUILD_PREFIX}/bin,~~lib=${GERBIL_BUILD_PREFIX}/lib,~~include=${GERBIL_BUILD_PREFIX}/include"
+ export GAMBOPT
+ 
+-PATH="${GERBIL_BUILD_PREFIX}/bin:${GERBIL_STAGE0}/bin:${PATH}"
++base_path="$(dirname "$(pwd -P)")"
++PATH="${base_path}/build/bin:${base_path}/bootstrap/bin:${PATH}"
+ export PATH
+ 
+ # required when --enable-shared
+@@ -129,8 +143,8 @@ build_gambit() {
+     make -j1 deselect-gen-for-commit) || die
+ 
+   feedback_mid "Installing Gambit to ${GERBIL_BUILD_PREFIX}"
+-  cp -v gambit/gsi/gsi "${GERBIL_STAGE0}/bin"
+-  cp -v gambit/gsc/gsc gambit/bin/gambuild-C "${GERBIL_BUILD_PREFIX}/bin"
++  cp -v gambit/gsi/gsi${exe} "${GERBIL_STAGE0}/bin"
++  cp -v gambit/gsc/gsc${exe} gambit/bin/gambuild-C${bat} "${GERBIL_BUILD_PREFIX}/bin"
+   cp -v gambit/include/gambit.h gambit/include/gambit-not*.h "${GERBIL_BUILD_PREFIX}/include"
+   cp -v gambit/lib/*\#.scm "${GERBIL_BUILD_PREFIX}/lib"
+   cp -v gambit/lib/_define-syntax.scm "${GERBIL_BUILD_PREFIX}/lib"
+@@ -149,7 +163,7 @@ build_gambit() {
+   if grep -q '^BUILD_TARGETS = .*js' gambit/lib/makefile; then
+       (cd gambit/lib && make _gambit.js) || die
+       cp -v gambit/lib/_gambit.js "${GERBIL_BUILD_PREFIX}/lib"
+-      cp -v gambit/bin/gambuild-js "${GERBIL_BUILD_PREFIX}/bin"
++      cp -v gambit/bin/gambuild-js${bat} "${GERBIL_BUILD_PREFIX}/bin"
+   fi
+ }
+ 
+@@ -163,7 +177,7 @@ finalize_stage0 () {
+   local target_bin="${2}"
+   cp -v gerbil/boot/*.scm \
+      "${target_lib}"
+-  cp -v gerbil/boot-gxi \
++  cp -v gerbil/boot-gxi${exe} \
+      "${target_bin}"
+ }
+ 
+@@ -173,24 +187,39 @@ clean_stage0() {
+   rm -rf "${GERBIL_STAGE0}"
+ }
+ 
++# The tools are the gerbil binary, by another name.
++link_tool () {
++  local target_bin="${1}"
++  local tool="${2}"
++  if [ "${windows}" = t ]; then
++    ${CC:-cc} -O2 -s -o "${target_bin}/${tool}.exe" gerbil/launcher.c || die
++  else
++    (cd "${target_bin}" && ln -sf gerbil "${tool}")
++  fi
++}
++
+ finalize_stage1 () {
+   local target_lib="${1}"
+   local target_bin="${2}"
+   cp -v gerbil/interactive/*.ss \
+      "${target_lib}"
+-  (cd "${target_bin}" && ln -sf gerbil gxi)
+-  (cd "${target_bin}" && ln -sf gerbil gxc)
++  link_tool "${target_bin}" gxi
++  link_tool "${target_bin}" gxc
+ }
+ 
+ # GCC emits vzeroupper even on scalar tail jumps between Gambit hosts.
+ # Keep this local to the core. Native extensions may mix AVX and legacy SSE.
++gambuild_flag () {
++  gambuild-C${bat} "$1" | tr -d '\r'
++}
++
+ core_compile () (
+   local flags
+-  flags=$(gambuild-C CORCXXFLAGS_GAMBUILD)
++  flags=$(gambuild_flag CORCXXFLAGS_GAMBUILD)
+   case " $flags " in
+     *" -mvzeroupper "*|*" -mno-vzeroupper "*) ;;
+     *)
+-      if $(gambuild-C C_COMPILER) $(gambuild-C FLAGS_OBJ) -mno-vzeroupper \
++      if $(gambuild_flag C_COMPILER) $(gambuild_flag FLAGS_OBJ) -mno-vzeroupper \
+            -dM -E -x c /dev/null 2>/dev/null | grep -q '^#define __x86_64__ '; then
+         export CORCXXFLAGS_GAMBUILD="$flags -mno-vzeroupper"
+       fi
+@@ -341,7 +370,7 @@ link_tools () {
+       # Test modules are run by gxtest, not installed as commands.
+       case "${tool}" in *-test.ss) continue ;; esac
+       toolname=$(basename "${tool}" .ss)
+-      (cd "${GERBIL_BUILD_PREFIX}/bin" && ln -sf gerbil "${toolname}")
++      link_tool "${GERBIL_BUILD_PREFIX}/bin" "${toolname}"
+   done
+ }
+ 
+diff --git a/src/gerbil/boot-gxi.c b/src/gerbil/boot-gxi.c
+index c10d8484a..235643758 100644
+--- a/src/gerbil/boot-gxi.c
++++ b/src/gerbil/boot-gxi.c
+@@ -7,6 +7,9 @@
+ #include <string.h>
+ #include <stdlib.h>
+ #include <stdio.h>
++#ifdef _WIN32
++#include <process.h>
++#endif
+ 
+ // these may be patched by configure/install
+ static char *default_gerbil_home = NULL;
+@@ -67,12 +70,26 @@ void exec_gxi(char *gsi,
+               int argc, char **argv) {
+   char **gsi_argv = gxi_argv(gerbil_home, runtime_opts, argc, argv);
+   gxi_setenv(gerbil_home);
++#ifdef _WIN32
++  // execvp returns to the caller at once here, without the exit status.
++  // The arguments are joined with spaces, which is enough for the build.
++  intptr_t status = _spawnvp(_P_WAIT, gsi, (const char *const *)gsi_argv);
++  if (status != -1) {
++    exit(status);
++  }
++  perror("_spawnvp");
++#else
+   execvp(gsi, gsi_argv);
+   perror("execvpe");
++#endif
+ }
+ 
+ void gxi_setenv(char *gerbil_home) {
++#ifdef _WIN32
++  _putenv_s("GERBIL_HOME", gerbil_home);
++#else
+   setenv("GERBIL_HOME", gerbil_home, 1);
++#endif
+ }
+ 
+ char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
+diff --git a/src/gerbil/launcher.c b/src/gerbil/launcher.c
+new file mode 100644
+index 000000000..2612ce9f1
+--- /dev/null
++++ b/src/gerbil/launcher.c
+@@ -0,0 +1,65 @@
++// Windows has no usable symbolic links, so gxi.exe, gxc.exe and the other tools are copies
++// of this small program. It runs the gerbil.exe next to it with the same command line;
++// gerbil takes the tool to run from the first word.
++#include <windows.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <wchar.h>
++
++#define MAX_PATH_LENGTH 32768
++
++// gerbil gets a console interrupt itself; wait for it to finish
++static BOOL WINAPI ignore_interrupt(DWORD event) {
++  return event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT;
++}
++
++static int fail(const char *what) {
++  fprintf(stderr, "%s failed: Windows error %lu\n", what, GetLastError());
++  return 127;
++}
++
++int main(void) {
++  static wchar_t program[MAX_PATH_LENGTH + 16];
++  DWORD length = GetModuleFileNameW(NULL, program, MAX_PATH_LENGTH);
++  if (length == 0 || length == MAX_PATH_LENGTH) {
++    return fail("GetModuleFileName");
++  }
++  wchar_t *name = wcsrchr(program, L'\\');
++  wcscpy(name ? name + 1 : program, L"gerbil.exe");
++
++  // CreateProcess may write to the command line
++  wchar_t *command = _wcsdup(GetCommandLineW());
++  if (!command) {
++    return fail("_wcsdup");
++  }
++
++  // gerbil ends when this program is killed, but the processes that it starts do not
++  HANDLE job = CreateJobObjectW(NULL, NULL);
++  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
++  limits.BasicLimitInformation.LimitFlags =
++    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
++  if (job) {
++    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
++  }
++
++  SetConsoleCtrlHandler(ignore_interrupt, TRUE);
++
++  STARTUPINFOW startup;
++  PROCESS_INFORMATION process;
++  GetStartupInfoW(&startup);
++  if (!CreateProcessW(program, command, NULL, NULL, TRUE, CREATE_SUSPENDED,
++                      NULL, NULL, &startup, &process)) {
++    return fail("Starting gerbil.exe");
++  }
++  if (job) {
++    AssignProcessToJobObject(job, process.hProcess);
++  }
++  ResumeThread(process.hThread);
++  WaitForSingleObject(process.hProcess, INFINITE);
++
++  DWORD status;
++  if (!GetExitCodeProcess(process.hProcess, &status)) {
++    return fail("GetExitCodeProcess");
++  }
++  return (int)status;
++}

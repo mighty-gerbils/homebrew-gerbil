@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 23:35:56 -0700
+Subject: [PATCH] gxc: link and lock without Unix tools on Windows
+
+MinGW has no libdl, and Gambit needs the libraries of Windows for sockets, users and
+timers. There is no flock or /bin/sh, so concurrent builds only share the atomic rename.
+---
+ src/build/build-bach.ss       |  2 ++
+ src/gerbil/compiler/driver.ss | 60 +++++++++++++++++++++++------------
+ 2 files changed, 42 insertions(+), 20 deletions(-)
+
+diff --git a/src/build/build-bach.ss b/src/build/build-bach.ss
+index 120e95d2f..3cfe57a28 100644
+--- a/src/build/build-bach.ss
++++ b/src/build/build-bach.ss
+@@ -34,6 +34,8 @@
+   (def default-ld-options ["-lutil" "-lm" "-lpthread"]))
+  (visualc
+   (def default-ld-options ["Kernel32.Lib" "User32.Lib" "Gdi32.Lib" "WS2_32.Lib" "/subsystem:console" "/entry:WinMainCRTStartup"]))
++ ((or windows mingw64 mingw32)
++  (def default-ld-options ["-lws2_32" "-lnetapi32" "-lwinmm" "-lm"]))
+  (else
+   (def default-ld-options ["-ldl" "-lm"])))
+ 
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index 37b16b68c..1f1694688 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -436,6 +436,7 @@ namespace: gxc
+   (def system-options
+     (cond-expand
+      ((or freebsd netbsd) ["-lutil" "-lm" "-lpthread"])
++     ((or windows mingw64 mingw32) ["-lws2_32" "-lnetapi32" "-lwinmm" "-lm"])
+      (else ["-ldl" "-lm"])))
+   (let loop ((rest modules) (cc []) (ld system-options))
+     (match rest
+@@ -479,13 +480,6 @@ namespace: gxc
+         (else (reverse result))))
+     options))
+ 
+-(def object-file-lock-command
+-  (delay-atomic
+-    (cond
+-     ((zero? (shell-command "command -v flock >/dev/null 2>&1")) '("flock"))
+-     ((zero? (shell-command "command -v lockf >/dev/null 2>&1")) '("lockf" "-k"))
+-     (else (raise-compile-error "Object compilation requires flock or lockf on PATH" #f)))))
+-
+ (def (make-atomic-temp-path target)
+   (string-append (path-strip-extension target)
+                  ".tmp."
+@@ -494,19 +488,45 @@ namespace: gxc
+                  (symbol->string (gensym))
+                  (path-extension target)))
+ 
+-;; Keep the lock file: waiters must all lock the same inode. Recheck
+-;; freshness inside the lock and publish via atomic rename so concurrent
+-;; builds reuse compiled outputs without racing on partial writes.
+-(def (invoke-with-object-file-lock lock-path target source program arguments)
+-  (let ((command (force object-file-lock-command))
+-        (tmp (make-atomic-temp-path target)))
+-    (invoke (car command)
+-      [(cdr command) ... lock-path "/bin/sh" "-c"
+-       "src=$1; dst=$2; tmp=$3; shift 3
+-        [ ! -f \"$dst\" ] || [ \"$src\" -nt \"$dst\" ] || exit 0
+-        trap 'rm -f \"$tmp\"' EXIT
+-        \"$@\" && mv -f \"$tmp\" \"$dst\""
+-       "sh" source target tmp program (arguments tmp) ...])))
++(cond-expand
++  ((or windows mingw64 mingw32)
++   ;; There is no flock or sh. Concurrent builds may both compile an object, but
++   ;; they publish it by an atomic rename. That fails while another process reads
++   ;; the target, which is fine when it is up to date by then.
++   (def (invoke-with-object-file-lock lock-path target source program arguments)
++     (def (fresh?)
++       (and (file-exists? target) (not (file-newer? source target))))
++     (unless (fresh?)
++       (let (tmp (make-atomic-temp-path target))
++         (unwind-protect
++           (begin
++             (invoke program (arguments tmp))
++             (with-catch
++              (lambda (exn) (unless (fresh?) (raise exn)))
++              (cut rename-file tmp target)))
++           (when (file-exists? tmp)
++             (delete-file tmp)))))))
++  (else
++   (def object-file-lock-command
++     (delay-atomic
++       (cond
++        ((zero? (shell-command "command -v flock >/dev/null 2>&1")) '("flock"))
++        ((zero? (shell-command "command -v lockf >/dev/null 2>&1")) '("lockf" "-k"))
++        (else (raise-compile-error "Object compilation requires flock or lockf on PATH" #f)))))
++
++   ;; Keep the lock file: waiters must all lock the same inode. Recheck
++   ;; freshness inside the lock and publish via atomic rename so concurrent
++   ;; builds reuse compiled outputs without racing on partial writes.
++   (def (invoke-with-object-file-lock lock-path target source program arguments)
++     (let ((command (force object-file-lock-command))
++           (tmp (make-atomic-temp-path target)))
++       (invoke (car command)
++         [(cdr command) ... lock-path "/bin/sh" "-c"
++          "src=$1; dst=$2; tmp=$3; shift 3
++           [ ! -f \"$dst\" ] || [ \"$src\" -nt \"$dst\" ] || exit 0
++           trap 'rm -f \"$tmp\"' EXIT
++           \"$@\" && mv -f \"$tmp\" \"$dst\""
++          "sh" source target tmp program (arguments tmp) ...])))))
+ 
+ (def (writable-lock-path? lock-path)
+   (with-catch

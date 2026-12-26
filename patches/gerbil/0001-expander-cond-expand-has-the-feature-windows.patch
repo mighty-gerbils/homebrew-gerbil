@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 23:35:55 -0700
+Subject: [PATCH] expander: cond-expand has the feature windows
+
+The system type of a native Windows build is mingw64 or mingw32; windows covers both.
+The core itself sees it only after the next bootstrap.
+---
+ src/gerbil/expander/root.ss | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/gerbil/expander/root.ss b/src/gerbil/expander/root.ss
+index 53900593c..23d77c20b 100644
+--- a/src/gerbil/expander/root.ss
++++ b/src/gerbil/expander/root.ss
+@@ -243,6 +243,8 @@ namespace: gx
+        (cond
+         ((linux-variant? sys-type)
+          (core-bind-feature! (string->symbol "linux") #f 0 self))
++        ((string-prefix? "mingw" (symbol->string sys-type))
++         (core-bind-feature! 'windows #f 0 self))
+         ((bsd-variant sys-type)
+          => (lambda (sys-prefix)
+               (core-bind-feature! (string->symbol "bsd") #f 0 self)

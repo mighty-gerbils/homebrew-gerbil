@@ -1,0 +1,94 @@
+# A native Windows build of Gerbil's core with MinGW. The changes are for
+# https://git.cons.io/mighty-gerbils/gerbil; GitHub only runs the build.
+name: windows-native
+
+on:
+  push:
+    branches:
+      - windows/native
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-native
+  cancel-in-progress: false
+
+jobs:
+  core:
+    name: ${{ matrix.msystem }}
+    strategy:
+      fail-fast: false
+      matrix:
+        msystem: [UCRT64, MINGW64]
+    runs-on: windows-2025
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          install: git make
+          pacboy: gcc:p pkgconf:p
+      - run: mkdir -p logs && ./fetch.sh 2>&1 | tee logs/fetch.log
+        timeout-minutes: 20
+
+      - id: gambit
+        uses: actions/cache/restore@v5
+        with:
+          path: &gambit-files |
+            gerbil/build
+            gerbil/bootstrap
+            gerbil/build-env.sh
+            gerbil/src/gambit/config.log
+            gerbil/src/gambit/include
+            gerbil/src/gambit/bin
+          key: gambit-${{ matrix.msystem }}-${{ hashFiles('BASE', 'keys/gambit') }}
+      - if: steps.gambit.outputs.cache-hit != 'true'
+        run: ./gambit.sh 2>&1 | tee logs/gambit.log
+        timeout-minutes: 120
+      - if: steps.gambit.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: *gambit-files
+          key: ${{ steps.gambit.outputs.cache-primary-key }}
+
+      - id: stage0
+        uses: actions/cache/restore@v5
+        with:
+          path: gerbil/bootstrap
+          key: stage0-${{ matrix.msystem }}-${{ hashFiles('BASE', 'keys/*') }}
+      - if: steps.stage0.outputs.cache-hit != 'true'
+        run: ./stage0.sh 2>&1 | tee logs/stage0.log
+        timeout-minutes: 90
+      - if: steps.stage0.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: gerbil/bootstrap
+          key: ${{ steps.stage0.outputs.cache-primary-key }}
+
+      - run: ./stage1.sh 2>&1 | tee logs/stage1.log
+        timeout-minutes: 120
+      - run: ./smoke.sh 2>&1 | tee logs/smoke.log
+        timeout-minutes: 30
+
+      - if: always()
+        run: cp gerbil/src/gambit/config.log gerbil/src/gambit/include/config.h logs/ || true
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ matrix.msystem }}
+          path: logs
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        with:
+          name: core-${{ matrix.msystem }}
+          path: |
+            gerbil/build
+            gerbil/build-env.sh
+          retention-days: 7

@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 23:35:56 -0700
+Subject: [PATCH] gerbil: drop .exe from the name that selects the tool
+
+---
+ src/gerbil/main.ss | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/gerbil/main.ss b/src/gerbil/main.ss
+index e8046d65d..0bba55861 100644
+--- a/src/gerbil/main.ss
++++ b/src/gerbil/main.ss
+@@ -240,7 +240,13 @@ package: gerbil
+   (unwind-protect
+     (let* ((cmdline      (command-line))
+            (program      (car cmdline))
+-           (program-name (path-strip-directory program))
++           (program-name (cond-expand
++                           ((or windows mingw64 mingw32)
++                            (let (name (path-strip-directory program))
++                              (if (equal? (path-extension name) ".exe")
++                                (path-strip-extension name)
++                                name)))
++                           (else (path-strip-directory program))))
+            (args         (cdr cmdline)))
+       (if (string-prefix? "gx" program-name)
+         ;; a gerbil tool

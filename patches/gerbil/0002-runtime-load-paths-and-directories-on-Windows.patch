@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <481757+drewc@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 23:35:56 -0700
+Subject: [PATCH] runtime: load paths and directories on Windows
+
+GERBIL_LOADPATH is separated by ; there, as : is part of a path, and create-directory*
+also makes the missing parents of a path with backslashes.
+---
+ src/gerbil/runtime/init.ss | 8 +++++++-
+ src/gerbil/runtime/util.ss | 8 +++++++-
+ 2 files changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/src/gerbil/runtime/init.ss b/src/gerbil/runtime/init.ss
+index 5f2e2e181..416508af8 100644
+--- a/src/gerbil/runtime/init.ss
++++ b/src/gerbil/runtime/init.ss
+@@ -23,6 +23,12 @@ namespace: #f
+          (display-continuation-backtrace cont (current-error-port) 1 1 0 stack-trace-head)))))
+   (##default-user-interrupt-handler))
+ 
++;; the separator in GERBIL_LOADPATH, as in PATH; on Windows : is part of a path
++(def __path-list-separator
++  (cond-expand
++    ((or windows mingw64 mingw32) #\;)
++    (else #\:)))
++
+ (def (gerbil-runtime-init! builtin-modules)
+   (unless __runtime-initialized
+     ;; set this to true, we want those stack traces in our programs
+@@ -42,7 +48,7 @@ namespace: #f
+               => (lambda (envvar)
+                    (append
+                     (filter (lambda (x) (not (string-empty? x)))
+-                            (string-split envvar #\:))
++                            (string-split envvar __path-list-separator))
+                     loadpath)))
+              (else loadpath))))
+       (set-load-path! loadpath))
+diff --git a/src/gerbil/runtime/util.ss b/src/gerbil/runtime/util.ss
+index f8037c9a4..eea0341ff 100644
+--- a/src/gerbil/runtime/util.ss
++++ b/src/gerbil/runtime/util.ss
+@@ -97,10 +97,16 @@ namespace: #f
+      (else
+       (create-directory path))))
+ 
++  ;; paths on Windows can have both separators, as Gambit's own have \
++  (def separator
++    (cond-expand
++      ((or windows mingw64 mingw32) (lambda (c) (or (eq? c #\/) (eq? c #\\))))
++      (else #\/)))
++
+   (unless (file-exists? dir)
+     (let lp ((start 0 :- :fixnum))
+       (cond
+-       ((string-index dir #\/ start)
++       ((string-index dir separator start)
+         => (lambda ((x :- :fixnum))
+              (when (> x 0)
+                (create1 (substring dir 0 x)))
