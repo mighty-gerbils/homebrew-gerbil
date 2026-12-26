@@ -38,7 +38,7 @@ jobs:
                          (url "https://git.cons.io/mighty-gerbils/gerbil.git")
                          (branch "guix-package"))
                 (list (channel (inherit (car %default-channels))
-                               (url "https://codeberg.org/guix/guix.git"))))
+                               (url "file:///guix.git"))))
           END
           cat > "$RUNNER_TEMP/w/run.sh" <<'END'
           set -eu
@@ -52,4 +52,12 @@ jobs:
           guix time-machine -C /w/channels.scm -- build --cores=3 gerbil
           guix time-machine -C /w/channels.scm -- shell --pure gerbil node bash-minimal coreutils -- bash /guix/check.sh
           END
-          docker run --rm --privileged -v "$RUNNER_TEMP/w:/w:ro" -v "$PWD:/guix:ro" guix sh /w/run.sh
+          # Codeberg often answers Guix's own clone with 504. All branches: the
+          # keyring for the signatures is one of them.
+          for i in 1 2 3 4 5 6; do
+              git clone --quiet --mirror https://codeberg.org/guix/guix.git "$RUNNER_TEMP/guix.git" && break
+              [ $i -lt 6 ]; rm -rf "$RUNNER_TEMP/guix.git"; sleep 60
+          done
+          git -C "$RUNNER_TEMP/guix.git" log -1 --format='%H %cd' master
+          sudo chown -R root:root "$RUNNER_TEMP/guix.git"
+          docker run --rm --privileged -v "$RUNNER_TEMP/guix.git:/guix.git:ro" -v "$RUNNER_TEMP/w:/w:ro" -v "$PWD:/guix:ro" guix sh /w/run.sh
