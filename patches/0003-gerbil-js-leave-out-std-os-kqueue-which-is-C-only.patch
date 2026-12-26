@@ -1,0 +1,85 @@
+From 26386707b285505be3defb233a45c107e3714f7e Mon Sep 17 00:00:00 2001
+Date: Fri, 25 Dec 2026 23:43:42 -0700
+Subject: [PATCH 3/3] gerbil/js: leave out std/os/kqueue, which is C only
+
+Its only importer, os/signal-handler, doesn't need it in JavaScript. So the
+library for js is complete on macOS and the BSDs, and an error there stops
+the build again.
+---
+ src/gerbil/js/AGENTS.md | 9 +++++++--
+ src/gerbil/js/lib.sh    | 4 +---
+ src/gerbil/js/std.ss    | 2 +-
+ 3 files changed, 9 insertions(+), 6 deletions(-)
+
+diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
+index 58ba90693..913fc89a9 100644
+--- a/src/gerbil/js/AGENTS.md
++++ b/src/gerbil/js/AGENTS.md
+@@ -111,6 +111,7 @@ Give it a branch for each target:
+ - The error numbers are those of Gambit's JavaScript runtime, which are like those of macOS
+   (EAGAIN is 35).
+ - For what JavaScript doesn't have, such as file locks on a disk, raise an error that says so.
++  `def-js-missing` in `os/error` defines procedures that only do that.
+ 
+ To check a change, compile it for both targets, with the modules that it imports first, in the
+ environment of `./run.sh`. That sets `GERBIL_LOADPATH` itself, so change it inside:
+@@ -197,6 +198,10 @@ the proxy does the TLS. `test/proxy.mjs` runs the same tests in node, Chromium a
+ run the proxy with a list that lets everybody connect to everything: it refuses `*:443`, so don't
+ get around that.
+ 
++Signals (`os/signal-handler.js`) are events of node's `process`. There are no real-time signals and no
++signal masks. Processes, terminals and shared memory raise an error when used, so that what imports
++them can still be linked into a program.
++
+ Things to know:
+ 
+ - `os/device.js` has the devices that aren't files, with their own numbers from 2^20.
+@@ -242,7 +247,7 @@ Each process releases its expansion state on exit. Then gsc compiles each `.scm`
+   that has loaded the C version of a module can't compile the js one: the expander mixes them,
+   with errors like `Unbound variable |std/struct/queue[:0:]#...|`. So `std.ss` imports only
+   the compiler.
+-- `ffi` fails, as it stays C only. Any other failure stops the build. The first one is the real
++- `ffi` and `os/kqueue` fail, as they stay C only. Any other failure stops the build. The first one is the real
+   one: those after it are modules that import it.
+ 
+ ### The REPL
+@@ -266,7 +271,7 @@ page has no `@sqlite.org/sqlite-wasm`.
+ 3. SQLite in bun, deno and browsers, and saving databases.
+ 4. Make the first import of `:std` in the REPL faster. It takes 4 to 7 seconds, the ones after it
+    less than one.
+-5. The rest of `:std`: processes, signals and `db/postgresql`. Most need something different in
++5. The rest of `:std`: processes and `db/postgresql`. Most need something different in
+    JavaScript, or don't make sense there.
+ 6. Before the PR: `make check` with both musl and glibc, a clean build of everything,
+    the REPL in a browser, `configure` support, and the rebootstrap.
+diff --git a/src/gerbil/js/lib.sh b/src/gerbil/js/lib.sh
+index bd7634012..4b70a2163 100755
+--- a/src/gerbil/js/lib.sh
++++ b/src/gerbil/js/lib.sh
+@@ -29,9 +29,7 @@ gxc -target js -S -O -d "${build}/lib" ${files}
+ gxi "${here}/std-order.ss" > "${build}/order"
+ split -l 96 "${build}/order" "${build}/batch-"
+ for batch in "${build}"/batch-*; do
+-    # std/os/kqueue doesn't compile for js, so on a Mac or a BSD it is missing, with the
+-    # modules that import it. The rest works.
+-    gxi "${here}/std.ss" "${batch}" "${build}/lib" "${out}" || [ "$(uname)" != Linux ]
++    gxi "${here}/std.ss" "${batch}" "${build}/lib" "${out}"
+ done
+ mv "${build}"/lib/static/*.scm "${out}/static"
+ 
+diff --git a/src/gerbil/js/std.ss b/src/gerbil/js/std.ss
+index 157658f14..c19b7be7d 100644
+--- a/src/gerbil/js/std.ss
++++ b/src/gerbil/js/std.ss
+@@ -14,7 +14,7 @@
+ (import :gerbil/compiler)
+ 
+ ;; The modules that stay C only.
+-(def c-only '("ffi"))
++(def c-only '("ffi" "os/kqueue"))
+ 
+ (def (module-file name) (string-append "std/" name ".ss"))
+ 
+-- 
+2.56.1
+
