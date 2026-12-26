@@ -1,0 +1,54 @@
+# The Guix package of dist/container/guix, of the branch guix-package of
+# https://git.cons.io/mighty-gerbils/gerbil, built and checked for both
+# architectures: with the Guix of Debian, and with the newest through the channel.
+name: guix
+on:
+  push:
+    branches: ["guix/*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  guix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        guix: [debian, newest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    steps:
+      - run: |
+          git clone --branch guix-package https://git.cons.io/mighty-gerbils/gerbil.git "$RUNNER_TEMP/gerbil"
+          git -C "$RUNNER_TEMP/gerbil" log -1 --oneline
+          free -g; df -h /
+      - name: As the README says
+        if: matrix.guix == 'debian'
+        run: make -C "$RUNNER_TEMP/gerbil/dist/container" guix docker=docker jobs=3
+      - name: Through the channel, with the newest Guix
+        if: matrix.guix == 'newest'
+        run: |
+          cd "$RUNNER_TEMP/gerbil/dist/container/guix"
+          docker build -t guix .
+          mkdir "$RUNNER_TEMP/w"
+          cat > "$RUNNER_TEMP/w/channels.scm" <<'END'
+          (cons (channel (name 'gerbil)
+                         (url "https://git.cons.io/mighty-gerbils/gerbil.git")
+                         (branch "guix-package"))
+                %default-channels)
+          END
+          cat > "$RUNNER_TEMP/w/run.sh" <<'END'
+          set -eu
+          for key in /usr/share/guix/*.pub; do guix archive --authorize < "$key"; done
+          guix-daemon --build-users-group=guixbuild > /var/log/guix-daemon.log 2>&1 &
+          sleep 5
+          for i in 1 2 3; do
+              guix time-machine -C /w/channels.scm -- describe && break
+              [ $i -lt 3 ]; sleep 60
+          done
+          guix time-machine -C /w/channels.scm -- build --cores=3 gerbil
+          guix time-machine -C /w/channels.scm -- shell --pure gerbil node bash-minimal coreutils -- bash /guix/check.sh
+          END
+          docker run --rm --privileged -v "$RUNNER_TEMP/w:/w:ro" -v "$PWD:/guix:ro" guix sh /w/run.sh
