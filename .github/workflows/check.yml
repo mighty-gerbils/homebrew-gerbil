@@ -1,0 +1,54 @@
+# make-memory-budget (https://git.cons.io/mighty-gerbils/gerbil/pulls/1796) merged into
+# v0.19.1-staging: the stdlib in a small container without swap, and the tests of std/make
+name: check
+on:
+  push:
+    branches: ["check/memory-budget-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  stdlib:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {memory: 4608m, jobs: 4, entries: 32, os: ubuntu-24.04}
+          - {memory: 6g, jobs: 8, entries: 192, os: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    steps:
+      - run: |
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git config user.name check
+          git config user.email check@localhost
+          git merge -q -m merge origin/make-memory-budget
+          git log --oneline -3
+          printf '%s\n' 'FROM docker.io/library/ubuntu:26.04' \
+            'RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev && git config --system --add safe.directory "*"' |
+              sudo podman build -t build -
+      - run: |
+          sudo podman run --rm -v /var/tmp/gerbil:/var/tmp/gerbil -w /var/tmp/gerbil build sh -ec '
+            ./configure --prefix=/var/tmp/prefix --enable-march= --enable-c-entries=${{ matrix.entries }}
+            export GERBIL_BUILD_CORES=4
+            make -j4 boot; make -j4 stage0; make -j4 stage1'
+      - run: |
+          cat > /var/tmp/gerbil/limited.sh <<'S'
+          start=$(date +%s); r=0
+          (while sleep 0.5; do awk '$1 == "anon" { print $2 }' /sys/fs/cgroup/memory.stat; done > /tmp/anon) &
+          GERBIL_BUILD_VERBOSE=1 GERBIL_BUILD_CORES=${{ matrix.jobs }} make stdlib > /tmp/log 2>&1 || r=$?
+          grep '^\.\.\. dependency\|^\.\.\. memory' /tmp/log || true
+          echo "RESULT exit=$r seconds=$(($(date +%s)-start)) peak-MB=$(($(sort -n /tmp/anon | tail -1)/1048576)) $(grep oom_kill /sys/fs/cgroup/memory.events | tr '\n' ' ')"
+          tail -40 /tmp/log | cut -c1-300
+          exit $r
+          S
+          sudo podman run --rm --memory=${{ matrix.memory }} --memory-swap=${{ matrix.memory }} \
+            -v /var/tmp/gerbil:/var/tmp/gerbil -w /var/tmp/gerbil build bash limited.sh
+      - name: Tests
+        run: |
+          sudo podman run --rm -v /var/tmp/gerbil:/var/tmp/gerbil -w /var/tmp/gerbil build sh -ec '
+            ./build.sh test std/make-test.ss
+            ./build.sh test std/os/memory-test.ss'
