@@ -3,7 +3,7 @@
 ;;;   bench            exit at once (startup)
 ;;;   bench idle       warm up, print "ready", then sleep (memory)
 ;;;   bench work SECS  JSON round trips for SECS seconds, print per second (throughput)
-(import :std/encoding/json :std/net/request :std/sugar)
+(import :std/encoding/json :std/net/http/client)
 (export main)
 
 (def doc
