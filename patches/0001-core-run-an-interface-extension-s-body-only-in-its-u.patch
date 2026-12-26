@@ -1,0 +1,73 @@
+From c9f81e50b53410b360ae4eb03e472fc55a09f1dc Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:47:47 -0700
+Subject: [PATCH] core: run an interface extension's body only in its unchecked
+ entry
+
+The checked entry of define-interface-extension repeated the method
+body after its input checks. It now checks its inputs and calls the
+unchecked entry, which runs the body and enforces the result contract,
+like the checked entry of def/c. This halves the code of every
+extension method, e.g. the readers and writers of :std/io and of
+protobuf schemas.
+---
+ src/gerbil/core/contract.ss  | 10 +++++++---
+ src/gerbil/core/expansion.md |  5 ++++-
+ 2 files changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/src/gerbil/core/contract.ss b/src/gerbil/core/contract.ss
+index 0d0df1709..c34243692 100644
+--- a/src/gerbil/core/contract.ss
++++ b/src/gerbil/core/contract.ss
+@@ -4543,7 +4543,7 @@ package: gerbil/core
+                      (define-values (checked-method)
+                        (lambda (self in ...)
+                          (with-interface-checked-method-signature self (Interface signature return unchecked-method)
+-                           body ...))
++                           (unchecked-method self out ...)))
+                        macro: checked-macro type: checked-decl
+                        extension: (register-interface-extension!
+                                     (quote-syntax Interface) 'method (quote-syntax checked-method))
+@@ -4565,7 +4565,7 @@ package: gerbil/core
+                        (define-values (checked-method)
+                          (lambda (self in ... . tail)
+                            (with-interface-checked-method-signature self (Interface signature return unchecked-method)
+-                             body ...))
++                             (apply unchecked-method self out ... tail-out)))
+                          macro: checked-macro type: checked-decl
+                          extension: (register-interface-extension!
+                                       (quote-syntax Interface) 'method (quote-syntax checked-method))
+@@ -4669,9 +4669,13 @@ package: gerbil/core
+                  (using contract (with-formal-bindings args #f body ...))
+                  return)))))))
+ 
++  ;; The checked entry checks its inputs and calls the unchecked entry, which
++  ;; runs the body once and enforces the result contract there.
++  (defrule (checked-entry-result expr return) expr)
++
+   (defrule (with-interface-checked-method-signature self (Interface signature return unchecked-method)
+              body ...)
+-    (with-interface-method-signature self (Interface signature return unchecked-method) return-contract body ...))
++    (with-interface-method-signature self (Interface signature return unchecked-method) checked-entry-result body ...))
+ 
+   (defrule (with-interface-unchecked-method-signature self (Interface signature return)
+              body ...)
+diff --git a/src/gerbil/core/expansion.md b/src/gerbil/core/expansion.md
+index 1ba4fe448..6a3172a3f 100644
+--- a/src/gerbil/core/expansion.md
++++ b/src/gerbil/core/expansion.md
+@@ -71,7 +71,10 @@ invalidate reasoning about which paths return.
+ 3. `with-interface-method-signature` records the call signature.
+    `with-interface-checked-method-signature` also identifies the
+    unchecked target. `with-interface-unchecked-method-signature`
+-   describes the implementation reached after the input checks.
++   describes the implementation reached after the input checks. An
++   extension method's body appears only in its unchecked entry, which
++   enforces the result contract. The checked entry checks the inputs
++   and calls it.
+ 4. `interface-dispatch-method` unpacks the wrapper and invokes the
+    resolved operation with the underlying object as receiver. A direct
+    unchecked call can expand this dispatch in place.
+-- 
+2.56.1
+
