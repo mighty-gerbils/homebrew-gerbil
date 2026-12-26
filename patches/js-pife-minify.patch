@@ -1,0 +1,139 @@
+From 100205c920f209d18d1918a415ae348d2deaf633 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 10:18:16 -0700
+Subject: [PATCH] minify.mjs: replace only the markers that it put in
+
+The markers for a module function and its scope, __eager_ and "__scope_",
+were counted and replaced everywhere, also in the strings of a program:
+"__eager_(payload)" became "(payload)", and a call of a function of that
+name lost its name (review of #1811). They now have a number that the
+source doesn't have, so only what minify put in is replaced, and each has
+to be code as swc prints it, `.scope="..."` and a call of a function
+expression; one in a template is an error.
+
+Tests: data with the markers in strings, a template, a regular expression
+and a comment, and a function named __eager_, next to an eager module and a
+lazy ~types one, through swc and imported; a module with host functions; a
+marker in a template.
+---
+ src/gerbil/js/gambit/gambit-scheme/minify.mjs | 40 ++++++++++++------
+ .../js/gambit/gambit-scheme/test/test.mjs     | 42 +++++++++++++++++++
+ 2 files changed, 69 insertions(+), 13 deletions(-)
+
+diff --git a/src/gerbil/js/gambit/gambit-scheme/minify.mjs b/src/gerbil/js/gambit/gambit-scheme/minify.mjs
+index 837431573..dafe2e9a2 100644
+--- a/src/gerbil/js/gambit/gambit-scheme/minify.mjs
++++ b/src/gerbil/js/gambit/gambit-scheme/minify.mjs
+@@ -6,29 +6,43 @@ import { minify as swcMinify } from '@swc/core';
+ // so it never finishes. It doesn't rename variables that an eval can see. This one is never
+ // called, and in strict code it doesn't make the rest slower.
+ const SCOPE = '_=>eval(_)';
+-const MARKER = '"__scope_"';            // replaced by SCOPE in the result
++
+ // The function of a module is in parentheses, for V8 to compile it eagerly (see module.js).
+ // swc drops them, but keeps a call: the function is the argument of this one until the end,
+ // when the name goes and the parentheses of the call stay.
+-const EAGER = '__eager_';
+-const EAGER_CALL = new RegExp(String.raw`(?<![\w$.])${EAGER}\(`, 'g');
++//
++// The markers are a string, replaced by SCOPE, and the name of that call. The source can have
++// any text, in a string, a comment, a template or a regular expression, or a function of that
++// name, so they have a number that it doesn't have: what is replaced is only what minify put in.
++// swc prints that as code, without spaces, which a marker in a string or template would keep.
++function markers(source) {
++  let n = 0;
++  while (source.includes(`__scope${n}_`) || source.includes(`__eager${n}_`)) n++;
++  const marker = `"__scope${n}_"`;
++  const eager = `__eager${n}_`;
++  return { marker, scope: `.scope=${marker}`, eager,
++           call: new RegExp(String.raw`(?<![\w$.])${eager}\((?=function\()`, 'g') };
++}
++
++const count = (text, what) => text.split(what).length - 1;
+ 
+ export async function minify(source) {
++  const { marker, scope, eager, call } = markers(source);
+   const marked = source
+-    .replace(/^RTS\.modules = /m, `RTS.scope = ${MARKER};\n$&`)         // a program
+-    .replace(/\(RTS\) => \{$/gm, `$& RTS.scope = ${MARKER};`)          // modules
++    .replace(/^RTS\.modules = /m, `RTS.scope = ${marker};\n$&`)         // a program
++    .replace(/\(RTS\) => \{$/gm, `$& RTS.scope = ${marker};`)          // modules
+     .replace(/\(function \(RTS\) \{$/gm,                                // and eager ones
+-             `${EAGER}(function (RTS) { RTS.scope = ${MARKER};`);
++             `${eager}(function (RTS) { RTS.scope = ${marker};`);
++  const scopes = count(marked, marker);
++  const functions = count(marked, eager);
+   // joining statements makes expressions so deep that esbuild runs out of memory
+   const { code } = await swcMinify(marked, { module: true, mangle: true,
+                                              compress: { sequences: false } });
+-  const count = (text, what) => text.split(what).length - 1;
+-  if (count(marked, MARKER) === 0 || count(code, MARKER) !== count(marked, MARKER)) {
+-    throw new Error(`minify: ${count(code, MARKER)} of ${count(marked, MARKER)} scopes`);
++  if (scopes === 0 || count(code, marker) !== scopes || count(code, scope) !== scopes) {
++    throw new Error(`minify: ${count(code, scope)} of ${scopes} scopes`);
+   }
+-  if ((code.match(EAGER_CALL) ?? []).length !== count(marked, `${EAGER}(`) ||
+-      count(code, EAGER) !== count(marked, EAGER)) {
+-    throw new Error(`minify: ${count(code, EAGER)} of ${count(marked, EAGER)} module functions`);
++  if (count(code, eager) !== functions || (code.match(call) ?? []).length !== functions) {
++    throw new Error(`minify: ${(code.match(call) ?? []).length} of ${functions} module functions`);
+   }
+-  return code.replaceAll(MARKER, () => SCOPE).replace(EAGER_CALL, '(');
++  return code.replaceAll(marker, () => SCOPE).replace(call, '(');
+ }
+diff --git a/src/gerbil/js/gambit/gambit-scheme/test/test.mjs b/src/gerbil/js/gambit/gambit-scheme/test/test.mjs
+index 7973ff096..03989b4a4 100644
+--- a/src/gerbil/js/gambit/gambit-scheme/test/test.mjs
++++ b/src/gerbil/js/gambit/gambit-scheme/test/test.mjs
+@@ -86,6 +86,48 @@ await test('compile concurrently', true, async () =>
+   (await Promise.all([compile('(define a1 1)', 'a1'), compile('(define b1 1)', 'b1')]))
+     .every((code, i) => code.includes(['a1', 'b1'][i])));
+ 
++// minify.mjs marks the functions of modules, and only those: not what a program has as data
++const { minify } = await import('../minify.mjs');
++const { modulesModule } = await import('gambit-scheme/module');
++const data = '__eager_(payload)';
++const fields = `string: ${JSON.stringify(data)},
++quoted: '"__scope_" __eager_(function(',
++numbered: "__eager0_(function( \\"__scope0_\\"",
++template: \`__eager_(\${1}) "__scope_"\`,
++regex: /"__scope_"|__eager_\\(function\\(/.source,
++/* __eager_(function (RTS) { "__scope_" */
++call: () => __eager_(function (a) { return a; }),
++`;
++const expected = { string: data, quoted: '"__scope_" __eager_(function(',
++                   numbered: '__eager0_(function( "__scope0_"', template: '__eager_(1) "__scope_"',
++                   regex: String.raw`"__scope_"|__eager_\(function\(` };
++const minified = await minify(modulesModule(fields, [
++  ['m~0', `_cst0_m = ${JSON.stringify(data)};\nRTS.value = _cst0_m;\n`],
++  ['m~types', '_cst0_t = 1;\nRTS.types = _cst0_t;\n']]));
++await test('minify keeps data', expected, async () => {
++  const { modules, call, ...rest } = await importCode(minified);
++  return rest;
++});
++await test('minify keeps a function of that name', true, async () =>
++  String((await importCode(minified)).call).includes('__eager_(function('));
++await test('minify an eager module and lazy types', [true, true, data, 1, 'function'], async () => {
++  const { modules } = await importCode(minified);
++  const RTS = { names: {} };
++  modules['m~0'](RTS);
++  modules['m~types'](RTS);
++  return [/\[\(function\(\w+\)\{/.test(minified), /\}\),\w+=>\{/.test(minified),
++          RTS.value, RTS.types, typeof RTS.scope];
++});
++await test('minify a module with host functions', [true, 'h'], async () => {
++  const code = await minify('export default ((...functions) => (function (RTS) {\n'
++    + 'RTS.value = functions[0]();\n}))(\n(() => "h"\n));\n');
++  const RTS = {};
++  (await importCode(code))(RTS);
++  return [code.includes('=>(function('), RTS.value];
++});
++await test('minify a marker in a template', Error, () =>
++  minify('export default (RTS) => {\nRTS.t = `\n(function (RTS) {\n`;\n};\n'));
++
+ const other = await createGambit();
+ await test('separate', Error, () => other.eval('sq'));
+ await test('load a module twice', 55, async () => {
+-- 
+2.56.1
+

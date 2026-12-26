@@ -31,12 +31,14 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+      - uses: actions/checkout@v5
       - name: Source
         run: |
           npm install -g pnpm@12.4.1
           git clone --branch "${{ matrix.branch }}" https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
           git -C /var/tmp/gerbil checkout -q "${{ matrix.commit }}"
-          git -C /var/tmp/gerbil log -1 --format='%H %s'
+          git -C /var/tmp/gerbil -c user.name=ci -c user.email=ci@localhost am "$GITHUB_WORKSPACE/patches/js-pife-minify.patch"
+          git -C /var/tmp/gerbil log -2 --format='%H %s'
       - name: Build
         working-directory: /var/tmp/gerbil
         run: |
