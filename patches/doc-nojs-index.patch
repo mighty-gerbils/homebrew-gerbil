@@ -1,4 +1,4 @@
-From dd54be734c71df96914f67fc9b245d8131a4381d Mon Sep 17 00:00:00 2001
+From 790f990bdfa9c82e0442063ba66cc3dd42f21c48 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 12:40:48 -0700
 Subject: [PATCH] doc: a front page without JavaScript
@@ -13,14 +13,14 @@ first so that the pages come after it. The element's shadow root hides
 the static content once the app is defined; until then index.html hides
 it, and shows it if the app isn't defined 5 seconds after the page loads.
 ---
- Makefile           | 10 +++---
+ Makefile           | 11 ++++---
  doc/AGENTS.md      | 10 ++++--
  doc/app/index.html | 24 ++++++++++++++
  doc/make-doc.ss    | 79 +++++++++++++++++++++++++++++++++++++---------
- 4 files changed, 101 insertions(+), 22 deletions(-)
+ 4 files changed, 102 insertions(+), 22 deletions(-)
 
 diff --git a/Makefile b/Makefile
-index c261c8a0f..b9d2ba5cb 100644
+index c261c8a0f..f7c933a3e 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -54,9 +54,11 @@ bash:
@@ -38,12 +38,13 @@ index c261c8a0f..b9d2ba5cb 100644
  
  doc-pages:
  	./run.sh gxi doc/make-doc.ss build/doc
-@@ -75,7 +77,7 @@ doc-examples:
+@@ -75,7 +77,8 @@ doc-examples:
  	./run.sh gxi doc/check-examples-test.ss
  	./run.sh gxi doc/check-examples.ss
  
 -doc-app: doc-pages
 +doc-app:
++	mkdir -p build/doc
  	if [ -d build-js/repl ]; then rm -rf build/doc/repl && cp -R build-js/repl build/doc/repl; \
  	else echo "no build-js/repl: the docs have no REPL"; fi
  	rm -rf build/doc/app
