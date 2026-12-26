@@ -1,0 +1,82 @@
+From 480adcb2494d862725a9886c2320fbfea60bb96f Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:31:46 -0700
+Subject: [PATCH 1/7] gerbil/compiler: refer to ##list in serialized syntax
+ quotes
+
+A quoted identifier with marks is rebuilt in the SSI as
+(%#call (%#ref list) mark ...). The importer expands that in the module's
+own prelude, which need not bind list: a gxc-compiled
+:std/encoding/protobuf/lang module could not be imported ("Reference to
+unbound identifier ... list"). Use ##list, as the syntax-quote structure
+itself already uses ##structure.
+
+The protobuf test compiles a schema with gxc and imports it from a fresh
+gxi.
+---
+ src/gerbil/compiler/compile.ss             |  4 +++-
+ src/std/encoding/protobuf/protobuf-test.ss | 28 ++++++++++++++++++++++
+ 2 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/src/gerbil/compiler/compile.ss b/src/gerbil/compiler/compile.ss
+index 341eb7d9a..f0d242b8e 100644
+--- a/src/gerbil/compiler/compile.ss
++++ b/src/gerbil/compiler/compile.ss
+@@ -1324,7 +1324,9 @@ namespace: gxc
+            ;; The serialized mark maps the original name to its compiled binding.
+            ;; Applying that substitution here loses the context where it was bound.
+            (qid (generate-runtime-identifier-key (stx-e stxq))))
+-      (add-lift! ['define gid (generate-syntax-quote stxq qid ['list mark-refs ...])])
++      ;; The SSI expands this in the importer's prelude, which need not bind
++      ;; list; refer to the primitive, as generate-syntax-quote does.
++      (add-lift! ['define gid (generate-syntax-quote stxq qid ['##list mark-refs ...])])
+       (hash-put! (current-compile-identifiers) stxq gid)
+       gid))
+ 
+diff --git a/src/std/encoding/protobuf/protobuf-test.ss b/src/std/encoding/protobuf/protobuf-test.ss
+index 7ba8a4ad3..896e828ed 100644
+--- a/src/std/encoding/protobuf/protobuf-test.ss
++++ b/src/std/encoding/protobuf/protobuf-test.ss
+@@ -5,6 +5,8 @@
+ (import :std/test
+         :std/hash/misc
+         :std/io
++        :std/io/tempfile
++        :std/misc/process
+         ./io
+         ./macros)
+ (export protobuf-test)
+@@ -178,4 +180,30 @@
+                                  (path-directory (this-source-file))))
+              ? gx#module-context?))
+ 
++    (test-case "a protobuf module compiled by gxc can be imported"
++      (call-with-temporary-directory "protobuf"
++        (lambda (dir)
++          ;; Only the compiled module is on the load path: the importer
++          ;; must expand its interface, not the source.
++          (def src (path-expand "src" dir))
++          (def lib (path-expand "lib" dir))
++          (def (write-file! name text)
++            (call-with-output-file (path-expand name src) (cut display text <>)))
++          ;; stderr goes into the result, so that a failed check shows it
++          (def (run! . args)
++            (run-process ["env" (string-append "GERBIL_LOADPATH=" lib ":" (getenv "GERBIL_LOADPATH" ""))
++                          args ...]
++                         stderr-redirection: #t check-status: #f))
++          (create-directory src)
++          (write-file! "gerbil.pkg" "(package: pbtest)\n")
++          (write-file! "msgs.ss"
++            (string-append "#lang :std/encoding/protobuf/lang\n"
++                           "syntax = \"proto3\";\n"
++                           "enum E { Z = 0; A = 1; }\n"
++                           "message M { int32 a = 1; E e = 2; }\n"))
++          (check (run! "gxc" "-d" lib (path-expand "msgs.ss" src)) => "")
++          (check (run! "gxi" "-e" "(import :pbtest/msgs :std/encoding/protobuf/io)"
++                       "-e" "(write (marshal-protobuf (M a: 150 e: 'A) BufferedWriter-write-M))")
++                 => "#u8(8 150 1 16 1)"))))
++
+     ))
+-- 
+2.56.1
+

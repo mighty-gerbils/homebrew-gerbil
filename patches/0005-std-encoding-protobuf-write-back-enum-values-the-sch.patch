@@ -1,0 +1,92 @@
+From f1a9a8536f3d0a53b3f9ecd691b2ee5db212c9f4 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:39:44 -0700
+Subject: [PATCH 5/7] std/encoding/protobuf: write back enum values the schema
+ does not declare
+
+An enum reader returns the number of a value the enum does not declare,
+as proto3's open enums require, but the writer rejected that number with
+"Invalid value for enum": a message decoded from a newer peer could not
+be encoded again. The writer now writes any number in the int32 range as
+it is. A key the enum does not declare is still an error.
+---
+ src/std/encoding/protobuf/macros.md        |  5 +++++
+ src/std/encoding/protobuf/macros.ss        |  6 +++++-
+ src/std/encoding/protobuf/protobuf-test.ss | 24 ++++++++++++++++++++++
+ 3 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/src/std/encoding/protobuf/macros.md b/src/std/encoding/protobuf/macros.md
+index 89a44eaea..47adaa9f2 100644
+--- a/src/std/encoding/protobuf/macros.md
++++ b/src/std/encoding/protobuf/macros.md
+@@ -101,6 +101,11 @@ Common compile-time representation for types recognized in a schema.
+ 
+ Generate a named enumeration and its wire conversions.
+ 
++A reader returns the key of a declared value, or the number of a value the
++enum does not declare, as proto3's open enums require. A writer accepts a
++key or any number in the int32 range, so that such a value is written back
++unchanged; anything else is an error.
++
+ #### defmessage
+ 
+ ```scheme def
+diff --git a/src/std/encoding/protobuf/macros.ss b/src/std/encoding/protobuf/macros.ss
+index dd2b2c6b5..90ca348c7 100644
+--- a/src/std/encoding/protobuf/macros.ss
++++ b/src/std/encoding/protobuf/macros.ss
+@@ -52,11 +52,15 @@
+                           (with-syntax ((key key) (val val))
+                             #'((key) (__BufferedWriter-write-varint* buf val))))
+                         keys vals)))
++      ;; A reader returns the number of a value the enum does not declare,
++      ;; as proto3's open enums require; write it back as it came.
+       #'(defwriter-ext* (bio-write buf val)
+           (case val
+             cases ...
+             (else
+-             (raise-io-error bio-write "Invalid value for enum" val))))))
++             (if (and (exact-integer? val) (<= -2147483648 val 2147483647))
++               (__BufferedWriter-write-varint* buf val)
++               (raise-io-error bio-write "Invalid value for enum" val)))))))
+ 
+   (syntax-case stx ()
+     ((_ id (key val) ...)
+diff --git a/src/std/encoding/protobuf/protobuf-test.ss b/src/std/encoding/protobuf/protobuf-test.ss
+index 3bfdca341..ecba63176 100644
+--- a/src/std/encoding/protobuf/protobuf-test.ss
++++ b/src/std/encoding/protobuf/protobuf-test.ss
+@@ -246,6 +246,30 @@
+         (check-exception (BufferedWriter-write-Order buf (Order a: 1 x: (cons r: 1))) true)
+         (check (get-memory-output-u8vector buf) => (u8vector))))
+ 
++    (test-case "enum values from the wire are written back"
++      (defenum Color (RED 0) (GREEN 1) (BLUE 2))
++      ;; message Open { Color c = 1; repeated Color cs = 2; }
++      (defmessage Open
++        implicit: (c 1 Color)
++        packed: (cs 2 Color))
++      (def (encode x)
++        (marshal-protobuf x BufferedWriter-write-Open))
++      (def (decode bytes)
++        (unmarshal-protobuf bytes BufferedReader-read-Open))
++      ;; c: 7 cs: [1, 9, 0]
++      (let* ((bytes '#u8(#x08 #x07 #x12 #x03 #x01 #x09 #x00))
++             (x (decode bytes)))
++        (check (Open-c x) => 7)
++        (check (Open-cs x) => '(GREEN 9 RED))
++        (check (encode x) => bytes))
++      ;; c: -1
++      (let (bytes '#u8(#x08 #xff #xff #xff #xff #xff #xff #xff #xff #xff #x01))
++        (check (Open-c (decode bytes)) => -1)
++        (check (encode (decode bytes)) => bytes))
++      ;; neither an undeclared key nor a number beyond int32 is a value
++      (check-exception (encode (Open c: 'PURPLE)) true)
++      (check-exception (encode (Open c: (expt 2 31))) true))
++
+     (test-case "test oneof"
+       (defmessage A
+         oneof: (a (s 1 string) (i 2 int32)))
+-- 
+2.56.1
+

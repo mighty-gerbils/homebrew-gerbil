@@ -1,0 +1,294 @@
+From 00ef7a8cf5e8344810d3e263aa986f6e6ec0c0f9 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:38:03 -0700
+Subject: [PATCH 3/7] std/encoding/protobuf: proto3 implicit presence
+
+A proto3 field without a label has implicit presence: it is not written
+when it holds the default of its type, and a missing field reads as that
+default. The prelude made such fields optional: instead, so a zero, an
+empty string or the zero of an enum was written out, and a missing field
+read back as #f.
+
+defmessage has a new implicit: specifier, which the prelude now emits for
+proto3 fields without a label. The defaults are 0, 0., #f, "", an empty
+u8vector, and the key of an enum's value 0, which enum-type now records.
+-0.0 is still written, as protoc does. #f is still accepted and skipped.
+The constructor and the reader start such a field at its default. A
+message field keeps explicit presence, as do proto3 optional fields and
+all proto2 fields.
+---
+ src/std/encoding/protobuf/lang.ss          |  4 +-
+ src/std/encoding/protobuf/macros.md        | 10 +++-
+ src/std/encoding/protobuf/macros.ss        | 58 ++++++++++++++++++++--
+ src/std/encoding/protobuf/protobuf-test.ss | 56 ++++++++++++++++++++-
+ 4 files changed, 121 insertions(+), 7 deletions(-)
+
+diff --git a/src/std/encoding/protobuf/lang.ss b/src/std/encoding/protobuf/lang.ss
+index 60eeb72d2..f8d2044de 100644
+--- a/src/std/encoding/protobuf/lang.ss
++++ b/src/std/encoding/protobuf/lang.ss
+@@ -227,9 +227,11 @@
+               (if (if packed (cdr packed) (eq? proto-syntax 'proto3))
+                 (cons* packable: #'(id key type) r)
+                 (cons* repeated: #'(id key type) r))))
++           ;; a proto3 field without a label has implicit presence;
++           ;; an optional one keeps explicit presence.
+            (#f
+             (if (eq? proto-syntax 'proto3)
+-              (cons* optional: #'(id key type) r)
++              (cons* implicit: #'(id key type) r)
+               (raise-syntax-error #f "Missing field specifier" hd)))))
+         ((oneof id oneof-field ...)
+          (with-syntax (((oneof-field ...)
+diff --git a/src/std/encoding/protobuf/macros.md b/src/std/encoding/protobuf/macros.md
+index b87b0b68e..89a44eaea 100644
+--- a/src/std/encoding/protobuf/macros.md
++++ b/src/std/encoding/protobuf/macros.md
+@@ -39,10 +39,12 @@ See also [Protocol Buffers](../protobuf.md).
+ #### enum-type
+ 
+ ```scheme def
+-(defclass (enum-type type) ())
++(defclass (enum-type type) (default))
+ ```
+ 
+ Compile-time description of an enumeration and its wire representation.
++`default` is the key of the value `0`, or `0` if there is none: the value of
++an `implicit:` field of the enum when it is absent.
+ 
+ #### message-type
+ 
+@@ -114,6 +116,7 @@ is the field number:
+ | --- | --- |
+ | `required:` | Always written. |
+ | `optional:` | Written unless it is `#f`; reads as `#f` when absent. |
++| `implicit:` | proto3's implicit presence: not written when it is `#f` or the default of its type, and reads as that default when absent. On a message type, the same as `optional:`. |
+ | `repeated:` | A list, one record per element. |
+ | `packed:` | A list of numbers, booleans or enums, in one length-delimited record; omitted when empty. |
+ | `packable:` | `packed:` when the type can be packed, `repeated:` otherwise: proto3's default, and proto2's `[packed = true]`. |
+@@ -123,6 +126,11 @@ is the field number:
+ Readers of repeated numbers, booleans and enums accept both the packed and
+ the unpacked encoding.
+ 
++The defaults of `implicit:` fields are `0` for integers, `0.` for `float`
++and `double`, `#f` for `bool`, `""` for `string`, an empty u8vector for
++`bytes`, and for an enum the key of the value `0`. The constructor
++initializes such a field to its default.
++
+ #### defpackage
+ 
+ ```scheme def
+diff --git a/src/std/encoding/protobuf/macros.ss b/src/std/encoding/protobuf/macros.ss
+index a5081d54b..078a30d86 100644
+--- a/src/std/encoding/protobuf/macros.ss
++++ b/src/std/encoding/protobuf/macros.ss
+@@ -10,7 +10,8 @@
+ (begin-syntax
+   (defclass type (name tag io-methods unchecked-io-methods))
+   (defclass (scalar-type type) ())
+-  (defclass (enum-type type) ())
++  ;; default: the value a missing implicit-presence field reads as
++  (defclass (enum-type type) (default))
+   (defclass (message-type type) ())
+   (defclass (message-type-info message-type class-type-info) ())
+   (defclass package (id types))
+@@ -64,6 +65,11 @@
+           (andmap stx-fixnum? #'(val ...)))
+      (with-syntax* ((_ (check-duplicate-identifiers #'(key ...) stx))
+                     (_ (check-duplicate-keys! (map stx-e #'(val ...)) stx))
++                    ;; the key of 0, which proto3 requires
++                    (default
++                      (let (zero (assv 0 (map (lambda (key val) (cons (stx-e val) (stx-e key)))
++                                              #'(key ...) #'(val ...))))
++                        (if zero (cdr zero) 0)))
+                     (bio-read  (stx-identifier #'id "read-" #'id))
+                     (bio-write (stx-identifier #'id "write-" #'id))
+                     (bio-read-fqn (stx-identifier #'id "BufferedReader-" #'bio-read))
+@@ -79,6 +85,7 @@
+              (make-enum-type
+               name: 'id
+               tag: 'VARINT
++              default: 'default
+               io-methods: [(quote-syntax bio-read-fqn) (quote-syntax bio-write-fqn)]
+               unchecked-io-methods: [(quote-syntax &bio-read-fqn) (quote-syntax &bio-write-fqn)]))
+            defbio-read
+@@ -123,13 +130,37 @@
+                  (not (memq (type-name type) '(float double bytes))))
+       (raise-syntax-error #f "Type cannot be a map key" stx (type-name type))))
+ 
++  ;; proto3 implicit presence: a missing field reads as the default of its
++  ;; type, and a field with that value is not written.
++  (def (implicit-default type)
++    (if (enum-type? type)
++      (enum-type-default type)
++      (case (type-name type)
++        ((bool) #f)
++        ((float double) 0.)
++        ((string) "")
++        ((bytes) (u8vector))
++        (else 0))))
++
++  ;; protoc writes -0.0, so compare with eqv?
++  (def (implicit-default-test type)
++    (if (enum-type? type)
++      (with-syntax ((default (enum-type-default type)))
++        #'(or (eq? val 'default) (eqv? val 0)))
++      (case (type-name type)
++        ((bool) #'(not val))
++        ((float double) #'(or (eqv? val 0.) (eqv? val 0)))
++        ((string) #'(fxzero? (string-length val)))
++        ((bytes) #'(fxzero? (u8vector-length val)))
++        (else #'(eqv? val 0)))))
++
+   (def (parse-body body)
+     (let lp ((rest body) (fields []))
+       (syntax-case rest ()
+         ((specifier field . rest)
+          (stx-keyword? #'specifier)
+          (case (stx-e #'specifier)
+-           ((required: optional: repeated: packed: packable:)
++           ((required: optional: implicit: repeated: packed: packable:)
+             (syntax-case #'field ()
+               ((id key type)
+                (and (identifier? #'id) (stx-fixnum? #'key))
+@@ -140,6 +171,9 @@
+                          ;; packed when the type allows it, as in proto3
+                          ((packable:)
+                           (if (packable-type? type) packed: repeated:))
++                         ;; a message field always has explicit presence
++                         ((implicit:)
++                          (if (message-type? type) optional: implicit:))
+                          (else (stx-e #'specifier)))))
+                  (check-duplicate-field! #'id key fields)
+                  (when (eq? packed: specifier)
+@@ -249,6 +283,8 @@
+                (cons* (keyword-e id) id r))
+               ((optional: map: oneof:)
+                (cons* (keyword-e id) [id #f] r))
++              ((implicit:)
++               (cons* (keyword-e id) [id ['quote (implicit-default (cadddr field))]] r))
+               ((repeated: packed:)
+                (cons* (keyword-e id) [id '(quote ())] r))
+               (else
+@@ -342,6 +378,10 @@
+           ((repeated: packed:)
+            (cons #'(setf obj [])
+                  r))
++          ((implicit:)
++           (with-syntax ((default (implicit-default (cadr rest))))
++             (cons #'(setf obj 'default)
++                   r)))
+           (else r)))))
+ 
+   (def (make-read-fini id fields)
+@@ -380,7 +420,7 @@
+       (with-syntax ((getf (stx-identifier id "&" id "-" field-id))
+                     (setf (stx-identifier id "&" id "-" field-id "-set!")))
+         (case specifier
+-          ((required: optional:)
++          ((required: optional: implicit:)
+            (with ([key type] rest)
+              (with-syntax* ((key key)
+                             ((bio-read-e _) (type-unchecked-io-methods type))
+@@ -484,6 +524,18 @@
+                         (let (n (%%app-dotted buf.write-field-header key (quote tag)))
+                           (fx+ n do-write))))
+                   (else 0)))))
++          ((implicit:)
++           (with ([key type] rest)
++             (with-syntax* ((key key)
++                            (tag (type-tag type))
++                            ((_ bio-write-e) (type-unchecked-io-methods type))
++                            (do-write (make-write-e type #'bio-write-e))
++                            (default? (implicit-default-test type)))
++               #'(let (val (getf obj))
++                   (if (or (not val) default?)
++                     0
++                     (let (n (%%app-dotted buf.write-field-header key (quote tag)))
++                       (fx+ n do-write)))))))
+           ((repeated:)
+            (with ([key type] rest)
+              (with-syntax* ((key key)
+diff --git a/src/std/encoding/protobuf/protobuf-test.ss b/src/std/encoding/protobuf/protobuf-test.ss
+index 0640165bd..f042c8a89 100644
+--- a/src/std/encoding/protobuf/protobuf-test.ss
++++ b/src/std/encoding/protobuf/protobuf-test.ss
+@@ -180,6 +180,52 @@
+                                BufferedWriter-write-Packable)
+              => '#u8(#x0a #x02 #x01 #x02 #x12 #x01 #x61 #x12 #x01 #x62 #x1a #x00)))
+ 
++    (test-case "proto3 implicit presence"
++      (defenum Color (RED 0) (GREEN 1) (BLUE 2))
++      (defmessage Packed
++        packed: (c 1 Color))
++      ;; message Implicit { int32 a = 1; string s = 2; bool b = 3; Color c = 4;
++      ;;                    bytes y = 5; double d = 6; optional int32 o = 7;
++      ;;                    Packed m = 8; }
++      (defmessage Implicit
++        implicit: (a 1 int32)
++        implicit: (s 2 string)
++        implicit: (b 3 bool)
++        implicit: (c 4 Color)
++        implicit: (y 5 bytes)
++        implicit: (d 6 double)
++        optional: (o 7 int32)
++        implicit: (m 8 Packed))
++      (def (fields x)
++        [(Implicit-a x) (Implicit-s x) (Implicit-b x) (Implicit-c x)
++         (Implicit-y x) (Implicit-d x) (Implicit-o x) (Implicit-m x)])
++      (def (encode x)
++        (marshal-protobuf x BufferedWriter-write-Implicit))
++      (def (decode bytes)
++        (unmarshal-protobuf bytes BufferedReader-read-Implicit))
++      ;; the defaults of the types; an explicit field and a message are #f
++      (check (fields (Implicit)) => ['0 "" #f 'RED (u8vector) 0. #f #f])
++      (check (fields (decode (u8vector))) => (fields (Implicit)))
++      (check (encode (Implicit)) => (u8vector))
++      ;; a: 0 s: "" b: false c: RED y: "" d: 0 o: 0
++      (check (encode (Implicit a: 0 s: "" b: #f c: 'RED y: (u8vector) d: 0. o: 0))
++             => '#u8(#x38 #x00))
++      (check (fields (decode '#u8(#x38 #x00)))
++             => ['0 "" #f 'RED (u8vector) 0. 0 #f])
++      ;; a: 0 s: "" b: false c: RED y: "" d: 0 m {}
++      (check (encode (Implicit m: (Packed))) => '#u8(#x42 #x00))
++      ;; a: 7 s: "x" b: true c: BLUE y: "\001" d: 1.5
++      (check (encode (Implicit a: 7 s: "x" b: #t c: 'BLUE y: (u8vector 1) d: 1.5))
++             => '#u8(#x08 #x07 #x12 #x01 #x78 #x18 #x01 #x20 #x02 #x2a #x01 #x01
++                     #x31 #x00 #x00 #x00 #x00 #x00 #x00 #xf8 #x3f))
++      (check-marshal-unmarshal (Implicit a: 7 s: "x" b: #t c: 'BLUE y: (u8vector 1) d: 1.5)
++                               BufferedReader-read-Implicit BufferedWriter-write-Implicit)
++      ;; d: -0.0
++      (check (encode (Implicit d: -0.))
++             => '#u8(#x31 #x00 #x00 #x00 #x00 #x00 #x00 #x00 #x80))
++      ;; #f and the number of an enum's zero are defaults too
++      (check (encode (Implicit a: #f s: #f c: 0 d: 0)) => (u8vector)))
++
+     (test-case "test oneof"
+       (defmessage A
+         oneof: (a (s 1 string) (i 2 int32)))
+@@ -235,7 +281,8 @@
+                            "syntax = \"proto3\";\n"
+                            "enum E { Z = 0; A = 1; }\n"
+                            "message M { int32 a = 1; E e = 2; }\n"
+-                           "message R { repeated E es = 1; repeated int32 is = 2 [packed = false]; }\n"))
++                           "message R { repeated E es = 1; repeated int32 is = 2 [packed = false]; }\n"
++                           "message P { int32 a = 1; string s = 2; E e = 3; optional int32 o = 4; M m = 5; }\n"))
+           (check (run! "gxc" "-d" lib (path-expand "msgs.ss" src)) => "")
+           (check (run! "gxi" "-e" "(import :pbtest/msgs :std/encoding/protobuf/io)"
+                        "-e" "(write (marshal-protobuf (M a: 150 e: 'A) BufferedWriter-write-M))")
+@@ -243,6 +290,11 @@
+           ;; proto3 packs repeated enums, unless [packed = false]
+           (check (run! "gxi" "-e" "(import :pbtest/msgs :std/encoding/protobuf/io)"
+                        "-e" "(write (marshal-protobuf (R es: '(A Z A) is: [1 2]) BufferedWriter-write-R))")
+-                 => "#u8(10 3 1 0 1 16 1 16 2)"))))
++                 => "#u8(10 3 1 0 1 16 1 16 2)")
++          ;; proto3 fields without a label have implicit presence
++          (check (run! "gxi" "-e" "(import :pbtest/msgs :std/encoding/protobuf/io)"
++                       "-e" "(write (marshal-protobuf (P a: 0 s: \"\" e: 'Z o: 0 m: (M)) BufferedWriter-write-P))"
++                       "-e" "(let (p (unmarshal-protobuf (u8vector) BufferedReader-read-P)) (write [(P-a p) (P-s p) (P-e p) (P-o p) (P-m p)]))")
++                 => "#u8(32 0 42 0)(0 \"\" Z #f #f)"))))
+ 
+     ))
+-- 
+2.56.1
+

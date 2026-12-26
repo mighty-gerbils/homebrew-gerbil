@@ -1,0 +1,108 @@
+From 71b29c342e99e40c9b1417457560ae3c9329d710 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:40:20 -0700
+Subject: [PATCH 6/7] std/encoding/protobuf: write map entries in key order
+
+Map entries went out in hash->list order, so equal messages could encode
+to different bytes. They are now sorted by key: strings by code point,
+which is the order of their UTF-8 bytes, numbers by value and #f before
+#t. This is the order of protoc's deterministic serialization.
+---
+ src/std/encoding/protobuf.md               |  2 ++
+ src/std/encoding/protobuf/macros.md        |  2 +-
+ src/std/encoding/protobuf/macros.ss        | 11 +++++++++--
+ src/std/encoding/protobuf/protobuf-test.ss | 23 ++++++++++++++++++++++
+ 4 files changed, 35 insertions(+), 3 deletions(-)
+
+diff --git a/src/std/encoding/protobuf.md b/src/std/encoding/protobuf.md
+index c323246b7..755a66611 100644
+--- a/src/std/encoding/protobuf.md
++++ b/src/std/encoding/protobuf.md
+@@ -97,6 +97,8 @@ This will expand to roughly the following code:
+ 
+ - Fields are serialized in the order of their field numbers, as protoc
+   serializes them, whatever the order of their declaration.
++- Map entries are serialized in key order, as with protoc's
++  `--deterministic_output`, so the same message always gives the same bytes.
+ - Unknown fields are ignored in deserialization.
+ - The parser does not accept empty statements from stray semicolons.
+   That's more of a metalinguistic statement than a bug though, it would be easy to modify the
+diff --git a/src/std/encoding/protobuf/macros.md b/src/std/encoding/protobuf/macros.md
+index 47adaa9f2..c617a5217 100644
+--- a/src/std/encoding/protobuf/macros.md
++++ b/src/std/encoding/protobuf/macros.md
+@@ -125,7 +125,7 @@ is the field number:
+ | `repeated:` | A list, one record per element. |
+ | `packed:` | A list of numbers, booleans or enums, in one length-delimited record; omitted when empty. |
+ | `packable:` | `packed:` when the type can be packed, `repeated:` otherwise: proto3's default, and proto2's `[packed = true]`. |
+-| `map:` | `(id key key-type value-type)`: a hash table. |
++| `map:` | `(id key key-type value-type)`: a hash table, written in key order. |
+ | `oneof:` | `(id (sub-id key type) ...)`: a pair of the keyword of the field that is set and its value. |
+ 
+ Readers of repeated numbers, booleans and enums accept both the packed and
+diff --git a/src/std/encoding/protobuf/macros.ss b/src/std/encoding/protobuf/macros.ss
+index 90ca348c7..74f668215 100644
+--- a/src/std/encoding/protobuf/macros.ss
++++ b/src/std/encoding/protobuf/macros.ss
+@@ -612,7 +612,13 @@
+                            (write-value-e
+                             (if (message-type? value-type)
+                               #'(cut __BufferedWriter-write-delimited <> <> bio-write-value-e)
+-                              #'bio-write-value-e)))
++                              #'bio-write-value-e))
++                           ;; entries in key order, as protoc's deterministic output
++                           (key<?
++                            (case (type-name key-type)
++                              ((string) #'string<?)
++                              ((bool) #'(lambda (a b) (and (not a) b)))
++                              (else #'<))))
+                #'(cond
+                   ((getf obj)
+                    => (lambda (hash)
+@@ -626,7 +632,8 @@
+                                                                bio-write-key-e
+                                                                (quote value-tag)
+                                                                write-value-e)))))
+-                          0 (hash->list hash))))
++                          0 (list-sort (lambda (a b) (key<? (car a) (car b)))
++                                       (hash->list hash)))))
+                   (else 0)))))
+           (else
+            (error "Unexpected specifier" specifier field))))))
+diff --git a/src/std/encoding/protobuf/protobuf-test.ss b/src/std/encoding/protobuf/protobuf-test.ss
+index ecba63176..2ec71c50a 100644
+--- a/src/std/encoding/protobuf/protobuf-test.ss
++++ b/src/std/encoding/protobuf/protobuf-test.ss
+@@ -270,6 +270,29 @@
+       (check-exception (encode (Open c: 'PURPLE)) true)
+       (check-exception (encode (Open c: (expt 2 31))) true))
+ 
++    (test-case "map entries are written in key order"
++      ;; message Maps { map<string, int32> m = 1; map<int32, string> n = 2;
++      ;;                map<bool, int32> b = 3; }
++      (defmessage Maps
++        map: (m 1 string int32)
++        map: (n 2 int32 string)
++        map: (b 3 bool int32))
++      ;; m { key: "b" value: 2 } m { key: "a" value: 1 } m { key: "c" value: 0 }
++      ;; n { key: 10 value: "x" } n { key: -1 value: "" } n { key: 2 value: "y" }
++      ;; b { key: true value: 1 } b { key: false value: 0 }
++      (check (marshal-protobuf (Maps m: (hash ("b" 2) ("a" 1) ("c" 0))
++                                     n: (hash (10 "x") (-1 "") (2 "y"))
++                                     b: (hash (#t 1) (#f 0)))
++                               BufferedWriter-write-Maps)
++             => '#u8(#x0a #x05 #x0a #x01 #x61 #x10 #x01
++                     #x0a #x05 #x0a #x01 #x62 #x10 #x02
++                     #x0a #x05 #x0a #x01 #x63 #x10 #x00
++                     #x12 #x0d #x08 #xff #xff #xff #xff #xff #xff #xff #xff #xff #x01 #x12 #x00
++                     #x12 #x05 #x08 #x02 #x12 #x01 #x79
++                     #x12 #x05 #x08 #x0a #x12 #x01 #x78
++                     #x1a #x04 #x08 #x00 #x10 #x00
++                     #x1a #x04 #x08 #x01 #x10 #x01)))
++
+     (test-case "test oneof"
+       (defmessage A
+         oneof: (a (s 1 string) (i 2 int32)))
+-- 
+2.56.1
+

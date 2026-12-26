@@ -1,0 +1,208 @@
+From 3accc69ddd16cf2e1dbc4522f455d49b5d711c92 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:35:20 -0700
+Subject: [PATCH 2/7] std/encoding/protobuf: pack repeated enums
+
+proto3 packs repeated fields of every scalar numeric type, enums
+included, and proto2 packs enums with [packed = true]. The prelude only
+packed the built-in scalars: it decided from syntax-local-value, which
+does not see an enum of the same schema or an imported one, since those
+are bound after begin-protobuf expands. defmessage now refused packed:
+for an enum outright.
+
+The prelude now emits the new packable: specifier, and defmessage, which
+sees the type, makes it packed: for numbers, booleans and enums, and
+repeated: otherwise. packed: accepts enums. [packed = false] in proto3
+now gives the unpacked encoding; it was ignored before.
+
+An empty packed field is now omitted, as protoc does, instead of being
+written as a record of length 0.
+---
+ src/std/encoding/protobuf/lang.ss          | 12 +++---
+ src/std/encoding/protobuf/macros.md        | 16 ++++++++
+ src/std/encoding/protobuf/macros.ss        | 34 ++++++++++++-----
+ src/std/encoding/protobuf/protobuf-test.ss | 43 +++++++++++++++++++++-
+ 4 files changed, 87 insertions(+), 18 deletions(-)
+
+diff --git a/src/std/encoding/protobuf/lang.ss b/src/std/encoding/protobuf/lang.ss
+index bc900a33e..60eeb72d2 100644
+--- a/src/std/encoding/protobuf/lang.ss
++++ b/src/std/encoding/protobuf/lang.ss
+@@ -220,12 +220,12 @@
+            (optional
+             (cons* optional: #'(id key type) r))
+            (repeated
+-            (let (meta-type (syntax-local-value #'type false))
+-              (if (and (scalar-type? meta-type)
+-                       (not (memq (type-name meta-type) '(string bytes)))
+-                       (or (eq? proto-syntax 'proto3)
+-                           (agetq 'packed (or (syntax->datum #'options) []))))
+-                (cons* packed: #'(id key type) r)
++            ;; proto3 packs by default, proto2 only with [packed = true].
++            ;; The type may not be bound yet, so defmessage decides whether
++            ;; it can be packed.
++            (let (packed (assq 'packed (or (syntax->datum #'options) [])))
++              (if (if packed (cdr packed) (eq? proto-syntax 'proto3))
++                (cons* packable: #'(id key type) r)
+                 (cons* repeated: #'(id key type) r))))
+            (#f
+             (if (eq? proto-syntax 'proto3)
+diff --git a/src/std/encoding/protobuf/macros.md b/src/std/encoding/protobuf/macros.md
+index adb951313..b87b0b68e 100644
+--- a/src/std/encoding/protobuf/macros.md
++++ b/src/std/encoding/protobuf/macros.md
+@@ -107,6 +107,22 @@ Generate a named enumeration and its wire conversions.
+ 
+ Generate a message type and the methods for its wire representation.
+ 
++Each field is a specifier keyword followed by `(id key type)`, where `key`
++is the field number:
++
++| Specifier | Field |
++| --- | --- |
++| `required:` | Always written. |
++| `optional:` | Written unless it is `#f`; reads as `#f` when absent. |
++| `repeated:` | A list, one record per element. |
++| `packed:` | A list of numbers, booleans or enums, in one length-delimited record; omitted when empty. |
++| `packable:` | `packed:` when the type can be packed, `repeated:` otherwise: proto3's default, and proto2's `[packed = true]`. |
++| `map:` | `(id key key-type value-type)`: a hash table. |
++| `oneof:` | `(id (sub-id key type) ...)`: a pair of the keyword of the field that is set and its value. |
++
++Readers of repeated numbers, booleans and enums accept both the packed and
++the unpacked encoding.
++
+ #### defpackage
+ 
+ ```scheme def
+diff --git a/src/std/encoding/protobuf/macros.ss b/src/std/encoding/protobuf/macros.ss
+index 0df877d09..a5081d54b 100644
+--- a/src/std/encoding/protobuf/macros.ss
++++ b/src/std/encoding/protobuf/macros.ss
+@@ -108,9 +108,14 @@
+ 
+     (for-each check-field fields))
+ 
++  ;; Only numbers, booleans and enums have a packed encoding.
++  (def (packable-type? type)
++    (or (enum-type? type)
++        (and (scalar-type? type)
++             (not (memq (type-name type) '(string bytes))))))
++
+   (def (check-packed-type! type)
+-    (unless (and (scalar-type? type)
+-                 (not (memq (type-name type) '(string bytes))))
++    (unless (packable-type? type)
+       (raise-syntax-error #f "Type cannot be packed" stx (type-name type))))
+ 
+   (def (check-map-key-type! type)
+@@ -124,17 +129,23 @@
+         ((specifier field . rest)
+          (stx-keyword? #'specifier)
+          (case (stx-e #'specifier)
+-           ((required: optional: repeated: packed:)
++           ((required: optional: repeated: packed: packable:)
+             (syntax-case #'field ()
+               ((id key type)
+                (and (identifier? #'id) (stx-fixnum? #'key))
+-               (let ((key (stx-e #'key))
+-                     (type (syntax-local-type #'type)))
++               (let* ((key (stx-e #'key))
++                      (type (syntax-local-type #'type))
++                      (specifier
++                       (case (stx-e #'specifier)
++                         ;; packed when the type allows it, as in proto3
++                         ((packable:)
++                          (if (packable-type? type) packed: repeated:))
++                         (else (stx-e #'specifier)))))
+                  (check-duplicate-field! #'id key fields)
+-                 (when (eq? packed: (stx-e #'specifier))
++                 (when (eq? packed: specifier)
+                    (check-packed-type! type))
+                  (lp #'rest
+-                     (cons [(stx-e #'specifier) #'id key type]
++                     (cons [specifier #'id key type]
+                            fields))))))
+            ((map:)
+             (syntax-case #'field ()
+@@ -489,9 +500,12 @@
+            (with ([key type] rest)
+              (with-syntax ((key key)
+                            ((_ bio-write-e) (type-unchecked-io-methods type)))
+-               #'(let* ((vals (getf obj))
+-                        (n (%%app-dotted buf.write-field-header key (quote VARLEN))))
+-                   (fx+ n (%%app-dotted buf.write-packed vals bio-write-e))))))
++               ;; an empty packed field is omitted, not written with length 0
++               #'(let (vals (getf obj))
++                   (if (null? vals)
++                     0
++                     (let (n (%%app-dotted buf.write-field-header key (quote VARLEN)))
++                       (fx+ n (%%app-dotted buf.write-packed vals bio-write-e))))))))
+           ((map:)
+            (with ([key key-type value-type] rest)
+              (with-syntax* ((key key)
+diff --git a/src/std/encoding/protobuf/protobuf-test.ss b/src/std/encoding/protobuf/protobuf-test.ss
+index 896e828ed..0640165bd 100644
+--- a/src/std/encoding/protobuf/protobuf-test.ss
++++ b/src/std/encoding/protobuf/protobuf-test.ss
+@@ -146,6 +146,40 @@
+       (check-marshal-unmarshal (A a: 'c)
+                                BufferedReader-read-A BufferedWriter-write-A))
+ 
++    ;; Expected bytes in the following cases are protoc 36.1's, from
++    ;;   protoc --deterministic_output --encode=p3.MESSAGE p3.proto
++    ;; with p3.proto as in the comments, in the proto3 syntax.
++    ;;   enum Color { RED = 0; GREEN = 1; BLUE = 2; }
++    (test-case "repeated enums can be packed"
++      (defenum Color (RED 0) (GREEN 1) (BLUE 2))
++      ;; message Packed { repeated Color c = 1; repeated int32 i = 2;
++      ;;                  repeated Color u = 3 [packed = false]; }
++      (defmessage Packed
++        packed: (c 1 Color)
++        packed: (i 2 int32)
++        repeated: (u 3 Color))
++      ;; c: [GREEN, RED, BLUE] i: [1, 300] u: [GREEN, BLUE]
++      (check (marshal-protobuf (Packed c: '(GREEN RED BLUE) i: [1 300] u: '(GREEN BLUE))
++                               BufferedWriter-write-Packed)
++             => '#u8(#x0a #x03 #x01 #x00 #x02 #x12 #x03 #x01 #xac #x02 #x18 #x01 #x18 #x02))
++      (check-marshal-unmarshal (Packed c: '(GREEN RED BLUE) i: [1 300] u: '(GREEN BLUE))
++                               BufferedReader-read-Packed BufferedWriter-write-Packed)
++      ;; an empty packed field is omitted
++      (check (marshal-protobuf (Packed) BufferedWriter-write-Packed) => '#u8())
++      (check-marshal-unmarshal (Packed) BufferedReader-read-Packed BufferedWriter-write-Packed)
++      ;; readers accept either encoding
++      (check (Packed-c (unmarshal-protobuf '#u8(#x08 #x01 #x0a #x02 #x02 #x00 #x08 #x01)
++                                           BufferedReader-read-Packed))
++             => '(GREEN BLUE RED GREEN))
++      ;; packable: packs the types that can be packed
++      (defmessage Packable
++        packable: (c 1 Color)
++        packable: (s 2 string)
++        packable: (m 3 Packed))
++      (check (marshal-protobuf (Packable c: '(GREEN BLUE) s: ["a" "b"] m: [(Packed)])
++                               BufferedWriter-write-Packable)
++             => '#u8(#x0a #x02 #x01 #x02 #x12 #x01 #x61 #x12 #x01 #x62 #x1a #x00)))
++
+     (test-case "test oneof"
+       (defmessage A
+         oneof: (a (s 1 string) (i 2 int32)))
+@@ -200,10 +234,15 @@
+             (string-append "#lang :std/encoding/protobuf/lang\n"
+                            "syntax = \"proto3\";\n"
+                            "enum E { Z = 0; A = 1; }\n"
+-                           "message M { int32 a = 1; E e = 2; }\n"))
++                           "message M { int32 a = 1; E e = 2; }\n"
++                           "message R { repeated E es = 1; repeated int32 is = 2 [packed = false]; }\n"))
+           (check (run! "gxc" "-d" lib (path-expand "msgs.ss" src)) => "")
+           (check (run! "gxi" "-e" "(import :pbtest/msgs :std/encoding/protobuf/io)"
+                        "-e" "(write (marshal-protobuf (M a: 150 e: 'A) BufferedWriter-write-M))")
+-                 => "#u8(8 150 1 16 1)"))))
++                 => "#u8(8 150 1 16 1)")
++          ;; proto3 packs repeated enums, unless [packed = false]
++          (check (run! "gxi" "-e" "(import :pbtest/msgs :std/encoding/protobuf/io)"
++                       "-e" "(write (marshal-protobuf (R es: '(A Z A) is: [1 2]) BufferedWriter-write-R))")
++                 => "#u8(10 3 1 0 1 16 1 16 2)"))))
+ 
+     ))
+-- 
+2.56.1
+

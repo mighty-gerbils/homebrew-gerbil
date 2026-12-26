@@ -1,0 +1,181 @@
+From 493ff18438919628a04620abb9c89798d65ff4ae Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 05:39:09 -0700
+Subject: [PATCH 4/7] std/encoding/protobuf: write fields in field number order
+
+Writers emitted the fields in the order of their declaration. The
+encoding guide recommends field number order, and protoc and the other
+common serializers write it, so the output of a schema that declares its
+fields out of order differed from theirs byte for byte.
+
+The writer now sorts its fields by number. Each member of a oneof is
+placed by its own number, and an unknown member is reported before
+anything is written.
+---
+ src/std/encoding/protobuf.md               |  3 +-
+ src/std/encoding/protobuf/macros.ss        | 81 +++++++++++++---------
+ src/std/encoding/protobuf/protobuf-test.ss | 20 ++++++
+ 3 files changed, 71 insertions(+), 33 deletions(-)
+
+diff --git a/src/std/encoding/protobuf.md b/src/std/encoding/protobuf.md
+index 821bbfea2..c323246b7 100644
+--- a/src/std/encoding/protobuf.md
++++ b/src/std/encoding/protobuf.md
+@@ -95,7 +95,8 @@ This will expand to roughly the following code:
+ 
+ ## Implementation Notes
+ 
+-- Fields are serialized in declaration order.
++- Fields are serialized in the order of their field numbers, as protoc
++  serializes them, whatever the order of their declaration.
+ - Unknown fields are ignored in deserialization.
+ - The parser does not accept empty statements from stray semicolons.
+   That's more of a metalinguistic statement than a bug though, it would be easy to modify the
+diff --git a/src/std/encoding/protobuf/macros.ss b/src/std/encoding/protobuf/macros.ss
+index 078a30d86..dd2b2c6b5 100644
+--- a/src/std/encoding/protobuf/macros.ss
++++ b/src/std/encoding/protobuf/macros.ss
+@@ -475,11 +475,25 @@
+           (else
+            (error "Unexpected specifier" specifier field))))))
+ 
++  ;; Fields go out in the order of their numbers, as protoc writes them,
++  ;; whatever the order of their declaration. Each member of a oneof has
++  ;; its own place in that order.
+   (def (make-bio-write id fields)
++    (def (entries field)
++      (with ([specifier field-id . rest] field)
++        (if (eq? specifier oneof:)
++          (map (lambda (subfield)
++                 (cons (cadr subfield) (make-bio-write-oneof-field id field-id subfield)))
++               rest)
++          [(cons (car rest) (make-bio-write-field id field))])))
++
+     (with-syntax ((bio-write (stx-identifier id "write-" id))
+                   ((write-field ...)
+-                   (map (cut make-bio-write-field id <>)
+-                        fields))
++                   (map cdr (list-sort (lambda (a b) (< (car a) (car b)))
++                                       (apply append (map entries fields)))))
++                  ((check-oneof ...)
++                   (map (cut make-oneof-check id <>)
++                        (filter (lambda (field) (eq? (car field) oneof:)) fields)))
+                   (id? (stx-identifier id id "?"))
+                   (error-message
+                    (string-append "Expected instance of " (symbol->string (stx-e id)))))
+@@ -488,18 +502,44 @@
+       #'(defwriter-ext* (bio-write buf obj)
+           (unless (id? obj)
+             (error error-message obj))
++          check-oneof ...
+           (let* ((wr 0)
+                  (wr (fx+ wr write-field)) ...)
+             wr))))
+ 
+-  (def (make-bio-write-field id field)
+-    (def (make-write-e type bio-write-e)
+-      (with-syntax ((bio-write-e bio-write-e))
+-        (if (or (scalar-type? type)
+-                (enum-type? type))
+-          #'(bio-write-e buf val)
+-          #'(%%app-dotted buf.write-delimited val bio-write-e))))
++  (def (make-write-e type bio-write-e)
++    (with-syntax ((bio-write-e bio-write-e))
++      (if (or (scalar-type? type)
++              (enum-type? type))
++        #'(bio-write-e buf val)
++        #'(%%app-dotted buf.write-delimited val bio-write-e))))
+ 
++  ;; Fail before writing anything if a oneof holds an unknown member.
++  (def (make-oneof-check id field)
++    (with ([_ field-id . subfields] field)
++      (with-syntax ((getf (stx-identifier id "&" id "-" field-id))
++                    ((kw ...) (map (lambda (subfield) (keyword-e (car subfield))) subfields)))
++        #'(let (v (getf obj))
++            (when v
++              (unless (and (pair? v) (memq (car v) '(kw ...)))
++                (error "Unexpected oneof" v)))))))
++
++  (def (make-bio-write-oneof-field id field-id subfield)
++    (with ([subfield-id key type] subfield)
++      (with-syntax* ((getf (stx-identifier id "&" id "-" field-id))
++                     (key key)
++                     (kw (keyword-e subfield-id))
++                     (tag (type-tag type))
++                     ((_ bio-write-e) (type-unchecked-io-methods type))
++                     (do-write (make-write-e type #'bio-write-e)))
++        #'(let (v (getf obj))
++            (if (and (pair? v) (eq? (car v) 'kw))
++              (let* ((val (cdr v))
++                     (n (%%app-dotted buf.write-field-header key (quote tag))))
++                (fx+ n do-write))
++              0)))))
++
++  (def (make-bio-write-field id field)
+     (with ([specifier field-id . rest] field)
+       (with-syntax ((getf (stx-identifier id "&" id "-" field-id)))
+         (case specifier
+@@ -584,29 +624,6 @@
+                                                                write-value-e)))))
+                           0 (hash->list hash))))
+                   (else 0)))))
+-          ((oneof:)
+-           (with-syntax (((cases ...)
+-                          (map (match <>
+-                                 ([subfield-id key type]
+-                                  (with-syntax* ((key key)
+-                                                 (kw (keyword-e subfield-id))
+-                                                 (tag (type-tag type))
+-                                                 ((_ bio-write-e) (type-unchecked-io-methods type))
+-                                                 (do-write
+-                                                  (make-write-e type #'bio-write-e)))
+-                                    #'((kw)
+-                                       (let (n (%%app-dotted buf.write-field-header key (quote tag)))
+-                                         (fx+ n do-write))))))
+-                               rest)))
+-             #'(cond
+-                ((getf obj)
+-                 => (match <>
+-                      ([kw . val]
+-                       (case kw
+-                         cases ...
+-                         (else
+-                          (error "Unexpected oneof" kw val))))))
+-                (else 0))))
+           (else
+            (error "Unexpected specifier" specifier field))))))
+ 
+diff --git a/src/std/encoding/protobuf/protobuf-test.ss b/src/std/encoding/protobuf/protobuf-test.ss
+index f042c8a89..3bfdca341 100644
+--- a/src/std/encoding/protobuf/protobuf-test.ss
++++ b/src/std/encoding/protobuf/protobuf-test.ss
+@@ -226,6 +226,26 @@
+       ;; #f and the number of an enum's zero are defaults too
+       (check (encode (Implicit a: #f s: #f c: 0 d: 0)) => (u8vector)))
+ 
++    (test-case "fields are written in the order of their numbers"
++      ;; message Order { string z = 3; int32 a = 1;
++      ;;                 oneof x { int32 p = 4; string q = 2; } }
++      (defmessage Order
++        implicit: (z 3 string)
++        implicit: (a 1 int32)
++        oneof: (x (p 4 int32) (q 2 string)))
++      ;; z: "z" a: 1 q: "q"
++      (check (marshal-protobuf (Order z: "z" a: 1 x: (cons q: "q")) BufferedWriter-write-Order)
++             => '#u8(#x08 #x01 #x12 #x01 #x71 #x1a #x01 #x7a))
++      ;; z: "z" a: 1 p: 5
++      (check (marshal-protobuf (Order z: "z" a: 1 x: (cons p: 5)) BufferedWriter-write-Order)
++             => '#u8(#x08 #x01 #x1a #x01 #x7a #x20 #x05))
++      (check-marshal-unmarshal (Order z: "z" a: 1 x: (cons q: "q"))
++                               BufferedReader-read-Order BufferedWriter-write-Order)
++      ;; an unknown oneof member is an error, raised before anything is written
++      (let (buf (open-buffered-writer #f))
++        (check-exception (BufferedWriter-write-Order buf (Order a: 1 x: (cons r: 1))) true)
++        (check (get-memory-output-u8vector buf) => (u8vector))))
++
+     (test-case "test oneof"
+       (defmessage A
+         oneof: (a (s 1 string) (i 2 int32)))
+-- 
+2.56.1
+
