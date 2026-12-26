@@ -41,7 +41,9 @@ jobs:
           pacboy: gcc:p
       - if: matrix.opts == 'ci'
         run: UNDEF_CLOCK=1 ./run.sh ${{ matrix.where }} changed $CI_OPTS
+        timeout-minutes: 12
       - if: matrix.opts == 'gerbil'
+        timeout-minutes: 40
         run: |
           export LIBS=-l:libwinpthread.a CFLAGS="-foptimize-sibling-calls -D___PASS_HOT_PS_IN_HOST_PROC_PARAMS"
           echo BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 >> "$(cygpath -u "$GITHUB_ENV")"
@@ -83,6 +85,7 @@ jobs:
           path-type: inherit
           install: git make diffutils patch tar
       - run: ./run.sh ${{ matrix.where }} changed ${CI_OPTS//-O0/-Od} CC=cl
+        timeout-minutes: 12
       - if: always()
         uses: actions/upload-artifact@v6
         with:
@@ -110,6 +113,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: ./run.sh fork ${{ matrix.tree }} $CI_OPTS
+        timeout-minutes: 12
       - if: always()
         uses: actions/upload-artifact@v6
         with:
