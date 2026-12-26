@@ -1,0 +1,55 @@
+# The stdlib of https://git.cons.io/mighty-gerbils/gerbil with four jobs, in a
+# container without swap: before and after the memory limit of std/make.
+name: memory
+on:
+  push:
+    branches: ["memory/*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+jobs:
+  stdlib:
+    strategy:
+      fail-fast: false
+      matrix:
+        scheduler: [before, after]
+        memory: [4500m, 14g]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - run: |
+          git clone --branch expander-postpone-bodies https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git config user.name check
+          git config user.email check@localhost
+          if [ '${{ matrix.scheduler }}' = after ]; then git merge -q -m merge origin/make-memory-budget; fi
+          git log --oneline -4
+          printf '%s\n' 'FROM docker.io/library/ubuntu:26.04' \
+            'RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev && git config --system --add safe.directory "*"' |
+              sudo podman build -t build -
+      - name: Gambit and stage1
+        run: |
+          sudo podman run --rm -v /var/tmp/gerbil:/var/tmp/gerbil -w /var/tmp/gerbil build sh -ec '
+            ./configure --prefix=/var/tmp/prefix --enable-march= --enable-c-entries=192
+            make -j4 boot; make -j4 stage0; make -j4 stage1'
+      - name: stdlib
+        run: |
+          cat > /var/tmp/gerbil/limited.sh <<'S'
+          cg=/sys/fs/cgroup
+          cat $cg/memory.max $cg/memory.swap.max
+          (while sleep 0.5; do awk '$1 == "anon" { print $2 }' $cg/memory.stat; done > /tmp/anon) &
+          sampler=$!
+          start=$(date +%s); r=0
+          GERBIL_BUILD_VERBOSE=1 GERBIL_BUILD_CORES=4 make stdlib > /tmp/log 2>&1 || r=$?
+          kill $sampler
+          grep '^\.\.\. dependency\|^\.\.\. memory' /tmp/log || true
+          echo "RESULT exit=$r seconds=$(($(date +%s)-start)) peak-MB=$(($(sort -n /tmp/anon | tail -1)/1048576)) $(grep oom_kill $cg/memory.events | tr '\n' ' ')"
+          tail -40 /tmp/log | cut -c1-300
+          exit $r
+          S
+          sudo podman run --rm --memory=${{ matrix.memory }} --memory-swap=${{ matrix.memory }} \
+            -v /var/tmp/gerbil:/var/tmp/gerbil -w /var/tmp/gerbil build bash limited.sh
