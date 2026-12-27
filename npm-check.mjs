@@ -67,7 +67,7 @@ write('package.json', JSON.stringify({
   dependencies: { ...versions, ...bundlers }
 }, null, 2));
 // the public registry, whatever the user has, and versions of today too
-write('pnpm-workspace.yaml', 'registry: https://registry.npmjs.org/\nminimumReleaseAge: 0\n' +
+write('pnpm-workspace.yaml', 'registry: https://registry.npmjs.org/\nminimumReleaseAge: 0\nallowBuilds:\n  "@swc/core": false\n' +
   (packages ? `overrides:\n${Object.entries(versions).map(([name, at]) => `  ${name}: ${JSON.stringify(at)}\n`).join('')}` : ''));
 // pnpm is a .cmd file on Windows, which needs a shell
 execSync('pnpm install', { cwd: dir, stdio: 'inherit', timeout: limit });
