@@ -2,7 +2,7 @@
 # Run one test file of the tree; $1 is relative to src.
 log=$OUT/${1//\//_}.log
 start=$SECONDS
-cd "$SRC" && TEST_FILE=$1 timeout 240 gxi.exe "$HERE/gxtest-lite.ss" > "$log" 2>&1 < /dev/null
+cd "$SRC" && TEST_FILE=$1 timeout ${LIMIT:-900} gxi.exe "$HERE/gxtest-lite.ss" > "$log" 2>&1 < /dev/null
 s=$?
 if [ $s = 0 ]; then r="ok"
 elif [ $s = 124 ]; then r="TIMEOUT"

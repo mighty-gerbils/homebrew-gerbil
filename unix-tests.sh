@@ -7,9 +7,9 @@ mkdir -p logs/tests
 cd gerbil/src
 tests=$(ls gerbil/test/*-test.ss std/make-test.ss std/time/*-test.ss std/format/*-test.ss std/format-test.ss \
   std/io/*-test.ss std/io/*/*-test.ss std/os/*-test.ss std/cli/*-test.ss tools/gxrun-test.ss tools/gxtest-test.ss 2>/dev/null)
-make_tests=$(find std/make std/crypto std/net std/log std/db std/encoding/protobuf std/ensemble/ucan \
-  std/ensemble/keystore -name '*-test.ss' 2>/dev/null)
-make_tests="$make_tests std/interactive-test.ss std/string/uuid-test.ss std/text/markup/djot-test.ss"
+make_tests=$(find std/make std/crypto std/net std/log std/db std/encoding/protobuf std/actor \
+  std/ensemble std/string tools/gxpkg -name '*-test.ss' 2>/dev/null)
+make_tests="$make_tests std/interactive-test.ss std/text/markup/djot-test.ss"
 cd ..
 for t in $tests $make_tests; do
   log=$here/logs/tests/${t//\//_}.log

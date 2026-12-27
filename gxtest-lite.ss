@@ -13,7 +13,7 @@
            ((string-suffix? "-test" (symbol->string name))
             (set! suites (cons (eval-export export) suites)))))))
     (let (result (test-run! (TestHarness file (TestConfig verbosity: 3 capture-output?: #f)
-                              [(TestModule file suites [] setup cleanup)])))
+                              [(TestModule file (reverse suites) [] setup cleanup)])))
       (displayln (if (test-result-ok? result) "RESULT OK" "RESULT FAILED"))
       (force-output)
       (exit (if (test-result-ok? result) 0 42)))))

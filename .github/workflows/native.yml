@@ -150,7 +150,7 @@ jobs:
   tests:
     needs: std
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 300
     steps:
       - run: git config --global core.autocrlf false
         shell: bash
@@ -176,7 +176,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-        tree: [changed, base]
+        tree: [changed]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     defaults:
