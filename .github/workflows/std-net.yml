@@ -1,0 +1,54 @@
+# The sockets of Gerbil's std on Windows, on the core of an earlier run. The changes are for
+# https://git.cons.io/mighty-gerbils/gerbil; GitHub only runs the build and the tests.
+name: windows-std-net
+on:
+  push:
+    branches: [windows/std-net]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: windows-std-net
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: msys2 {0}
+env:
+  BASE_RUN: 52057640514
+jobs:
+  net:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: git make
+          pacboy: gcc:p pkgconf:p openssl:p zlib:p sqlite3:p
+      - run: mkdir -p logs && ./fetch.sh > logs/fetch.log 2>&1 || { tail -50 logs/fetch.log; exit 1; }
+      - uses: actions/download-artifact@v7
+        with:
+          name: core
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - run: tar -C gerbil -xzf core.tgz && rm core.tgz
+      - run: ./net-build.sh 2>&1 | tee logs/build.log
+        timeout-minutes: 70
+      - run: ./net-tests.sh 2>&1 | tee logs/net-tests.log
+        timeout-minutes: 30
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs
+          path: logs
+          retention-days: 14
+      - run: tar -C gerbil -czf net.tgz build build-env.sh src/gerbil/runtime/version.ss
+      - uses: actions/upload-artifact@v6
+        with:
+          name: net
+          path: net.tgz
+          retention-days: 5
+          compression-level: 0
