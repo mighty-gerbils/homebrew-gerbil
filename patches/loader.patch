@@ -261,23 +261,22 @@ index ad61cf3d1..a4fcef1e2 100644
  let failures = 0;
  const crashes = [];
 diff --git a/src/gerbil/js/gerbil-loader/test/test.mjs b/src/gerbil/js/gerbil-loader/test/test.mjs
-index d872c8f42..fa6905ee1 100644
+index d872c8f42..6ffa9dbee 100644
 --- a/src/gerbil/js/gerbil-loader/test/test.mjs
 +++ b/src/gerbil/js/gerbil-loader/test/test.mjs
-@@ -2,10 +2,12 @@
- import fs from 'fs';
+@@ -3,9 +3,10 @@ import fs from 'fs';
  import path from 'path';
  import { execFile } from 'child_process';
-+import { pathToFileURL } from 'url';
  import { promisify } from 'util';
- import { fileURLToPath } from 'url';
+-import { fileURLToPath } from 'url';
++import { fileURLToPath, pathToFileURL } from 'url';
  import loader from 'gerbil-loader';
  import plugin from 'gerbil-loader/vite';
 +import { gerbilPaths } from '../src/paths.js';
  
  // in this directory, so that the results find gerbil-scheme
  const tmp = fs.mkdtempSync(path.join(import.meta.dirname, 'tmp-'));
-@@ -14,6 +16,8 @@ const write = (name, text) => {
+@@ -14,6 +15,8 @@ const write = (name, text) => {
    fs.mkdirSync(path.dirname(path.join(tmp, name)), { recursive: true });
    fs.writeFileSync(path.join(tmp, name), text);
  };
@@ -286,7 +285,7 @@ index d872c8f42..fa6905ee1 100644
  // the cache of compiled files, see the tests of the cache at the end
  process.env.GERBIL_LOADER_CACHE = path.join(tmp, 'cache');
  let failures = 0;
-@@ -31,7 +35,7 @@ const webpack = (name, options = {}) => new Promise((resolve, reject) => {
+@@ -31,7 +34,7 @@ const webpack = (name, options = {}) => new Promise((resolve, reject) => {
    const dependencies = [];
    loader.call({
      async: () => (error, code) => (error ? reject(error) : resolve({ code, dependencies })),
@@ -295,7 +294,7 @@ index d872c8f42..fa6905ee1 100644
      resourcePath: path.join(tmp, name),
      getOptions: () => options
    }, '');
-@@ -44,7 +48,7 @@ async function build(name, options) {
+@@ -44,7 +47,7 @@ async function build(name, options) {
    for (const other of relative) await build(path.join(path.dirname(name), `${other}.ss`), options);
    fs.writeFileSync(path.join(tmp, `${name}.mjs`),
                     code.replace(/^import "(.*\.ss)";$/gm, 'import "$1.mjs";'));
@@ -304,7 +303,7 @@ index d872c8f42..fa6905ee1 100644
  }
  
  write('basic.ss', `
-@@ -107,7 +111,7 @@ await test('a bundle without the types', [false, 13], async () => {
+@@ -107,7 +110,7 @@ await test('a bundle without the types', [false, 13], async () => {
                                   external: [/^gerbil-scheme/] });
    const { output } = await build.write({ file: path.join(tmp, 'bundle.out.mjs'), format: 'es' });
    return [output.some((chunk) => chunk.code?.includes('~0~types')),
@@ -313,7 +312,7 @@ index d872c8f42..fa6905ee1 100644
  });
  
  // a package, with modules that import each other in both ways, and macros
-@@ -238,13 +242,13 @@ await test('without eval', [42, 'é€😀aaaaaaaa21', 22, 21, 21, '21', 21, 22,
+@@ -238,13 +241,13 @@ await test('without eval', [42, 'é€😀aaaaaaaa21', 22, 21, 21, '21', 21, 22,
    await build('host.ss');
    const { stdout } = await promisify(execFile)(process.execPath, [
      '--disallow-code-generation-from-strings', '--input-type=module', '-e',
@@ -329,7 +328,16 @@ index d872c8f42..fa6905ee1 100644
  await test('vite', true, async () =>
    (await plugin().transform.call(context, '', `${tmp}/app/main.ss?v=1`)).code
      .includes('"macroState"'));
-@@ -343,7 +347,7 @@ const inProcess = async (...steps) => JSON.parse((await promisify(execFile)(
+@@ -321,7 +324,7 @@ for (const [mode, { dir }] of Object.entries(late)) {
+   for (const how of ['import', 'load', 'eval']) {
+     await test(`trim, a module the build didn't see, ${mode}, ${how}`, 'function 42', async () =>
+       (await promisify(execFile)(process.execPath, [path.join(dir, 'late-entry.js'),
+-                                                    path.join(tmp, 'trim/late.mjs'), how]))
++                                                    pathToFileURL(path.join(tmp, 'trim/late.mjs')).href, how]))
+         .stdout.trim());
+   }
+ }
+@@ -343,7 +346,7 @@ const inProcess = async (...steps) => JSON.parse((await promisify(execFile)(
  const written = (name) => {
    const dir = path.join(cache, 'v1');
    for (const file of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {

@@ -17,7 +17,8 @@ const versions = {
   'gerbil-scheme': '0.19.0',
   'gerbil-loader': '0.1.0'
 };
-const bundlers = { vite: '8.4.6', webpack: '5.114.4', rolldown: '^1.5.0', rollup: '^4.0.0', '@rspack/core': '^1.0.0' };
+const bundlers = { vite: '8.4.6', webpack: '5.114.4', rolldown: '^1.5.0', rollup: '^4.0.0', '@rspack/core': '^1.0.0',
+                   '@swc/core': '^1.16.30' };   // for trim
 // PACKAGES is a directory with packages that aren't published, NAME-VERSION.tgz
 const packages = process.env.PACKAGES && path.resolve(process.env.PACKAGES);
 if (packages) {
