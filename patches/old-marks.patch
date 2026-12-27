@@ -1,0 +1,16 @@
+--- a/src/gerbil/compiler/compile.ss	2026-12-26 17:27:17.393974044 -0700
++++ b/src/gerbil/compiler/compile.ss	2026-12-26 17:27:17.394906686 -0700
+@@ -1267,11 +1267,11 @@
+   (def (mark-indexes marks quote-index)
+     (match marks
+       (['quote []] [])
+-      ([(or 'list '##list) ids ...]
++      (['list ids ...]
+        (let (refs (map (cut hash-get indexes <>) ids))
+          (and (andmap (lambda (ref) (and ref (fx< ref quote-index))) refs)
+               refs)))
+-      (else #f)))
++      (else [])))
+ 
+   ;; The two forms that generate-runtime-quote-syntax% lifts, or #f.
+   (def (quote-entry lift)

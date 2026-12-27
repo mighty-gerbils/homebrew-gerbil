@@ -1,0 +1,82 @@
+# gerbil#1821 on staging: the marks of quoted identifiers, and a full build whose core was
+# compiled by the new compiler. patches/old-marks.patch puts the old bug back.
+name: tests
+on:
+  push:
+    branches: ["measure/phase-data-marks"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  BASE: b4d82ba8f3dacf615349c609f7aeb2d7e0e3d0c9
+  GERBIL_BUILD_CORES: 4
+  LANG: C.UTF-8
+  PREPARE: |
+    apt-get update
+    apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+    git config --global --add safe.directory '*'
+    git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+    git -C /var/tmp/gerbil checkout -q "$BASE"
+    git -C /var/tmp/gerbil apply "$GITHUB_WORKSPACE/patches/phase-data.patch"
+    cd /var/tmp/gerbil
+    ./configure --prefix=/var/tmp/prefix --enable-march=
+jobs:
+  marks:
+    runs-on: ubuntu-24.04-arm
+    container: { image: "ubuntu:26.04", options: --init }
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - run: eval "$PREPARE"
+      - working-directory: /var/tmp/gerbil
+        run: |
+          run() { "$@" > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }; }
+          run make -j4 boot; run make -j4 stage0; run make -j4 stage1
+          ./check-syntax.sh src/gerbil/compiler/compile.ss src/gerbil/expander/module.ss
+          run make -j4
+          ./build.sh test gerbil/test/compiler-test.ss
+          echo "RESULT marks passed"
+      - name: The old recognition has to fail
+        working-directory: /var/tmp/gerbil
+        run: |
+          git apply "$GITHUB_WORKSPACE/patches/old-marks.patch"
+          make -j4 stage1 > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }
+          if ./build.sh test gerbil/test/compiler-test.ss > /tmp/log 2>&1; then echo "RESULT old marks PASSED, so the test is useless"; exit 1; fi
+          grep -A8 'ERROR CHECK\|\*\*\* ' /tmp/log | head -60
+          echo "RESULT old marks fail, as they should"
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    container: { image: "ubuntu:26.04", options: --init }
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - run: eval "$PREPARE"
+      - working-directory: /var/tmp/gerbil
+        run: |
+          run() { "$@" > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }; }
+          run make -j4 boot; run make -j4 stage0; run make -j4 stage1
+          run make rebootstrap
+          run make boot-clean; run make -j4 stage0; run make -j4 stage1
+          cat build/lib/gerbil/core/*~[1-9]*.scm | grep -c phase-value
+          run make -j4
+          echo "RESULT built"
+      - name: Test the compiler and std/make
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./build.sh test gerbil/test/...
+          ./build.sh test std/make-test.ss
+      - name: Test the stdlib
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          for d in iter serde text format list string crypto encoding ensemble/network os; do
+            [ -d src/std/$d ] || { echo "RESULT no std/$d"; bad=1; continue; }
+            timeout 1500 ./build.sh test std/$d/... > /tmp/log 2>&1 && echo "RESULT std/$d passed" || { echo "RESULT std/$d FAILED"; tail -60 /tmp/log; bad=1; }
+          done
+          [ -z "${bad:-}" ]
