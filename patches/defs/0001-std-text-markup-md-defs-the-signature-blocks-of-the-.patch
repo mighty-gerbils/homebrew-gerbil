@@ -1,4 +1,4 @@
-From 26aa21cde73d7dc2420e684072a1058937e90b07 Mon Sep 17 00:00:00 2001
+From ab9d5829ff552f3c16b906efb47ed26ada892eb8 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 17:03:13 -0700
 Subject: [PATCH] std/text/markup/md/defs: the signature blocks of the docs,
@@ -13,6 +13,7 @@ lines of a page (md-line-kinds, md-fence), the names that a block documents
 sources the same way. doc-index.ss and make-doc.ss import it; the output of
 make doc-pages is unchanged.
 ---
+ doc/AGENTS.md                       |   3 +-
  doc/doc-index.ss                    | 117 ++----------------
  doc/make-doc.ss                     |  56 +--------
  src/std/build-spec.ss               |   1 +
@@ -20,11 +21,25 @@ make doc-pages is unchanged.
  src/std/text/markup/md/defs-test.ss |  65 ++++++++++
  src/std/text/markup/md/defs.md      | 149 +++++++++++++++++++++++
  src/std/text/markup/md/defs.ss      | 180 ++++++++++++++++++++++++++++
- 7 files changed, 410 insertions(+), 161 deletions(-)
+ 8 files changed, 412 insertions(+), 162 deletions(-)
  create mode 100644 src/std/text/markup/md/defs-test.ss
  create mode 100644 src/std/text/markup/md/defs.md
  create mode 100644 src/std/text/markup/md/defs.ss
 
+diff --git a/doc/AGENTS.md b/doc/AGENTS.md
+index 861a949fb..e1f75596d 100644
+--- a/doc/AGENTS.md
++++ b/doc/AGENTS.md
+@@ -54,7 +54,8 @@ and a REPL for running examples.
+   section without a page of its own starts at its first page (`#/guide` opens the overview and installation instructions).
+ - `doc-index.ss`: the index for `(@doc id)`, which shows the docs of a binding in the REPL. A block
+   whose fence says `scheme def` has the signatures that its section documents, so mark those of new
+-  sections. The macros of the prelude come from the index in `src/gerbil/core/macros.md`.
++  sections. It reads those blocks with `:std/text/markup/md/defs`, as `make-doc.ss` does for the
++  source links. The macros of the prelude come from the index in `src/gerbil/core/macros.md`.
+   `make stdlib` and `make doc-index` write `lib/doc-index.scm`, for `src/std/interactive.ss` in
+   `gxi`. `make doc` writes `doc-index.js`, for the REPL of the site: `src/gerbil/js/repl.ss` and
+   `library.js`. Keep the order of the sections the same in both.
 diff --git a/doc/doc-index.ss b/doc/doc-index.ss
 index 223227cf9..59b311969 100644
 --- a/doc/doc-index.ss
