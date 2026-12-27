@@ -31,8 +31,8 @@ jobs:
       - name: The executable alone, in bare alpine and ubuntu
         run: |
           for image in docker.io/library/alpine:3.23 docker.io/library/ubuntu:24.04; do
-            sudo sh -c "docker run --rm -v '$PWD/out:/o:ro' $image /o/gpress > out/bare-${image##*/}.log 2>&1 || true"
-            grep '^usage: gpress' "out/bare-${image##*/}.log"
+            sudo sh -c "docker run --rm -v '$PWD/out:/o:ro' $image /o/gpress > out/bare-$(echo ${image##*/} | tr : -).log 2>&1 || true"
+            grep '^usage: gpress' "out/bare-$(echo ${image##*/} | tr : -).log"
           done
           cat out/times.txt out/binary.txt
       - if: always()
