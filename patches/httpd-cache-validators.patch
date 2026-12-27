@@ -1,4 +1,4 @@
-From df4ea9da7ebe4a853162a049084e98d53d6b1876 Mon Sep 17 00:00:00 2001
+From 0a4a2b109576bbb7fea532c6d05674e14da62101 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 15:34:12 -0700
 Subject: [PATCH] httpd: opt-in ETag, Last-Modified and 304 for static files;
@@ -22,14 +22,14 @@ hashed assets can be immutable.
  src/std/net/http/server/handlers/directory.ss |  16 +-
  src/std/net/http/server/handlers/file.md      |  73 ++++-
  src/std/net/http/server/handlers/file.ss      | 297 ++++++++++++++++--
- src/std/net/http/server/mux/dynamic-test.ss   |  60 +++-
+ src/std/net/http/server/mux/dynamic-test.ss   |  61 +++-
  src/std/net/http/server/mux/dynamic.md        |  18 ++
  src/std/net/http/server/mux/dynamic.ss        |  45 ++-
  src/std/net/http/server/request.ss            |   7 -
  src/tools/gxhttpd.md                          |  21 ++
  src/tools/gxhttpd/config.ss                   |   3 +
  src/tools/gxhttpd/opt.ss                      |   4 +
- 15 files changed, 765 insertions(+), 70 deletions(-)
+ 15 files changed, 766 insertions(+), 70 deletions(-)
 
 diff --git a/src/std/net/http/server.md b/src/std/net/http/server.md
 index ce3fe9481..8a91183df 100644
@@ -959,7 +959,7 @@ index ed8017100..ef0410f1e 100644
 +            (when headers
 +              (send-cached! self res info headers))))))))))
 diff --git a/src/std/net/http/server/mux/dynamic-test.ss b/src/std/net/http/server/mux/dynamic-test.ss
-index e0b2e6bde..dcfa3000b 100644
+index e0b2e6bde..d59f13c86 100644
 --- a/src/std/net/http/server/mux/dynamic-test.ss
 +++ b/src/std/net/http/server/mux/dynamic-test.ss
 @@ -41,12 +41,13 @@ GERBIL
@@ -996,7 +996,7 @@ index e0b2e6bde..dcfa3000b 100644
  (def dynamic-mux-test
    (test-suite "dynamic HTTP mux"
      (test-case "longest configured mount, including the root"
-@@ -134,4 +146,46 @@ GERBIL
+@@ -134,4 +146,47 @@ GERBIL
                (check (get (string-append url "/v1/") #f) => [200 #f "v1"])
                (check (get (string-append url "/") #f) => [200 #f "root"])
                (check (get (string-append url "/v1/app.js") #f) => [200 #f "app"])
@@ -1031,7 +1031,8 @@ index e0b2e6bde..dcfa3000b 100644
 +            (lambda (validators?)
 +              (with-dynamic-server dir
 +                (lambda (url)
-+                  (check (string? (get-field (string-append url "/") "ETag")) => validators?)
++                  ;; the client canonicalizes field names: ETag is Etag
++                  (check (string? (get-field (string-append url "/") "Etag")) => validators?)
 +                  (check (string? (get-field (string-append url "/") "Last-Modified")) => validators?))
 +                validators: validators?))
 +            [#f #t]))))
