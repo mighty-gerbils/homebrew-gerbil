@@ -105,10 +105,10 @@ index 08b977d9c..3fb422c87 100644
    => :string
 diff --git a/src/std/os/process-windows-test.ss b/src/std/os/process-windows-test.ss
 new file mode 100644
-index 000000000..3c280541f
+index 000000000..a4fb6ecfe
 --- /dev/null
 +++ b/src/std/os/process-windows-test.ss
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,282 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; ./process on Windows. The children are Gerbil programs, as there is no /bin/sh.
@@ -158,6 +158,26 @@ index 000000000..3c280541f
 +          (write-u8 (u8vector-ref byte 0) out)
 +          (loop))))
 +    (utf8->string (get-output-u8vector out))))
++
++;; The text of a terminal without its sequences, which can come at any place in it.
++(def (plain-text (text : :string))
++  => :string
++  (let loop ((chars (string->list text)) (out []))
++    (match chars
++      ([#\x1b #\[ . rest]
++       (loop (let skip ((rest rest))
++               (match rest
++                 ([char . rest] (if (char<=? #\@ char #\~) rest (skip rest)))
++                 (else [])))
++             out))
++      ([#\x1b #\] . rest]
++       (loop (let skip ((rest rest))
++               (match rest
++                 ([char . rest] (if (eqv? char #\x07) rest (skip rest)))
++                 (else [])))
++             out))
++      ([char . rest] (loop rest (cons char out)))
++      (else (list->string (reverse out))))))
 +
 +;; The arguments for gxi to run the forms.
 +(def (program . forms)
@@ -259,9 +279,9 @@ index 000000000..3c280541f
 +      (call-with-temporary-directory "process bat-"
 +        (lambda (dir)
 +          (def file (path-expand "show it.bat" dir))
-+          (write-file-string file "@echo off\r\necho [%~1] [%~2] [%~3]\r\nexit /b 5\r\n")
++          (write-file-string file "@echo off\r\necho [%1] [%2] [%3]\r\nexit /b 5\r\n")
 +          (with-child (child (start-process! file ["show" "a b" "x&echo no" ""]))
-+            (check (process-output (child.stdout)) => "[a b] [x&echo no] []\r\n")
++            (check (process-output (child.stdout)) => "[\"a b\"] [\"x&echo no\"] [\"\"]\r\n")
 +            (check-exit child code 5))
 +          (for-each
 +           (lambda (arg)
@@ -344,7 +364,7 @@ index 000000000..3c280541f
 +          (def buffer (make-u8vector 1000))
 +          (def (read-until text)
 +            (let loop ((seen ""))
-+              (if (string-contains seen text)
++              (if (string-contains (plain-text seen) text)
 +                #t
 +                (let (n (output.read buffer))
 +                  (if (fxzero? n) seen
@@ -1753,3 +1773,113 @@ index ee37da334..1abe3a9de 100644
 +    (windows
 +     32)
      (else #f)))
+diff --git a/src/std/partial-build.ss b/src/std/partial-build.ss
+new file mode 100644
+index 000000000..99f05a1c0
+--- /dev/null
++++ b/src/std/partial-build.ss
+@@ -0,0 +1,6 @@
++(import "build-config" "make")
++(export build)
++(include "build-spec.ss")
++(def (build mods srcdir libdir)
++  (def spec (filter (lambda (i) (member (if (pair? i) (cadr i) i) mods)) (build-spec)))
++  (make spec srcdir: srcdir libdir: libdir debug: #t target: 'C))
+diff --git a/src/std/shell.ss b/src/std/shell.ss
+index c479b0cdf..b2b918107 100644
+--- a/src/std/shell.ss
++++ b/src/std/shell.ss
+@@ -3,6 +3,7 @@
+ (import (only-in :gerbil/runtime/thread spawn-thread)
+         :std/error
+         :std/io
++        (only-in :std/io/bio/types port-of-bytes?)
+         :std/list/list
+         :std/misc/process
+         :std/os/error
+@@ -71,6 +72,46 @@
+      (with-syntax (((command ...) (parse (syntax->list #'(word ...)) #t)))
+        #'(run-pipeline [command ...] status-only?)))))
+ 
++(cond-expand
++  (windows
++   ;; A name without one of these extensions gets them in turn, as cmd does.
++   (def program-extensions [".com" ".exe" ".bat" ".cmd"])
++
++   (def (program-names (name : :string))
++     => :list
++     (if (member (string-downcase (path-extension name)) program-extensions)
++       [name]
++       (map (cut string-append name <>) program-extensions)))
++
++   (def (program-path? (name : :string))
++     => :boolean
++     (and (ormap (cut string-index name <>) [#\\ #\/ #\:]) #t))
++
++   ;; The empty entries aren't the working directory here: Windows ignores them.
++   (def (program-paths (name : :string))
++     => :list
++     (paths-in (filter (lambda (dir) (not (string-empty? dir)))
++                       (string-split (getenv "PATH" "") #\;))
++               (program-names name)))
++
++   (def (paths-in (dirs :- :list) (names :- :list))
++     => :list
++     (foldr (lambda ((dir :- :string) paths)
++              (foldr (lambda ((name :- :string) paths)
++                       (cons (path-expand name (path-expand dir)) paths))
++                     paths names))
++            [] dirs)))
++  (else
++   (def (program-path? (name : :string))
++     => :boolean
++     (and (string-index name #\/) #t))
++
++   ;; string-split omits a final empty field. Terminate every PATH entry, including the last.
++   (def (program-paths (name : :string))
++     => :list
++     (map (lambda ((dir :- :string)) (path-expand name (path-expand dir)))
++          (string-split (string-append (getenv "PATH" "/bin:/usr/bin") ":") #\:)))))
++
+ ;; Resolve bare commands against PATH in the caller. Attempt the actual exec
+ ;; before accepting a candidate, including when an earlier entry is a directory.
+ (def (start-command (cmd      : shell-command)
+@@ -80,20 +121,18 @@
+     (def (start path)
+       => Process
+       (start-process! path cmd.argv stdin-redirection: pipe-in?))
+-    (if (string-index name #\/)
++    (if (program-path? name)
+       (start name)
+-      ;; string-split omits a final empty field. Terminate every PATH entry, including the last.
+-      (let loop ((dirs (string-split (string-append (getenv "PATH" "/bin:/usr/bin") ":") #\:)) (denied #f))
++      (let loop ((paths (program-paths name)) (denied #f))
+         => Process
+-        (if (null? dirs)
++        (if (null? paths)
+           (if denied (raise denied) (raise-os-error $ ENOENT name))
+-          (let (path (path-expand name (path-expand (car dirs))))
+-            (try (start path)
+-                 (catch (os-error? e)
+-                   (cond
+-                    ((fx= (OSError-errno e) EACCES) (loop (cdr dirs) e))
+-                    ((memv (OSError-errno e) [ENOENT ENOTDIR]) (loop (cdr dirs) denied))
+-                    (else (raise e)))))))))))
++          (try (start (car paths))
++               (catch (os-error? e)
++                 (cond
++                  ((fx= (OSError-errno e) EACCES) (loop (cdr paths) e))
++                  ((memv (OSError-errno e) [ENOENT ENOTDIR]) (loop (cdr paths) denied))
++                  (else (raise e))))))))))
+ 
+ ;; Close both pipe ends when downstream exits early so its upstream observes
+ ;; SIGPIPE. A command failure is reported from its wait status.
+@@ -146,7 +185,7 @@
+               (writer.write buffer 0 n)
+               (writer.flush)
+               ;; The textual adapter drains UTF-8 into the underlying character port.
+-              (unless (binary-port? port) (force-output port))
++              (unless (port-of-bytes? port) (force-output port))
+               (loop)))))))
+   (unwind-protect
+     (begin
