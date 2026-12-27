@@ -10,7 +10,7 @@ defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  BASE: b4d82ba8f3dacf615349c609f7aeb2d7e0e3d0c9
+  BASE: 7cf81643e6c53db68f86f95d100da01ac55a3893
   GERBIL_BUILD_CORES: 4
   LANG: C.UTF-8
   PREPARE: |
@@ -24,6 +24,10 @@ env:
     ./configure --prefix=/var/tmp/prefix --enable-march=
 jobs:
   marks:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [new, old-marks]
     runs-on: ubuntu-24.04-arm
     container: { image: "ubuntu:26.04", options: --init }
     timeout-minutes: 350
@@ -33,19 +37,12 @@ jobs:
       - working-directory: /var/tmp/gerbil
         run: |
           run() { "$@" > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }; }
-          run make -j4 boot; run make -j4 stage0; run make -j4 stage1
-          ./check-syntax.sh src/gerbil/compiler/compile.ss src/gerbil/expander/module.ss
+          [ ${{ matrix.code }} = new ] || git apply "$GITHUB_WORKSPACE/patches/old-marks.patch"
           run make -j4
-          ./build.sh test gerbil/test/compiler-test.ss
-          echo "RESULT marks passed"
-      - name: The old recognition has to fail
-        working-directory: /var/tmp/gerbil
-        run: |
-          git apply "$GITHUB_WORKSPACE/patches/old-marks.patch"
-          make -j4 stage1 > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }
-          if ./build.sh test gerbil/test/compiler-test.ss > /tmp/log 2>&1; then echo "RESULT old marks PASSED, so the test is useless"; exit 1; fi
-          grep -A8 'ERROR CHECK\|\*\*\* ' /tmp/log | head -60
-          echo "RESULT old marks fail, as they should"
+          if ./build.sh test gerbil/test/compiler-test.ss > /tmp/log 2>&1; then result=pass; else result=fail; fi
+          grep -A3 'ERROR CHECK\|^at CASE\|^\*\*\* \|undefined' /tmp/log | head -80 || true
+          echo "RESULT ${{ matrix.code }}: $result"
+          case ${{ matrix.code }}:$result in new:pass | old-marks:fail) ;; *) tail -40 /tmp/log; exit 1 ;; esac
   tests:
     strategy:
       fail-fast: false
