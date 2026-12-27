@@ -1,8 +1,8 @@
-# gerbil#1821 merged into staging: phase expressions that read a global which a call changes
+# gerbil#1860: generated names, and written names that look like them
 name: tests
 on:
   push:
-    branches: ["check/phase-mutable"]
+    branches: ["check/generated-names-2"]
 permissions:
   contents: read
 defaults:
@@ -18,7 +18,7 @@ env:
     git config --global --add safe.directory '*'
     git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
     git -C /var/tmp/gerbil checkout -q "$BASE"
-    git -C /var/tmp/gerbil apply "$GITHUB_WORKSPACE/patches/phase-data.patch"
+    git -C /var/tmp/gerbil apply "$GITHUB_WORKSPACE/patches/generated-names.patch"
     cd /var/tmp/gerbil
     ./configure --prefix=/var/tmp/prefix --enable-march= --enable-targets=js
 jobs:
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        encoder: [new, old]
+        names: [new, old]
     runs-on: ubuntu-24.04-arm
     container: { image: "ubuntu:26.04", options: --init }
     timeout-minutes: 350
@@ -36,16 +36,12 @@ jobs:
       - working-directory: /var/tmp/gerbil
         run: |
           run() { "$@" > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }; }
-          if [ ${{ matrix.encoder }} = old ]; then
-            sed -i '/((and mutable (hash-get mutable expr)) (return #f))/d' src/gerbil/compiler/compile.ss
-            if grep -n 'hash-get mutable expr' src/gerbil/compiler/compile.ss; then exit 1; fi
-          fi
+          if [ ${{ matrix.names }} = old ]; then git apply "$GITHUB_WORKSPACE/patches/old.patch"; fi
           run make -j4 boot; run make -j4 stage0; run make -j4 stage1
-          ./check-syntax.sh src/gerbil/compiler/base.ss src/gerbil/compiler/compile.ss
+          ./check-syntax.sh src/gerbil/expander/stx.ss src/gerbil/expander/core.ss src/gerbil/expander/top.ss src/gerbil/core/mop.ss src/gerbil/core/contract.ss
           echo "RESULT stage1"
           run make -j4
-          echo "RESULT ${{ matrix.encoder }} $(find build/lib -name '*~[1-9]*.scm' -o -name '*~types.scm' | xargs cat | grep -o 'gx#phase-value' | wc -l) expressions as data"
-          ./build.sh test gerbil/test/compiler-test.ss > /tmp/log 2>&1 && echo "RESULT ${{ matrix.encoder }} passed" || { echo "RESULT ${{ matrix.encoder }} FAILED"; grep -v ' OK$' /tmp/log | tail -80; [ ${{ matrix.encoder }} = old ]; }
+          ./build.sh test gerbil/test/compiler-test.ss > /tmp/log 2>&1 && echo "RESULT ${{ matrix.names }} passed" || { echo "RESULT ${{ matrix.names }} FAILED"; grep -v ' OK$' /tmp/log | tail -80; [ ${{ matrix.names }} = old ]; }
   tests:
     strategy:
       fail-fast: false
