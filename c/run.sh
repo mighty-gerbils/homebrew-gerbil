@@ -15,8 +15,7 @@ done
 ls -l app/bin; objdump -p app/bin/lib*-x64.dll | grep 'DLL Name'
 set +x
 export PATH=$PWD/app/bin:/c/Windows/System32:/usr/bin
-pem=$(for f in $(pacman -Qql $(pacman -Qqs ca-certificates | grep ucrt) | grep "pem$") $MINGW_PREFIX/etc/ssl/cert.pem; do [ -s $f ] && ls -l $f >&2 && echo $f; done | grep -i "cert.pem\|tls-ca" | tail -1)
-[ -n "$pem" ] || { pacman -Q | grep -i cert; find $MINGW_PREFIX /usr/ssl /etc -name "*ca-bundle*" -o -name "cert.pem" -o -name "tls-ca*"; pem=$(find $MINGW_PREFIX /usr/ssl /etc -name "tls-ca-bundle.pem" -o -name cert.pem -o -name "ca-bundle.crt" | head -1); }
+pem=/usr/ssl/cert.pem   # the one of the UCRT64 package can be empty
 echo "bundle: $pem"
 echo "== scrypt"; ./app/bin/libcrypto.exe || failed=1
 time ./app/bin/libcrypto.exe leave || failed=1
