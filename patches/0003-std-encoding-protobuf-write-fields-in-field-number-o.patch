@@ -1,7 +1,7 @@
-From 493ff18438919628a04620abb9c89798d65ff4ae Mon Sep 17 00:00:00 2001
+From 59f3ca12c6f29ebfb50c58acd6c0b1dfcfa92cb2 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 05:39:09 -0700
-Subject: [PATCH 4/7] std/encoding/protobuf: write fields in field number order
+Subject: [PATCH 3/6] std/encoding/protobuf: write fields in field number order
 
 Writers emitted the fields in the order of their declaration. The
 encoding guide recommends field number order, and protoc and the other

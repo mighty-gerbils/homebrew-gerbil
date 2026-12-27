@@ -1,7 +1,7 @@
-From f1a9a8536f3d0a53b3f9ecd691b2ee5db212c9f4 Mon Sep 17 00:00:00 2001
+From 3ddaadf7ad0e646ba27a859bfbc8621003fa2357 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 05:39:44 -0700
-Subject: [PATCH 5/7] std/encoding/protobuf: write back enum values the schema
+Subject: [PATCH 4/6] std/encoding/protobuf: write back enum values the schema
  does not declare
 
 An enum reader returns the number of a value the enum does not declare,

@@ -1,7 +1,7 @@
-From 71b29c342e99e40c9b1417457560ae3c9329d710 Mon Sep 17 00:00:00 2001
+From 831f92edb76883f4705eb55b0db1d44372498037 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 05:40:20 -0700
-Subject: [PATCH 6/7] std/encoding/protobuf: write map entries in key order
+Subject: [PATCH 5/6] std/encoding/protobuf: write map entries in key order
 
 Map entries went out in hash->list order, so equal messages could encode
 to different bytes. They are now sorted by key: strings by code point,

@@ -1,7 +1,7 @@
-From 00ef7a8cf5e8344810d3e263aa986f6e6ec0c0f9 Mon Sep 17 00:00:00 2001
+From 181c2b35295c5d305f26639e889f1108470d5c91 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 05:38:03 -0700
-Subject: [PATCH 3/7] std/encoding/protobuf: proto3 implicit presence
+Subject: [PATCH 2/6] std/encoding/protobuf: proto3 implicit presence
 
 A proto3 field without a label has implicit presence: it is not written
 when it holds the default of its type, and a missing field reads as that
