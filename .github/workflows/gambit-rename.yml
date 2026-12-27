@@ -1,11 +1,11 @@
-# Characters above U+FFFF in the arguments, the environment and the paths of Gambit. The change is
+# Replacing an open file with rename-file of Gambit. The change is
 # for https://git.cons.io/mighty-gerbils/gambit; GitHub only runs the builds and the tests.
-name: gambit-utf16
+name: gambit-rename
 
 on:
   push:
     branches:
-      - windows/gambit-utf16
+      - windows/gambit-rename
 
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         cc: [mingw, msvc]
-        tree: [all]
+        tree: [base, all]
     defaults:
       run:
         shell: msys2 {0}
@@ -52,27 +52,5 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: logs-${{ matrix.cc }}-${{ matrix.tree }}
-          path: logs
-          retention-days: 14
-
-  unix:
-    if: false # ran in 52169651436
-    name: ${{ matrix.os }}, ${{ matrix.tree }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-        tree: [base, all]
-        exclude:
-          - { os: macos-15, tree: base }
-    steps:
-      - uses: actions/checkout@v6
-      - run: ./run.sh ${{ matrix.tree }} $CI_OPTS
-      - if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: logs-${{ matrix.os }}-${{ matrix.tree }}
           path: logs
           retention-days: 14

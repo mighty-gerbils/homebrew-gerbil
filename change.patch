@@ -1,451 +1,182 @@
-diff --git a/lib/_kernel.scm b/lib/_kernel.scm
-index b6bba36b..7eec0afd 100644
---- a/lib/_kernel.scm
-+++ b/lib/_kernel.scm
-@@ -2247,43 +2247,43 @@ end-of-code
- 
- (define-prim ##get-gambitdir
-   (c-lambda ()
--            UCS-2-string
-+            UTF-16-string
-     "___return(___get_gambitdir ());"))
- 
- (define-prim ##set-gambitdir!
--  (c-lambda (UCS-2-string)
-+  (c-lambda (UTF-16-string)
-             void
-     "___set_gambitdir (___arg1);"))
- 
- (define-prim ##get-gambitdir-map
-   (c-lambda ()
--            nonnull-UCS-2-string-list
-+            nonnull-UTF-16-string-list
-     "___return(___get_gambitdir_map ());"))
- 
- (define-prim ##set-gambitdir-map!
--  (c-lambda (nonnull-UCS-2-string-list)
-+  (c-lambda (nonnull-UTF-16-string-list)
-             void
-     "___set_gambitdir_map (___arg1);"))
- 
- (define-prim (##get-module-search-order)
-   (or ((c-lambda ()
--                 nonnull-UCS-2-string-list
-+                 nonnull-UTF-16-string-list
-         "___return(___get_module_search_order ());"))
-       '()))
- 
- (define-prim ##set-module-search-order!
--  (c-lambda (nonnull-UCS-2-string-list)
-+  (c-lambda (nonnull-UTF-16-string-list)
-             void
-     "___set_module_search_order (___arg1);"))
- 
- (define-prim (##get-module-whitelist)
-   (or ((c-lambda ()
--                 nonnull-UCS-2-string-list
-+                 nonnull-UTF-16-string-list
-         "___return(___get_module_whitelist ());"))
-       '()))
- 
- (define-prim ##set-module-whitelist!
--  (c-lambda (nonnull-UCS-2-string-list)
-+  (c-lambda (nonnull-UTF-16-string-list)
-             void
-     "___set_module_whitelist (___arg1);"))
- 
-diff --git a/lib/c_intf.c b/lib/c_intf.c
-index 5f882b8f..e8c37677 100644
---- a/lib/c_intf.c
-+++ b/lib/c_intf.c
-@@ -3305,7 +3305,7 @@ int fudge;)
-             ___UCS_4 c = ___ORD(___STRINGREF(obj,___FIX(i)));
-             if (c > 0xffff)
-               bytes += 4;
--            else if ((c > 0 && c <= 0xd7ff) || c > 0xdbff)
-+            else if ((c > 0 && c <= 0xd7ff) || c > 0xdfff)
-               bytes += 2;
-             else
-               return ___FIX(___STOC_UTF_16STRING_ERR+arg_num);
-@@ -3313,7 +3313,7 @@ int fudge;)
- 
-         r = ___CAST(___UTF_16STRING,
-                     ___alloc_rc (___PSP
--                                 bytes + 2 + fudge));
-+                                 bytes + (1 + fudge) * sizeof (___UTF_16)));
- 
-         if (r == 0)
-           return ___FIX(___STOC_HEAP_OVERFLOW_ERR+arg_num);
-@@ -6390,7 +6390,7 @@ int char_encoding;)
-         {
-         case ___CHAR_ENCODING_UTF_8:
-           while (___UTF_8_get_var (&p, c) != 0) /* advance until end or error */
--            len++;
-+            len += (c > 0xffff) ? 2 : 1; /* needs a surrogate pair? */
-           break;
- 
-         case ___CHAR_ENCODING_ISO_8859_1:
-@@ -6413,7 +6413,16 @@ int char_encoding;)
-         {
-         case ___CHAR_ENCODING_UTF_8:
-           while (___UTF_8_get_var (&p, c) != 0 && i<len) /* advance until end or error */
--            s[i++] = c;
-+            {
-+              if (c > 0xffff)
-+                {
-+                  c -= 0x10000;
-+                  s[i++] = 0xd800 + ((c>>10)&0x3ff);
-+                  s[i++] = 0xdc00 + (c&0x3ff);
-+                }
-+              else
-+                s[i++] = c;
-+            }
-           break;
- 
-         case ___CHAR_ENCODING_ISO_8859_1:
-diff --git a/lib/os.h b/lib/os.h
-index 84c66ecc..8c2ad901 100644
---- a/lib/os.h
-+++ b/lib/os.h
-@@ -2070,10 +2070,12 @@ ce(___ISO_8859_1,char,___UCS_2,___UCS_4,___WCHAR,char)
- #define ___STRING_TYPE(ce) \
- ce(___ISO_8859_1STRING,___UTF_8STRING,___UCS_2STRING,___UCS_4STRING,___WCHARSTRING,char*)
- 
-+/* 16 bit strings of the operating system are UTF-16 */
-+
- #define ___CE(ce) \
- ce(___CHAR_ENCODING_ISO_8859_1, \
-    ___CHAR_ENCODING_UTF_8, \
--   ___CHAR_ENCODING_UCS_2, \
-+   ___CHAR_ENCODING_UTF_16, \
-    ___CHAR_ENCODING_UCS_4, \
-    ___CHAR_ENCODING_WCHAR, \
-    ___CHAR_ENCODING_NATIVE)
 diff --git a/lib/os_files.c b/lib/os_files.c
-index 9ebefa3f..6119d9b4 100644
+index 9ebefa3f..bf5b7098 100644
 --- a/lib/os_files.c
 +++ b/lib/os_files.c
-@@ -1052,7 +1052,7 @@ ___SCMOBJ ___os_path_tempdir ___PVOID
- 
-       CANONICALIZE_PATH(___UCS_2STRING, cstr);
- 
--      if ((e = ___UCS_2STRING_to_SCMOBJ
-+      if ((e = ___UTF_16STRING_to_SCMOBJ
-                   (___PSTATE,
-                    cstr,
-                    &result,
-@@ -1087,7 +1087,7 @@ ___SCMOBJ ___os_path_homedir ___PVOID
-         {
-           CANONICALIZE_PATH(___UCS_2STRING, cstr1);
- 
--          if ((e = ___UCS_2STRING_to_SCMOBJ
-+          if ((e = ___UTF_16STRING_to_SCMOBJ
-                      (___PSTATE,
-                       cstr1,
-                       &result,
-@@ -1213,7 +1213,7 @@ ___SCMOBJ ___os_path_gambitdir ___PVOID
- 
-   if (___GSTATE->setup_params.gambitdir != 0)
-     {
--      if ((e = ___NONNULLUCS_2STRING_to_SCMOBJ
-+      if ((e = ___NONNULLUTF_16STRING_to_SCMOBJ
-                  (___PSTATE,
-                   ___GSTATE->setup_params.gambitdir,
-                   &result,
-diff --git a/lib/os_shell.c b/lib/os_shell.c
-index 0f1d82f8..88668703 100644
---- a/lib/os_shell.c
-+++ b/lib/os_shell.c
-@@ -623,6 +623,21 @@ ___UCS_2STRING name;)
+@@ -2190,6 +2190,85 @@ ___SCMOBJ path;)
  }
  
  
++#ifdef USE_MoveFileEx
++#ifdef _UNICODE
++
 +/*
-+ * Encoding of the 16 bit strings of ___getenv_UCS_2 and ___setenv_UCS_2.
-+ * Where the environment is made of bytes, a character has no pair of
-+ * surrogates to become.
++ * Replace a file as on POSIX systems, also when it is open.  MoveFileEx
++ * fails then, even if all of its users share the deletion of the file.
++ * This needs Windows 10 (1607) and a file system such as NTFS.
 + */
 +
-+#define ___ENVIRON_16_CE \
-+___ENVIRON_CE_SELECT(___CHAR_ENCODING_UCS_2, \
-+                     ___CHAR_ENCODING_UCS_2, \
-+                     ___CHAR_ENCODING_UTF_16, \
-+                     ___CHAR_ENCODING_UCS_2, \
-+                     ___CHAR_ENCODING_UCS_2, \
-+                     ___CHAR_ENCODING_UCS_2)
++typedef struct ___rename_info_struct /* FILE_RENAME_INFO of recent SDKs */
++  {
++    DWORD Flags;
++    HANDLE RootDirectory;
++    DWORD FileNameLength;
++    WCHAR FileName[1];
++  } ___rename_info;
++
++#define ___FileRenameInfoEx ___CAST(FILE_INFO_BY_HANDLE_CLASS,22)
++#define ___RENAME_REPLACE_IF_EXISTS 1
++#define ___RENAME_POSIX_SEMANTICS   2
 +
 +
- ___SCMOBJ ___os_getenv
-    ___P((___SCMOBJ name),
-         (name)
-@@ -630,27 +645,30 @@ ___SCMOBJ name;)
- {
-   ___SCMOBJ e;
-   ___SCMOBJ result;
--  ___UCS_2STRING cname;
-+  void *cname;
-   ___UCS_2STRING cvalue;
- 
--  if ((e = ___SCMOBJ_to_NONNULLUCS_2STRING
-+  if ((e = ___SCMOBJ_to_NONNULLSTRING
-              (___PSA(___PSTATE)
-               name,
-               &cname,
--              1))
-+              1,
-+              ___ENVIRON_16_CE,
-+              0))
-       != ___FIX(___NO_ERR))
-     result = e;
-   else
-     {
--      if ((e = ___getenv_UCS_2 (cname, &cvalue)) != ___FIX(___NO_ERR))
-+      if ((e = ___getenv_UCS_2 (___CAST(___UCS_2STRING,cname), &cvalue)) != ___FIX(___NO_ERR))
-         result = e;
-       else
-         {
--          if ((e = ___UCS_2STRING_to_SCMOBJ
-+          if ((e = ___STRING_to_SCMOBJ
-                      (___PSTATE,
-                       cvalue,
-                       &result,
--                      ___RETURN_POS))
-+                      ___RETURN_POS,
-+                      ___ENVIRON_16_CE))
-               != ___FIX(___NO_ERR))
-             result = e;
-           else
-@@ -676,26 +694,31 @@ ___SCMOBJ name;
- ___SCMOBJ value;)
- {
-   ___SCMOBJ e;
--  ___UCS_2STRING cname;
--  ___UCS_2STRING cvalue;
-+  void *cname;
-+  void *cvalue;
- 
--  if ((e = ___SCMOBJ_to_NONNULLUCS_2STRING
-+  if ((e = ___SCMOBJ_to_NONNULLSTRING
-              (___PSA(___PSTATE)
-               name,
-               &cname,
--              1))
-+              1,
-+              ___ENVIRON_16_CE,
-+              0))
-       == ___FIX(___NO_ERR))
-     {
-       if (value == ___ABSENT)
--        e = ___unsetenv_UCS_2 (cname);
--      else if ((e = ___SCMOBJ_to_NONNULLUCS_2STRING
-+        e = ___unsetenv_UCS_2 (___CAST(___UCS_2STRING,cname));
-+      else if ((e = ___SCMOBJ_to_NONNULLSTRING
-                       (___PSA(___PSTATE)
-                        value,
-                        &cvalue,
--                       2))
-+                       2,
-+                       ___ENVIRON_16_CE,
-+                       0))
-                == ___FIX(___NO_ERR))
-         {
--          e = ___setenv_UCS_2 (cname, cvalue);
-+          e = ___setenv_UCS_2 (___CAST(___UCS_2STRING,cname),
-+                               ___CAST(___UCS_2STRING,cvalue));
-           ___release_string (cvalue);
-         }
- 
-diff --git a/lib/setup.c b/lib/setup.c
-index 9d100509..0d74508d 100644
---- a/lib/setup.c
-+++ b/lib/setup.c
-@@ -5224,6 +5224,7 @@ ___EXP_FUNC(___program_startup_info_struct*,___get_program_startup_info)
- 
- ___HIDDEN ___SCMOBJ setup_command_line_arguments ___PVOID
- {
-+  ___SCMOBJ e;
-   ___UCS_2STRING *argv = ___GSTATE->setup_params.argv;
- 
-   if (argv[0] == 0) /* use dummy program name if none supplied */
-@@ -5233,12 +5234,20 @@ ___HIDDEN ___SCMOBJ setup_command_line_arguments ___PVOID
- 
-   CANONICALIZE_PATH(___UCS_2STRING, argv[0]);
- 
--  return ___NONNULLSTRINGLIST_to_SCMOBJ
--           (NULL, /* allocate as permanent object */
--            argv,
--            &___GSTATE->command_line,
--            -1,
--            ___CE(___COMMAND_LINE_CE_SELECT));
-+  e = ___NONNULLSTRINGLIST_to_SCMOBJ
-+        (NULL, /* allocate as permanent object */
-+         argv,
-+         &___GSTATE->command_line,
-+         0,
-+         ___CE(___COMMAND_LINE_CE_SELECT));
++___HIDDEN BOOL replace_file_posix
++   ___P((WCHAR *path1,
++         WCHAR *path2),
++        (path1,
++         path2)
++WCHAR *path1;
++WCHAR *path2;)
++{
++  BOOL ok = FALSE;
++  DWORD len = GetFullPathNameW (path2, 0, NULL, NULL); /* counts the null */
 +
-+  if (e == ___FIX(___CTOS_NONNULLUTF_16STRINGLIST_ERR))
++  if (len != 0)
 +    {
-+      static char *msgs[] = { "A command line argument is not valid Unicode", NULL };
-+      ___fatal_error (msgs);
++      DWORD size = sizeof (___rename_info) + len * sizeof (WCHAR);
++      ___rename_info *info = ___CAST(___rename_info*,___ALLOC_MEM(size));
++
++      if (info != NULL)
++        {
++          DWORD n = GetFullPathNameW (path2, len, info->FileName, NULL);
++
++          if (n != 0 && n < len)
++            {
++              HANDLE h = CreateFileW (path1,
++                                      DELETE | SYNCHRONIZE,
++                                      FILE_SHARE_READ | FILE_SHARE_WRITE |
++                                      FILE_SHARE_DELETE,
++                                      NULL,
++                                      OPEN_EXISTING,
++                                      FILE_FLAG_BACKUP_SEMANTICS |
++                                      FILE_FLAG_OPEN_REPARSE_POINT,
++                                      NULL);
++
++              if (h != INVALID_HANDLE_VALUE)
++                {
++                  info->Flags = ___RENAME_REPLACE_IF_EXISTS |
++                                ___RENAME_POSIX_SEMANTICS;
++                  info->RootDirectory = NULL;
++                  info->FileNameLength = n * sizeof (WCHAR);
++                  ok = SetFileInformationByHandle (h,
++                                                   ___FileRenameInfoEx,
++                                                   info,
++                                                   size);
++                  CloseHandle (h);
++                }
++            }
++
++          ___FREE_MEM(info);
++        }
 +    }
 +
-+  return e;
- }
- 
- 
-diff --git a/tests/unit-tests/12-os/unicode_above_bmp.scm b/tests/unit-tests/12-os/unicode_above_bmp.scm
++  return ok;
++}
++
++#endif
++#endif
++
++
+ ___SCMOBJ ___os_rename_file
+    ___P((___SCMOBJ path1,
+          ___SCMOBJ path2,
+@@ -2229,6 +2308,11 @@ ___SCMOBJ replace;)
+ #ifdef USE_MoveFileEx
+           DWORD flags = MOVEFILE_COPY_ALLOWED;
+           if (___NOTFALSEP(replace)) flags |= MOVEFILE_REPLACE_EXISTING;
++#ifdef _UNICODE
++          if (___FALSEP(replace) ||
++              !replace_file_posix (___CAST(WCHAR*,cpath1),
++                                   ___CAST(WCHAR*,cpath2)))
++#endif
+           if (!MoveFileEx
+                 (___CAST(___STRING_TYPE(___RENAME_FILE_PATH_CE_SELECT),
+                          cpath1),
+diff --git a/tests/unit-tests/12-os/rename_file.scm b/tests/unit-tests/12-os/rename_file.scm
 new file mode 100644
-index 00000000..baca6607
+index 00000000..9fd267f3
 --- /dev/null
-+++ b/tests/unit-tests/12-os/unicode_above_bmp.scm
-@@ -0,0 +1,149 @@
-+;;; Characters above #\uffff are one character in the arguments, the
-+;;; environment and the paths of all systems.
++++ b/tests/unit-tests/12-os/rename_file.scm
+@@ -0,0 +1,74 @@
++;;; rename-file replaces a file only when asked, also while the file is open.
 +
 +(include "#.scm")
 +
 +(cond-expand
-+  ((compilation-target js python ruby php java)) ;; no processes there
++  ((compilation-target js python ruby php java)) ;; other file systems
 +
 +  (else
 +
-+   (define windows?
-+     (let ((x (getenv "SystemRoot" #f))) (and x #t)))
++   (define source "_rename_source")
++   (define target "_rename_target")
++   (define dir "_rename_dir")
 +
-+   ;; the characters are made here so that the encoding of this file has no role
++   (define (error? thunk)
++     (with-exception-catcher (lambda (e) #t) (lambda () (thunk) #f)))
 +
-+   (define face (string (integer->char #x1f600)))
-+   (define last-one (string (integer->char #x10ffff)))
-+   (define euro (string (integer->char #x20ac)))
-+   (define mixed (string-append "a" face euro (string (integer->char #x20000)) "z"))
++   (write-file-string source "new")
++   (write-file-string target "old")
 +
-+   (define (codes str) (map char->integer (string->list str)))
++   ;; not replaced without the third argument
 +
-+   (define script "_above_bmp.scm")
++   (test-equal #t (error? (lambda () (rename-file source target #f))))
++   (test-equal "new" (read-file-string source))
++   (test-equal "old" (read-file-string target))
 +
-+   (write-file-string
-+    script
-+    (string-append
-+     "#! gsi\n"
-+     "(define (codes str) (map char->integer (string->list str)))\n"
-+     "(write (list (map codes (cdr (command-line)))\n"
-+     "             (codes (getenv \"ABOVE_BMP\" \"\"))\n"
-+     "             (codes (path-expand \"~~above\"))\n"
-+     "             (map codes (##get-module-search-order))))\n"
-+     "(exit 0)"))
++   ;; a reader keeps the file that it opened
 +
-+   ;; the process gets its arguments, its environment and an option of the
-+   ;; runtime system
++   (define port (open-input-file target))
 +
-+   (define (run options env args)
-+     (let* ((port
-+             (open-process
-+              (list path: "../gsi/gsi"
-+                    arguments: (append options (list "-f" script) args)
-+                    environment: env)))
-+            (result (read port)))
-+       (close-port port)
-+       (process-status port)
-+       result))
++   (rename-file source target #t)
++   (test-equal #f (file-exists? source))
++   (test-equal "new" (read-file-string target))
++   (test-equal "old" (read-line port #f))
 +
-+   ;; on Unix the arguments are UTF-8 when LANG says so, and the environment
-+   ;; always has one character for each byte
++   ;; and again, with both readers
 +
-+   (define (environment value)
-+     (cons "LANG=C.UTF-8"
-+           (let loop ((lst (##os-environ)))
-+             (cond ((null? lst)
-+                    (if value (list (string-append "ABOVE_BMP=" value)) '()))
-+                   ((and (>= (string-length (car lst)) 5)
-+                         (string=? (substring (car lst) 0 5) "LANG="))
-+                    (loop (cdr lst)))
-+                   (else (cons (car lst) (loop (cdr lst))))))))
++   (define port2 (open-input-file target))
 +
-+   (define value (if windows? mixed "x"))
++   (write-file-string source "newer")
++   (rename-file source target #t)
++   (test-equal "newer" (read-file-string target))
++   (test-equal "new" (read-line port2 #f))
++   (close-port port)
++   (close-port port2)
++   (test-equal "newer" (read-file-string target))
 +
-+   (define option (string-append "~~above=/" face "/"))
++   ;; a file to a new name, to itself, and in another directory
 +
-+   (define (above-dir result) ;; without the slashes and the drive
-+     (let loop ((lst (caddr result)))
-+       (cond ((null? lst) '())
-+             ((> (car lst) 127) (cons (car lst) (loop (cdr lst))))
-+             (else (loop (cdr lst))))))
-+
-+   ;; the lower 16 bits of the character in the second one are 0
-+
-+   (define args
-+     (list face
-+           (string #\x (integer->char #x10000) #\y)
-+           euro
-+           last-one
-+           mixed))
-+
-+   (define result
-+     (run (list (string-append "-:" option ",search=" face))
-+          (environment value)
-+          args))
-+
-+   (test-equal (map codes args) (car result))
-+   (test-equal (codes value) (cadr result))
-+   (test-equal (codes face) (above-dir result))
-+   (test-equal #t (and (member (codes face) (cadddr result)) #t))
-+
-+   (if windows?
-+       (test-equal (codes face)
-+                   (above-dir
-+                    (run '()
-+                         (cons (string-append "GAMBOPT=" option)
-+                               (environment value))
-+                         '()))))
-+
-+   ;; the environment of this process
-+
-+   (if windows?
-+       (begin
-+         (setenv "ABOVE_BMP" mixed)
-+         (test-equal (codes mixed) (codes (getenv "ABOVE_BMP" "")))
-+         (setenv mixed "1")
-+         (test-equal "1" (getenv mixed #f))
-+         (setenv mixed)
-+         (test-equal #f (getenv mixed #f))
-+         (setenv "ABOVE_BMP")))
-+
-+   ;; files
-+
-+   (define dir (string-append "_above" face))
-+   (define file1 (string-append face "1"))
-+   (define file2 (string-append mixed "2"))
-+
-+   (define (in-dir name) (string-append dir "/" name))
-+
++   (rename-file target source #t)
++   (rename-file source source #t)
++   (test-equal "newer" (read-file-string source))
 +   (create-directory dir)
-+   (write-file-string (in-dir file1) "contents")
-+   (test-equal (list (codes file1)) (map codes (directory-files dir)))
-+   (test-equal "contents" (read-file-string (in-dir (car (directory-files dir)))))
-+   (rename-file (in-dir file1) (in-dir file2))
-+   (test-equal #f (file-exists? (in-dir file1)))
-+   (test-equal (list (codes file2)) (map codes (directory-files dir)))
-+   (copy-file (in-dir file2) (in-dir file1))
-+   (test-equal 8 (file-size (in-dir file1)))
-+   (delete-file (in-dir file1))
++   (write-file-string (string-append dir "/f") "old")
++   (rename-file source (string-append dir "/f") #t)
++   (test-equal "newer" (read-file-string (string-append dir "/f")))
 +
-+   (parameterize ((current-directory dir))
-+     (test-equal "contents" (read-file-string file2))
-+     (test-equal (codes dir)
-+                 (codes (path-strip-directory
-+                         (path-strip-trailing-directory-separator (current-directory))))))
++   ;; a directory isn't replaced with a file, and nothing is lost
 +
-+   (delete-file (in-dir file2))
-+   (delete-directory dir)
++   (write-file-string source "new")
++   (test-equal #t (error? (lambda () (rename-file source dir #t))))
++   (test-equal "new" (read-file-string source))
++   (test-equal "newer" (read-file-string (string-append dir "/f")))
 +
-+   ;; Windows accepts a surrogate without its pair, which is not a character
++   ;; the source has to exist, and the target stays
 +
-+   (if windows?
-+       (let ((lone (##string #\a (##integer->char #xd83d) #\b)))
-+         (test-error os-exception? (setenv "ABOVE_BMP" lone))
-+         (test-error os-exception? (read-file-string lone))
-+         (test-error os-exception?
-+                     (open-process (list path: "../gsi/gsi" arguments: (list lone))))))
++   (delete-file source)
++   (test-equal #t (error? (lambda () (rename-file source (string-append dir "/f") #t))))
++   (test-equal "newer" (read-file-string (string-append dir "/f")))
 +
-+   (delete-file script)))
++   (delete-file (string-append dir "/f"))
++   (write-file-string source "new")
++   (test-equal #t (error? (lambda () (rename-file source dir #t)))) ;; also when empty
++   (delete-file source)
++   (delete-directory dir)))
