@@ -15,11 +15,14 @@ done
 ls -l app/bin; objdump -p app/bin/lib*-x64.dll | grep 'DLL Name'
 set +x
 export PATH=$PWD/app/bin:/c/Windows/System32:/usr/bin
+pem=$(for f in $(pacman -Qql $(pacman -Qqs ca-certificates | grep ucrt) | grep "pem$") $MINGW_PREFIX/etc/ssl/cert.pem; do [ -s $f ] && ls -l $f >&2 && echo $f; done | grep -i "cert.pem\|tls-ca" | tail -1)
+[ -n "$pem" ] || { pacman -Q | grep -i cert; find $MINGW_PREFIX /usr/ssl /etc -name "*ca-bundle*" -o -name "cert.pem" -o -name "tls-ca*"; pem=$(find $MINGW_PREFIX /usr/ssl /etc -name "tls-ca-bundle.pem" -o -name cert.pem -o -name "ca-bundle.crt" | head -1); }
+echo "bundle: $pem"
 echo "== scrypt"; ./app/bin/libcrypto.exe || failed=1
 time ./app/bin/libcrypto.exe leave || failed=1
 echo "== authority"; (cd t && ../app/bin/authority.exe && icacls root.key && icacls root.crt) || failed=1
 echo "== TLS"
-./app/bin/libssl.exe none "$(cygpath -m "$MINGW_PREFIX/etc/ssl/cert.pem")" || failed=1
-cp "$MINGW_PREFIX/etc/ssl/cert.pem" app/etc/ssl/
+./app/bin/libssl.exe none "$(cygpath -m "$pem")" || failed=1
+cp "$pem" app/etc/ssl/cert.pem
 ./app/bin/libssl.exe || failed=1
 exit $failed

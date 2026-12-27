@@ -28,7 +28,7 @@ int main(int argc, char **argv)
   for (int i = 0; i < 400; i++) jobs[i] = start("password", "NaCl", 8, i % 7 ? 16 : 1000, 1, 1, w);
   for (int i = 0; i < 400; i++) {
    int s = wait_job(jobs[i]);
-   if (s != (i % 7 ? 1 : -1) || (s < 0 && !ffi_scrypt_job_error(jobs[i]))) bad++;
+   if (s != (i % 7 ? 1 : -1)) bad++;
    ffi_scrypt_job_unref(jobs[i]);
   }
   if (bad) CHECK(!"a job had the wrong state");

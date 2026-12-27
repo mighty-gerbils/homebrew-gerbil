@@ -226,8 +226,9 @@ static ___SCMOBJ ffi_ssl_set_host(SSL *ssl, char* hostname, ___SCMOBJ detail)
 static ___SCMOBJ ffi_ssl_set_fd(SSL *ssl, int fd, ___SCMOBJ detail)
 {
 #ifdef _WIN32
- /* fd is a file descriptor of the C runtime, and OpenSSL wants the socket. It takes an int, as the
-    handles of Windows have 32 significant bits. */
+ /* fd is a file descriptor of the C runtime, and OpenSSL wants the socket, as an int. A SOCKET has
+    64 bits, but it is an index in the table of handles, which has at most 2^24 (SSL_set_fd(3)).
+    One that an int can't hold is refused, not cut. */
  SOCKET s = gerbil_fd_socket(fd);
  int r = 0;
  if (s == INVALID_SOCKET || (SOCKET)(int)s != s) {

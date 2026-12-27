@@ -70,11 +70,11 @@ static void compare(const char *bundle)
    CERT_ENHKEY_USAGE *u = malloc(sz); int server = 0;
    if (CertGetEnhancedKeyUsage(c, CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, u, &sz)) {
     for (DWORD i = 0; i < u->cUsageIdentifier; i++) server |= !strcmp(u->rgpszUsageIdentifier[i], szOID_PKIX_KP_SERVER_AUTH);
-    if (!server) { limited++; printf("   not for servers in Windows: %s\n", nm); }
+    if (!server) { limited++; }
    }
    free(u);
   }
-  if (CertGetCertificateContextProperty(c, 104, NULL, &x2) || CertGetCertificateContextProperty(c, 126, NULL, &x2)) { cutoff++; printf("   with a cutoff date: %s\n", nm); }
+  if (CertGetCertificateContextProperty(c, 104, NULL, &x2) || CertGetCertificateContextProperty(c, 126, NULL, &x2)) { cutoff++; }
   if ((x = d2i_X509(NULL, &p, c->cbCertEncoded))) { if (in_store(no, x)) disallowed++; X509_free(x); }
  }
  printf("ROOT: %d certificates, %d not for servers, %d with a cutoff date, %d also in Disallowed\n", n, limited, cutoff, disallowed);

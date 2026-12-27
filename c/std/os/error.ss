@@ -201,14 +201,6 @@ static ___GERBIL_UNUSED int gerbil_errno (DWORD code)
 END-C
 ))
 
-   ;; like def-C-syscall, for the functions of Winsock
-   (defsyntax-case def-C-wsa-syscall ()
-     ((_ head code)
-      (stx-string? #'code)
-      (with-syntax ((code-string (string-append "___TRAP_WSA(" (stx-e #'code) ")")))
-        #'(def-C head => :fixnum
-            code-string))))
-
    ;; The C library ends the program for an operation on a file descriptor that isn't open.
    ;; On other systems, and with this, the operation returns EBADF.
    (C-declare #<<END-C
