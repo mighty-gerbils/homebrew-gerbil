@@ -1,8 +1,62 @@
+diff --git a/src/build.sh b/src/build.sh
+index b9d002aa0..df865541c 100755
+--- a/src/build.sh
++++ b/src/build.sh
+@@ -433,7 +433,7 @@ build_tools () {
+   feedback_low "Building gerbil tools"
+   (cd tools && gxi ./build.ss) || die
+   if [ "${windows}" = t ]; then
+-    for tool in gxrun gxdoc gxprof; do
++    for tool in gxrun gxdoc gxprof gxhttpd; do
+       link_tool "${GERBIL_BUILD_PREFIX}/bin" "${tool}"
+     done
+     return
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 5282147d4..4f3a1c0b3 100644
+index 5282147d4..a157b46bd 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
-@@ -291,6 +291,12 @@
+@@ -3,6 +3,12 @@
+ ;; gerbil stdlib build spec
+ (def (gerbil-libdir) (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
+ 
++;; for the modules that have (C-windows-devices); a DLL can't be linked with symbols missing
++(def winsock-options
++  (cond-expand
++    (windows '("-ld-options" "-lws2_32"))
++    (else '())))
++
+ (def (build-spec . _)
+   `(;; v0.19 stdlib
+     (gxc: "build-config" (extra-inputs: ("build-features.ss")))
+@@ -57,10 +63,10 @@
+     "ffi"
+     "ffi-test-support"
+     "os/error"
+-    (gxc: "os/device" ,@(include-gambit-sharp))
+-    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE")
+-    "os/fcntl"
+-    "os/flock"
++    (gxc: "os/device" ,@winsock-options ,@(include-gambit-sharp))
++    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE" ,@winsock-options)
++    (gxc: "os/fcntl" ,@winsock-options)
++    (gxc: "os/flock" ,@winsock-options)
+     "os/shared-memory"
+     (gxc: "os/pipe" "-cc-options" "-D _GNU_SOURCE")
+     ,@(cond-expand
+@@ -68,9 +74,9 @@
+         (else '()))
+     "os/time"
+     "os/sockaddr"
+-    (gxc: "os/socket" "-cc-options" "-D _GNU_SOURCE")
+-    "os/sockopt"
+-    "os/hostname"
++    (gxc: "os/socket" (extra-inputs: ("os/winsock.h")) "-cc-options" "-D _GNU_SOURCE" ,@winsock-options)
++    (gxc: "os/sockopt" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
++    (gxc: "os/hostname" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
+     (gxc: "os/memory-native" (extra-inputs: ("os/memory-native.h")))
+     "os/memory"
+     "os/pid"
+@@ -291,6 +297,12 @@
                             (if (enable-shared?)
                               [(string-append "-L" (gerbil-libdir)) "-lgambit"]
                               []))))
@@ -15,7 +69,7 @@ index 5282147d4..4f3a1c0b3 100644
        (else
         `(gxc: "net/ssl/libssl"
  	      "-ld-options" ,(ldflags "libssl" "-lssl"))))
-@@ -302,7 +308,10 @@
+@@ -302,7 +314,10 @@
      (gxc: "net/ssl/authority"
            "-cc-options" ,(cppflags "libssl" "")
            "-ld-options" ,(append-options (ldflags "libssl" "-lssl")
@@ -27,8 +81,16 @@ index 5282147d4..4f3a1c0b3 100644
      "net/ssl/interface"
      "net/ssl/socket"
      "net/ssl/client"
+@@ -368,6 +383,7 @@
+ 
+     "net/uri"
+     "net/url"
++    "net/http/common/filename"
+     "net/http/common/ioutil"
+     "net/http/common/chunked"
+     "net/http/client/request"
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
-index 35f289666..5dac050b2 100644
+index 35f289666..3e511c0ce 100644
 --- a/src/std/build-windows.ss
 +++ b/src/std/build-windows.ss
 @@ -1,6 +1,6 @@
@@ -39,12 +101,33 @@ index 35f289666..5dac050b2 100644
  (def windows-modules
    '("build-config" "interactive/doc" "interactive" "dynamic" "error" "js" "interface"
      "instance" "deprecation" "debug/DBG" "debug/heap" "debug/memleak" "debug/threads"
-@@ -8,6 +8,12 @@
+@@ -8,6 +8,33 @@
      "iter/interface" "iter/iterators" "iter/macros" "iter/api" "iter" "string/misc"
      "string/path" "string/utf8" "string/stringer" "string/symbol" "cache" "sync/rwlock"
      "sync/spinlock" "sync/threads" "ffi" "ffi-test-support" "os/error" "os/time"
-+    "os/device" "os/fcntl" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
-+    "string/uuid" "log/rotate" "log/api" "log" "db/connpool" "db"
++    "os/device"
++    "os/sockaddr" "os/socket" "os/sockopt" "os/hostname" "os/shared-memory"
++    "net/address/types" "net/address/parser" "net/address/stringer" "net/address/resolver"
++    "net/address/serde" "net/address/api" "net/address" "net/netip"
++    "io/interface/socket" "io/socket/types" "io/socket/sockaddr" "io/socket/socket"
++    "io/socket/basic" "io/socket/client" "io/socket/stream" "io/socket/server"
++    "io/socket/datagram" "io/socket/api"
++    "net/url" "net/http/common/filename" "net/http/common/ioutil" "net/http/common/chunked" "net/http/client/request"
++    "net/http/client/methods" "net/http/client/api" "net/http/client" "net/request"
++    "net/http/server/interface" "net/http/server/status"
++    "net/http/server/handlers/empty" "net/http/server/handlers/file"
++    "net/http/server/handlers/directory" "net/http/server/handlers/closure"
++    "net/http/server/handlers/proxy" "net/http/server/handlers/rate-limit"
++    "net/http/server/handlers/ban" "net/http/server/handlers/waf" "net/http/server/mux/static"
++    "net/http/server/request" "net/http/server/server" "net/http/server/api" "net/http/server"
++    "net/http/server/mux/dynamic" "net/websocket/interface" "net/websocket/socket"
++    "net/websocket/client" "net/websocket/server" "net/websocket/api" "net/websocket" "net/json-
++    rpc" "net/socks/interface" "net/socks/client" "net/socks/server" "net/socks/api" "net/socks"
++    "net/smtp/interface" "net/smtp/session" "net/smtp/client" "net/smtp/connection"
++    "net/smtp/auth" "net/smtp/api" "net/smtp" "net/repl" "net/s3/client" "net/s3"
++    "net/waf/operator" "net/waf/rule" "net/waf/url" "net/waf"
++    "os/fcntl" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
++    "log/rotate" "log/api" "log" "db/connpool" "db"
 +    "encoding/protobuf/google/protobuf/any" "encoding/protobuf/google/protobuf/descriptor"
 +    "encoding/protobuf/google/protobuf/duration" "encoding/protobuf/google/protobuf/empty"
 +    "encoding/protobuf/google/protobuf/field_mask" "encoding/protobuf/google/protobuf/struct"
@@ -52,7 +135,7 @@ index 35f289666..5dac050b2 100644
      "os/memory-native" "os/memory" "io/interface/base" "io/interface/bio" "io/interface/msg"
      "io/interface" "io/bio/types" "io/bio/buffer" "io/bio/macros" "io/bio/cache"
      "io/bio/input" "io/bio/output" "io/bio/reader" "io/bio/writer" "io/bio/delimited"
-@@ -61,7 +67,22 @@
+@@ -61,7 +88,18 @@
      "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md"
      "text/markup/txi/ast" "text/markup/txi/parse" "text/markup/txi" "net/s3/interface"
      "net/s3/response" "text/markup/tal/reader" "text/markup/tal/compiler"
@@ -61,18 +144,14 @@ index 35f289666..5dac050b2 100644
 +    ;; OpenSSL, and what needs no more than its crypto
 +    "crypto/libcrypto" "crypto/evp" "crypto/error" "crypto/random" "crypto/digest"
 +    "crypto/cipher" "crypto/pkey" "crypto/kdf" "crypto/hmac" "net/ssl/libssl" "net/ssl/error"
-+    "net/ssl/error-test-support" "net/ssl/authority" "string/uuid" "net/sasl" "net/s3/sigv4"
++    "net/ssl/error-test-support" "net/ssl/authority" "net/ssl/interface" "net/ssl/socket"
++    "net/ssl/client" "net/ssl/server" "net/ssl/api" "net/ssl" "string/uuid" "net/sasl" "net/s3/sigv4"
 +    "net/waf/transform" "net/waf/collection" "net/waf/transaction" "net/waf/body"
 +    "ensemble/ucan/interface" "ensemble/ucan/did" "ensemble/ucan/util" "ensemble/ucan/signing"
 +    "ensemble/ucan/cap" "ensemble/ucan/ext" "ensemble/ucan/db" "ensemble/ucan/context"
 +    "ensemble/keystore/interface" "ensemble/keystore/crypto" "ensemble/keystore/store"
 +    "ensemble/keystore/memory"
-+    ;; newer than the rest of this list, and without needs of their own
-+    "net/http/server/encoding" "encoding/protobuf/google/protobuf/any"
-+    "encoding/protobuf/google/protobuf/descriptor" "encoding/protobuf/google/protobuf/duration"
-+    "encoding/protobuf/google/protobuf/empty" "encoding/protobuf/google/protobuf/field_mask"
-+    "encoding/protobuf/google/protobuf/struct" "encoding/protobuf/google/protobuf/timestamp"
-+    "encoding/protobuf/google/protobuf/wrappers"))
++    "net/http/server/encoding"))
  
  (def (windows-build-spec spec)
    (filter (lambda (item)
@@ -435,44 +514,153 @@ index bf6a40297..f5c4c06ef 100644
   return job;
  }
  
+diff --git a/src/std/interactive-test.ss b/src/std/interactive-test.ss
+index 13e5ccc78..f3d1a6069 100644
+--- a/src/std/interactive-test.ss
++++ b/src/std/interactive-test.ss
+@@ -3,6 +3,7 @@
+ ;;; test for :std/interactive
+ (import :std/test
+         :std/interactive
++        (only-in :std/io/tempfile make-temporary-file-name)
+         (only-in :std/format/api format))
+ (export interactive-test)
+ 
+@@ -19,8 +20,7 @@
+     (only-an-example ("std/example" 5 2))))
+ 
+ (def (with-index thunk)
+-  (let (file (path-expand (string-append "doc-index-" (number->string (random-integer 1000000000)) ".scm")
+-                          (or (getenv "TMPDIR" #f) "/tmp")))
++  (let (file (make-temporary-file-name "doc-index"))
+     (call-with-output-file file (cut write index <>))
+     (setenv "GERBIL_DOC_INDEX" file)
+     (unwind-protect
+diff --git a/src/std/io.md b/src/std/io.md
+index f6392b3be..155a8ad72 100644
+--- a/src/std/io.md
++++ b/src/std/io.md
+@@ -415,7 +415,7 @@ Buffer sizes are measured in bytes. Pass an explicit size or storage to the buff
+ (def default-listen-sockopts [[SOL_SOCKET.SO_REUSEADDR . 1]])
+ ```
+ 
+-The initial connection timeout is five seconds. The default listener backlog is five and the socket options enable address reuse.
++The initial connection timeout is five seconds. The default listener backlog is five and the socket options enable address reuse. On Windows the options are `[[SOL_SOCKET.SO_EXCLUSIVEADDRUSE . 1]]`: an address can be used again at once there, and `SO_REUSEADDR` would let other programs take it.
+ 
+ #### default-file-reader-flags
+ 
+@@ -828,6 +828,8 @@ Pass an `InetAddress`. The client returns a stream socket. The listener returns
+ 
+ Use the multicast constructor to join a group or the ordinary constructor for unicast traffic.
+ 
++`loopback:` tells if what the socket sends to the group also goes to this machine. On Windows it is for what the socket receives: without it, the socket doesn't get what any program on this machine sends to the group.
++
+ #### unix-connect
+ 
+ ```scheme def
 diff --git a/src/std/io/api.ss b/src/std/io/api.ss
-index eec2c0bf9..49ce66d4e 100644
+index eec2c0bf9..85b7b3286 100644
 --- a/src/std/io/api.ss
 +++ b/src/std/io/api.ss
-@@ -8,7 +8,9 @@
+@@ -4,29 +4,23 @@
+ (import ./interface
+         ./bio/api
+         ./msg/api
++        ./socket/api
+         ./dummy
          ./counter
          ./delimited
          ./detachable
 -        ./util)
-+        ./util
 +        ./file
++        ./util
 +        ./tempfile)
  (export
    (import: ./interface
-            ./bio/api
-@@ -17,16 +19,13 @@
+-           ./bio/api
+-           ./msg/api
++            ./bio/api
++            ./msg/api
++            ./socket/api
+            ./dummy
             ./counter
             ./delimited
             ./detachable
 -           ./util))
-+           ./util
-+           ./file
-+           ./tempfile))
- 
+-
 -;; :std has no sockets and raw files on Windows yet
-+;; :std has no sockets on Windows yet
- (cond-expand
-   (windows)
-   (else
+-(cond-expand
+-  (windows)
+-  (else
 -   (import ./socket/api
--           ./file
+            ./file
 -           ./tempfile)
 -   (export
 -     (import: ./socket/api
 -              ./file
 -              ./tempfile))))
-+   (import ./socket/api)
-+   (export (import: ./socket/api))))
++           ./util
++           ./tempfile))
+diff --git a/src/std/io/interface.ss b/src/std/io/interface.ss
+index 19bd1e4b0..18ac99850 100644
+--- a/src/std/io/interface.ss
++++ b/src/std/io/interface.ss
+@@ -3,13 +3,9 @@
+ ;;; Standard IO interfaces
+ (import ./interface/base
+         ./interface/bio
+-        ./interface/msg)
++        ./interface/msg
++        ./interface/socket)
+ (export (import: ./interface/base
+                   ./interface/bio
+-                  ./interface/msg))
+-;; :std has no sockets on Windows yet
+-(cond-expand
+-  (windows)
+-  (else
+-   (import ./interface/socket)
+-   (export (import: ./interface/socket))))
++                  ./interface/msg
++                  ./interface/socket))
+diff --git a/src/std/io/socket/api.ss b/src/std/io/socket/api.ss
+index 667cf1e17..68678e882 100644
+--- a/src/std/io/socket/api.ss
++++ b/src/std/io/socket/api.ss
+@@ -31,8 +31,15 @@
+         default-listen-backlog
+         default-listen-sockopts)
+ 
+-(def default-listen-sockopts
+-  [[SOL_SOCKET.SO_REUSEADDR . 1]])
++;; On Windows, a port is free as soon as the listener closes, and SO_REUSEADDR lets any other
++;; program listen on the same port.
++(cond-expand
++  ((and ,(compilation-target? C) windows)
++   (def default-listen-sockopts
++     [[SOL_SOCKET.SO_EXCLUSIVEADDRUSE . 1]]))
++  (else
++   (def default-listen-sockopts
++     [[SOL_SOCKET.SO_REUSEADDR . 1]])))
+ (def default-listen-backlog 5)
+ (def default-connect-timeout
+   (IOTimeout 5))
+diff --git a/src/std/io/socket/socket-test.ss b/src/std/io/socket/socket-test.ss
+index fcd621f85..8d7ead1db 100644
+--- a/src/std/io/socket/socket-test.ss
++++ b/src/std/io/socket/socket-test.ss
+@@ -247,7 +247,10 @@
+         (check (thread-join! server) => #!void)))
+     (test-case "multicast echo"
+       (let* ((input "the quick brown fox jumped over the fence")
+-             (srv (udp-multicast-socket echo-server-multicast-ip-address echo-server-address-any))
++             ;; loopback: is about sending, but about receiving on Windows
++             (loopback? (cond-expand (windows #t) (else #f)))
++             (srv (udp-multicast-socket echo-server-multicast-ip-address echo-server-address-any
++                                        loopback: loopback?))
+              (server (spawn/name 'echo-server-udp echo-server-udp srv))
+              (_ (thread-yield!))
+              (cli (udp-socket)))
 diff --git a/src/std/io/tempfile.md b/src/std/io/tempfile.md
 index b8930e401..e00083e4e 100644
 --- a/src/std/io/tempfile.md
@@ -508,6 +696,103 @@ index 2c0d4b96a..11f3ccc65 100644
  
  (def {R} (call-with-temporary-file-name (prefix : :string)
                                          (proc   : (Fn (:string) R))
+diff --git a/src/std/net/http/common/filename.ss b/src/std/net/http/common/filename.ss
+new file mode 100644
+index 000000000..aef2d0c29
+--- /dev/null
++++ b/src/std/net/http/common/filename.ss
+@@ -0,0 +1,45 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; The names of files in request paths
++(import :std/text/rx)
++(export file-names?
++        servlet-file?)
++
++(cond-expand
++  (windows
++   ;; the names of devices are in every directory, with any extension
++   (def device-rx
++     (compile-rx "^(con|prn|aux|nul|conin[$]|conout[$]|(com|lpt)[0-9¹²³]) *([.].*)?$" caseless: #t))
++
++   (def (special-char? (c : :char))
++     => :boolean
++     (or (char<? c #\space)
++         (and (memv c '(#\\ #\: #\* #\? #\" #\< #\> #\|)) #t)))
++
++   (def (file-name? (name : :string))
++     => :boolean
++     (or (string-empty? name)
++         (equal? name ".")
++         (not (or (string-index name special-char?)
++                  (memv (string-ref name (fx1- (string-length name))) '(#\. #\space))
++                  (rx-match? device-rx name)))))
++
++   ;; Whether each part of the path, between slashes, is the name of a file and nothing else.
++   ;; On Windows, \ is a separator too, : is for drives and streams, and dots and spaces at the
++   ;; end of a name are dropped, so that "a.ss." is a.ss. The caller checks for "..".
++   (def (file-names? (path : :string))
++     => :boolean
++     (andmap file-name? (string-split path #\/)))
++
++   ;; the names of files ignore case
++   (def (servlet-file? (path : :string))
++     => :boolean
++     (string-ci=? ".ss" (path-extension path))))
++  (else
++   (def (file-names? (path : :string))
++     => :boolean
++     #t)
++
++   (def (servlet-file? (path : :string))
++     => :boolean
++     (equal? ".ss" (path-extension path)))))
+diff --git a/src/std/net/http/server/handlers/directory.ss b/src/std/net/http/server/handlers/directory.ss
+index 5d1a5f245..3f6937d36 100644
+--- a/src/std/net/http/server/handlers/directory.ss
++++ b/src/std/net/http/server/handlers/directory.ss
+@@ -4,6 +4,7 @@
+ (import :std/error
+         :std/interface
+         :std/io
++        ../../common/filename
+         ../interface
+         ../status
+         ./empty
+@@ -53,6 +54,7 @@
+                  ;; would give a leading ~ or / a meaning.
+                  (target (string-append (path-expand self.path) "/" subpath))
+                  (info (and (not (member ".." (string-split subpath #\/)))
++                            (file-names? subpath)
+                             (try (file-info target)
+                                  (catch (e) #f)))))
+             (if info
+diff --git a/src/std/net/http/server/mux/dynamic.ss b/src/std/net/http/server/mux/dynamic.ss
+index faaa08f7d..1a659249a 100644
+--- a/src/std/net/http/server/mux/dynamic.ss
++++ b/src/std/net/http/server/mux/dynamic.ss
+@@ -5,6 +5,7 @@
+         :std/dynamic
+         :std/error
+         :std/iter
++        :std/net/http/common/filename
+         :std/net/http/server
+         :std/serde/deserialize
+         :std/serde/interface)
+@@ -132,10 +133,12 @@
+                ((find-handler self.handlers server-path)
+                 => (lambda (handler)
+                      (cache-entry handler expire (lambda () #t))))
++               ((not (file-names? server-path))
++                (not-found-cache-entry expire))
+                (else
+                 (let (file-path (string-append self.root server-path))
+                   (if (file-exists? file-path)
+-                    (if (and self.servlets (equal? ".ss" (path-extension file-path)))
++                    (if (and self.servlets (servlet-file? file-path))
+                       (file-cache-entry file-path expire now
+                                         (find-servlet-handler self.servlets self.mx file-path self.cfg))
+                       (file-cache-entry file-path expire now
 diff --git a/src/std/net/ssl.md b/src/std/net/ssl.md
 index f53cdb7bb..34e66bc99 100644
 --- a/src/std/net/ssl.md
@@ -1743,6 +2028,71 @@ index ca8ffd685..b835a9e4f 100644
    (,(compilation-target? C)
     (import :std/ffi)
     (C-ffi-macrology)
+diff --git a/src/std/os/hostname.md b/src/std/os/hostname.md
+index 5e46a9a1e..63cf95f66 100644
+--- a/src/std/os/hostname.md
++++ b/src/std/os/hostname.md
+@@ -30,7 +30,7 @@ happen to have the same process ID.
+   => :string)
+ ```
+ 
+-Join the cached hostname, `+` and the decimal system host ID. Later calls reuse the result.
++Join the cached hostname, `+` and the decimal system host ID. Later calls reuse the result. Windows has no numeric host ID, so there it is a hash of the GUID of the installation.
+ 
+ #### hostname
+ 
+diff --git a/src/std/os/hostname.ss b/src/std/os/hostname.ss
+index b4dd8946e..ec7f1d9b7 100644
+--- a/src/std/os/hostname.ss
++++ b/src/std/os/hostname.ss
+@@ -2,6 +2,9 @@
+ ;;; © vyzo
+ ;;; actor server hostnames
+ (import :std/ffi)
++(cond-expand
++  (windows (import ./error ./device))
++  (else))
+ (export hostname hostid)
+ 
+ (def +hostname+ #f)
+@@ -26,7 +29,36 @@
+       hid)))
+ 
+ (C-ffi-macrology)
+-(C-include "<unistd.h>")
++(cond-expand
++  (windows
++   (C-windows-errors)
++   (C-windows-devices)
++   (C-include-file "winsock.h")
++   (C-declare #<<END-C
++static int gerbil_gethostname (char *buf, int size)
++{
++  return gerbil_winsock_start () == 0 ? gethostname (buf, size) : -1;
++}
++#define gethostname(buf, size) gerbil_gethostname (buf, size)
++
++/* There is no gethostid. Each installation of Windows has a GUID; this is a hash of it, FNV-1a. */
++static long gethostid ()
++{
++  char guid[64];
++  DWORD size = sizeof (guid);
++  unsigned long hash = 2166136261u;
++  char *p;
++  if (RegGetValueA (HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", "MachineGuid",
++                    RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, guid, &size) != ERROR_SUCCESS)
++    return 0;
++  for (p = guid; *p; p++)
++    hash = (hash ^ (unsigned char)*p) * 16777619u;
++  return (long)hash;
++}
++END-C
++))
++  (else
++   (C-include "<unistd.h>")))
+ (C-declare #<<END-C
+ __thread char hostname_buf[1024];
+ static char* ffi_gethostname() {
 diff --git a/src/std/os/pipe.md b/src/std/os/pipe.md
 index 7959c697e..e950354e2 100644
 --- a/src/std/os/pipe.md
@@ -1801,3 +2151,686 @@ index 5139fd116..3db6ff971 100644
    (else
     (def-C-syscall (__pipe-syscall (fds :- pipe_fds))
       "pipe(___arg1->fd)")))
+diff --git a/src/std/os/shared-memory.md b/src/std/os/shared-memory.md
+index 44a312e8e..7adba6a79 100644
+--- a/src/std/os/shared-memory.md
++++ b/src/std/os/shared-memory.md
+@@ -8,9 +8,10 @@ a file locks it, while it is sized and set up.
+ (import :std/os/shared-memory)
+ ```
+ 
+-The module needs a POSIX system with `mmap` (Linux, the BSDs, macOS) and a C
+-compiler with the GCC atomic builtins (GCC, Clang). It is not available in
+-JavaScript.
++The module needs a POSIX system with `mmap` (Linux, the BSDs, macOS) or Windows,
++and a C compiler with the GCC atomic builtins (GCC, Clang). It is not available in
++JavaScript. On Windows a file that is mapped can't be made smaller, and it can't
++be deleted until every process has unmapped it.
+ 
+ ## Overview
+ 
+diff --git a/src/std/os/shared-memory.ss b/src/std/os/shared-memory.ss
+index d9000a7b7..22f23631a 100644
+--- a/src/std/os/shared-memory.ss
++++ b/src/std/os/shared-memory.ss
+@@ -19,20 +19,72 @@
+         shared-memory-add!)
+ 
+ (C-ffi-macrology)
+-(C-include "<sys/types.h>" "<sys/stat.h>" "<sys/mman.h>" "<sys/file.h>" "<fcntl.h>" "<unistd.h>" "<errno.h>" "<stdint.h>")
++(cond-expand
++  (windows
++   (C-windows-errors)
++   (C-include "<stdint.h>"))
++  (else
++   (C-include "<sys/types.h>" "<sys/stat.h>" "<sys/mman.h>" "<sys/file.h>" "<fcntl.h>" "<unistd.h>" "<errno.h>" "<stdint.h>")))
+ (C-declare #<<END-C
+ /* the mappings, by handle: Scheme holds a small number, never a pointer */
+ #define GERBIL_SHM_MAX 256
+ static int64_t *gerbil_shm_base[GERBIL_SHM_MAX];
+ static size_t gerbil_shm_cells[GERBIL_SHM_MAX];
+ /* while an open holds the file's lock: its descriptor, and whether the file was new (it had no cells) */
++#ifdef _WIN32
++static HANDLE gerbil_shm_file[GERBIL_SHM_MAX];
++/* the byte that is locked, far after the end: other programs can't read or write a locked one */
++#define GERBIL_SHM_LOCK { .OffsetHigh = 0x7fffffff }
++#else
+ static int gerbil_shm_fd[GERBIL_SHM_MAX];
++#endif
+ static char gerbil_shm_new[GERBIL_SHM_MAX];
+ 
+ /* the handle (>= 0), or -errno. cells > 0 creates the file when missing; when it has fewer cells, grow > 0
+    grows it to that many (new cells are 0), and grow = 0 maps it as it is. A file is never shrunk. cells = 0
+    maps the file as it is. The file is locked (flock, exclusive) from before its size is read until
+    gerbil_shm_unlock, so that two processes never size it at once: the larger request is the one that stays. */
++#ifdef _WIN32
++static int gerbil_shm_open (const char *path, int64_t cells, int grow)
++{
++  int h, err;
++  WCHAR wide[32768];
++  HANDLE file, mapping;
++  LARGE_INTEGER old, size;
++  OVERLAPPED lock = GERBIL_SHM_LOCK;
++  void *base;
++  for (h = 0; h < GERBIL_SHM_MAX && gerbil_shm_base[h]; h++);
++  if (h == GERBIL_SHM_MAX) return -EMFILE;
++  if (!MultiByteToWideChar (CP_UTF8, 0, path, -1, wide, 32768)) return -ENAMETOOLONG;
++  file = CreateFileW (wide, GENERIC_READ | GENERIC_WRITE,
++                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                      cells > 0 ? OPEN_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
++  if (file == INVALID_HANDLE_VALUE) return -gerbil_errno (GetLastError ());
++  if (!LockFileEx (file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &lock)) goto fail;
++  if (!GetFileSizeEx (file, &old)) goto fail;
++  if (cells == 0 || (old.QuadPart > 0 && !grow))
++    size = old;
++  else
++    size.QuadPart = cells * 8;
++  if (size.QuadPart == 0 || size.QuadPart % 8 != 0) { SetLastError (ERROR_INVALID_PARAMETER); goto fail; }
++  /* this makes a smaller file larger, with zeros */
++  mapping = CreateFileMappingW (file, NULL, PAGE_READWRITE, size.HighPart, size.LowPart, NULL);
++  if (!mapping) goto fail;
++  base = MapViewOfFile (mapping, FILE_MAP_ALL_ACCESS, 0, 0, size.QuadPart);
++  err = GetLastError ();
++  CloseHandle (mapping);                 /* the view keeps it */
++  if (!base) { SetLastError (err); goto fail; }
++  gerbil_shm_base[h] = (int64_t *)base;
++  gerbil_shm_cells[h] = size.QuadPart / 8;
++  gerbil_shm_file[h] = file;
++  gerbil_shm_new[h] = (old.QuadPart == 0);
++  return h;
++ fail:
++  err = gerbil_errno (GetLastError ());
++  CloseHandle (file);                    /* and its lock with it */
++  return -err;
++}
++#else
+ static int gerbil_shm_open (const char *path, int64_t cells, int grow)
+ {
+   int h, fd, err;
+@@ -64,9 +116,21 @@ static int gerbil_shm_open (const char *path, int64_t cells, int grow)
+   close (fd);                            /* and its lock with it */
+   return -err;
+ }
++#endif
+ 
+ /* release the file's lock, which the open took. Explicitly: the mapping keeps the open file, and the
+    lock with it, after the descriptor is closed */
++#ifdef _WIN32
++static void gerbil_shm_unlock (int h)
++{
++  if (h >= 0 && h < GERBIL_SHM_MAX && gerbil_shm_file[h]) {
++    OVERLAPPED lock = GERBIL_SHM_LOCK;
++    UnlockFileEx (gerbil_shm_file[h], 0, 1, 0, &lock);
++    CloseHandle (gerbil_shm_file[h]);
++    gerbil_shm_file[h] = NULL;
++  }
++}
++#else
+ static void gerbil_shm_unlock (int h)
+ {
+   if (h >= 0 && h < GERBIL_SHM_MAX && gerbil_shm_fd[h]) {
+@@ -75,6 +139,7 @@ static void gerbil_shm_unlock (int h)
+     gerbil_shm_fd[h] = 0;
+   }
+ }
++#endif
+ 
+ static int gerbil_shm_new_p (int h)
+ { return h >= 0 && h < GERBIL_SHM_MAX && gerbil_shm_new[h]; }
+@@ -94,10 +159,14 @@ static int gerbil_shm_close (int h)
+   int r;
+   if (h < 0 || h >= GERBIL_SHM_MAX || !gerbil_shm_base[h]) return 0;
+   gerbil_shm_unlock (h);
+-  r = munmap (gerbil_shm_base[h], gerbil_shm_cells[h] * 8);
++#ifdef _WIN32
++  r = ___TRAP_WIN32 (UnmapViewOfFile (gerbil_shm_base[h]));
++#else
++  r = munmap (gerbil_shm_base[h], gerbil_shm_cells[h] * 8) < 0 ? -errno : 0;
++#endif
+   gerbil_shm_base[h] = 0;
+   gerbil_shm_cells[h] = 0;
+-  return r < 0 ? -errno : 0;
++  return r;
+ }
+ 
+ static int64_t gerbil_shm_ref (int h, int64_t i)
+diff --git a/src/std/os/sockaddr.ss b/src/std/os/sockaddr.ss
+index 9203d2389..404ec54bc 100644
+--- a/src/std/os/sockaddr.ss
++++ b/src/std/os/sockaddr.ss
+@@ -17,14 +17,21 @@
+   (,(compilation-target? C)
+ (import :std/ffi)
+ (C-ffi-macrology)
+-(C-include "<sys/types.h>"
+-           "<sys/socket.h>"
+-           "<string.h>"
+-           "<netinet/in.h>"
+-           "<netinet/ip.h>"
+-           "<netinet/tcp.h>"
+-           "<arpa/inet.h>"
+-           "<sys/un.h>")
++(cond-expand
++  (windows
++   (C-include "<winsock2.h>"
++              "<ws2tcpip.h>"
++              "<afunix.h>"
++              "<string.h>"))
++  (else
++   (C-include "<sys/types.h>"
++              "<sys/socket.h>"
++              "<string.h>"
++              "<netinet/in.h>"
++              "<netinet/ip.h>"
++              "<netinet/tcp.h>"
++              "<arpa/inet.h>"
++              "<sys/un.h>")))
+ 
+ (def-C-struct sockaddr_in)
+ (def-C-struct sockaddr_in6)
+@@ -99,7 +106,7 @@
+   => :void
+   "memcpy(&___arg1->sin6_addr, ___arg2, 16)")
+ 
+-;; the size of sun_path: 108 on Linux, 104 on macOS and the BSDs
++;; the size of sun_path: 108 on Linux and Windows, 104 on macOS and the BSDs
+ (def-C (sockaddr_un-path-size)
+   => :fixnum
+   "sizeof(((struct sockaddr_un *)0)->sun_path)")
+diff --git a/src/std/os/socket.md b/src/std/os/socket.md
+index 944a34dcd..9f6d5b781 100644
+--- a/src/std/os/socket.md
++++ b/src/std/os/socket.md
+@@ -27,6 +27,11 @@ within the buffer. A nonnegative count may be shorter than requested.
+ A pending operation can return `-EAGAIN` or `-EWOULDBLOCK`. Wait for
+ readiness before retrying. Other failures raise [OS errors](error.md).
+ 
++On Windows the descriptor is one of the C library that owns a socket of Winsock.
++Its errors become the same `errno` values as on other systems. Local sockets
++(`AF_UNIX`) are only for streams there. An IPv6 socket is for IPv4 too, unless
++`IPV6_V6ONLY` is set.
++
+ ## Exports
+ 
+ | Binding | Purpose |
+diff --git a/src/std/os/socket.ss b/src/std/os/socket.ss
+index dbe27990c..f94355f49 100644
+--- a/src/std/os/socket.ss
++++ b/src/std/os/socket.ss
+@@ -38,11 +38,13 @@
+          (fd  (do-syscall (__socket domain type proto)))
+          (_
+           (cond-expand
+-            ((not linux)
++            ((or linux (and ,(compilation-target? C) windows))
++             ;; already so, see winsock.h for windows
++             (void))
++            (else
+              (with-error (__close-fd fd)
+                (fcntl-setfl! fd O_NONBLOCK)
+-               (fcntl-setfd! fd FD_CLOEXEC)))
+-            (else (void))))
++               (fcntl-setfd! fd FD_CLOEXEC)))))
+          (raw
+           (with-error (__close-fd fd)
+             (__open-raw-device 'socket fd direction))))
+@@ -95,6 +97,9 @@
+               (linux
+                (do-syscall (__accept4 sock.fd sa (fxior O_NONBLOCK O_CLOEXEC))
+                            EAGAIN EWOULDBLOCK))
++              ((and ,(compilation-target? C) windows)
++               (do-syscall (__accept sock.fd sa)
++                           EAGAIN EWOULDBLOCK))
+               (else
+                (let (fd (do-syscall (__accept sock.fd sa)
+                                     EAGAIN EWOULDBLOCK))
+@@ -191,22 +196,31 @@
+   (,(compilation-target? C)
+ (import :std/ffi)
+ (C-ffi-macrology)
+-(C-include "<sys/types.h>"
+-           "<sys/socket.h>"
+-           "<netinet/in.h>"
+-           "<netinet/ip.h>"
+-           "<netinet/tcp.h>"
+-           "<arpa/inet.h>"
+-           "<sys/un.h>"
+-           "<errno.h>")
++(cond-expand
++  (windows
++   (C-windows-errors)
++   (C-windows-devices)
++   (C-include-file "winsock.h"))
++  (else
++   (C-include "<sys/types.h>"
++              "<sys/socket.h>"
++              "<netinet/in.h>"
++              "<netinet/ip.h>"
++              "<netinet/tcp.h>"
++              "<arpa/inet.h>"
++              "<sys/un.h>"
++              "<errno.h>")))
+ 
+ ;; def-C-union sizes sockaddr for its largest member (sockaddr_un).
+ ;; On Darwin, XNU takes the length from the syscall argument and checks
+ ;; IPv4/IPv6 lengths against the exact family struct size, so pass sa_len
+ ;; (set by sockaddr-family-set!) instead of the enclosing union size.
++;; Winsock checks the length too, for local sockets.
+ (C-declare #<<END-C
+ #ifdef __APPLE__
+ #define GERBIL_SOCKADDR_LEN(sa, obj) ((socklen_t)(sa)->sa_len)
++#elif defined(_WIN32)
++#define GERBIL_SOCKADDR_LEN(sa, obj) gerbil_sockaddr_len(sa)
+ #else
+ #define GERBIL_SOCKADDR_LEN(sa, obj) ((socklen_t)___U8VECTORSIZE(obj))
+ #endif
+diff --git a/src/std/os/sockopt.md b/src/std/os/sockopt.md
+index af47b65f7..ab482a7c5 100644
+--- a/src/std/os/sockopt.md
++++ b/src/std/os/sockopt.md
+@@ -111,6 +111,12 @@ Pass the `SockOpt` value to the device operations below.
+ `SOL_SOCKET.SO_TIMESTAMP`, `SOL_SOCKET.SO_TYPE`,
+ `SOL_SOCKET.SO_USELOOPBACK`.
+ 
++On Windows there is also `SOL_SOCKET.SO_EXCLUSIVEADDRUSE`, which keeps other
++programs from the port. `SO_REUSEADDR` isn't what it is elsewhere: it lets any
++program take a port that is in use. A port that was just closed is free without
++it. An option that Windows doesn't have raises an [OS error](error.md) for
++`ENOPROTOOPT`.
++
+ #### Socket constants
+ 
+ `FIONREAD`, `IP_ADD_MEMBERSHIP`, `IP_ADD_SOURCE_MEMBERSHIP`,
+diff --git a/src/std/os/sockopt.ss b/src/std/os/sockopt.ss
+index 4ec5c4c57..e412b138d 100644
+--- a/src/std/os/sockopt.ss
++++ b/src/std/os/sockopt.ss
+@@ -61,15 +61,21 @@
+ (import :std/ffi
+         ./time)
+ (C-ffi-macrology)
+-(C-include "<sys/types.h>"
+-           "<sys/socket.h>"
+-           "<string.h>"
+-           "<netinet/in.h>"
+-           "<netinet/ip.h>"
+-           "<netinet/tcp.h>"
+-           "<arpa/inet.h>"
+-           "<sys/un.h>"
+-           "<errno.h>")
++(cond-expand
++  (windows
++   (C-windows-errors)
++   (C-windows-devices)
++   (C-include-file "winsock.h"))
++  (else
++   (C-include "<sys/types.h>"
++              "<sys/socket.h>"
++              "<string.h>"
++              "<netinet/in.h>"
++              "<netinet/ip.h>"
++              "<netinet/tcp.h>"
++              "<arpa/inet.h>"
++              "<sys/un.h>"
++              "<errno.h>")))
+ 
+ (def-C-syscall (__getsockopt (fd    : :fixnum)
+                              (level : :fixnum)
+@@ -393,7 +399,14 @@
+ (defsockopt IPPROTO_TCP TCP_KEEPINTVL            int    #t #t)
+ (defsockopt IPPROTO_TCP TCP_MAXSEG               int    #t #t)
+ (defsockopt IPPROTO_TCP TCP_NODELAY              int    #t #t)
+-(defsockopt IPPROTO_TCP TCP_SYNCNT               int    #t #t))
++(defsockopt IPPROTO_TCP TCP_SYNCNT               int    #t #t)
++
++;; no other socket can take the port; SO_REUSEADDR lets any socket do that on Windows
++(cond-expand
++  (windows
++   (def-C-const SO_EXCLUSIVEADDRUSE)
++   (defsockopt SOL_SOCKET SO_EXCLUSIVEADDRUSE    int    #t #t))
++  (else)))
+ 
+   (,(compilation-target? js)
+    (def (__getsockopt fd level name value)
+diff --git a/src/std/os/winsock.h b/src/std/os/winsock.h
+new file mode 100644
+index 000000000..aa8108e5b
+--- /dev/null
++++ b/src/std/os/winsock.h
+@@ -0,0 +1,322 @@
++/* The calls of POSIX sockets, on Windows. A module includes this after (C-windows-errors) and
++   (C-windows-devices).
++
++   A socket is a file descriptor of the C library here, as for the raw devices of Gambit. The calls
++   get the SOCKET from it, and they set errno. A new socket never blocks. */
++#ifndef GERBIL_WINSOCK_H
++#define GERBIL_WINSOCK_H
++
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#include <mswsock.h>
++#include <mstcpip.h>
++#include <afunix.h>
++#include <string.h>
++
++/* def-C-const looks for macros, and these are in an enum or have another name */
++#ifndef IPPROTO_IP
++#define IPPROTO_IP IPPROTO_IP
++#endif
++#ifndef IPPROTO_IPV6
++#define IPPROTO_IPV6 IPPROTO_IPV6
++#endif
++#ifndef IPPROTO_TCP
++#define IPPROTO_TCP IPPROTO_TCP
++#endif
++#ifndef IPPROTO_UDP
++#define IPPROTO_UDP IPPROTO_UDP
++#endif
++#ifndef AF_LOCAL
++#define AF_LOCAL AF_UNIX
++#endif
++#ifndef SHUT_RD
++#define SHUT_RD SD_RECEIVE
++#define SHUT_WR SD_SEND
++#define SHUT_RDWR SD_BOTH
++#endif
++#ifndef TCP_KEEPIDLE
++#define TCP_KEEPIDLE 3
++#endif
++#ifndef TCP_KEEPCNT
++#define TCP_KEEPCNT 16
++#endif
++#ifndef TCP_KEEPINTVL
++#define TCP_KEEPINTVL 17
++#endif
++#ifndef SIO_UDP_CONNRESET
++#define SIO_UDP_CONNRESET _WSAIOW (IOC_VENDOR, 12)
++#endif
++
++/* => r, with errno set if it is an error */
++static ___GERBIL_UNUSED int gerbil_wsa_result (int r)
++{
++  if (r == SOCKET_ERROR)
++    errno = gerbil_errno (WSAGetLastError ());
++  return r;
++}
++
++static ___GERBIL_UNUSED int gerbil_winsock_start (void)
++{
++  static int started = 0;
++  if (!started)
++    {
++      WSADATA data;
++      int err = WSAStartup (MAKEWORD (2, 2), &data);
++      if (err != 0)
++        {
++          errno = gerbil_errno (err);
++          return -1;
++        }
++      started = 1;
++    }
++  return 0;
++}
++
++/* => a file descriptor for a new socket, which doesn't block and isn't inherited */
++static ___GERBIL_UNUSED int gerbil_new_socket (SOCKET s)
++{
++  int fd = gerbil_socket_fd (s);
++  if (fd < 0)
++    {
++      errno = -fd;
++      return -1;
++    }
++  else
++    {
++      u_long nonblocking = 1;
++      ioctlsocket (s, FIONBIO, &nonblocking);
++      SetHandleInformation ((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
++      return fd;
++    }
++}
++
++static ___GERBIL_UNUSED int gerbil_socket (int domain, int type, int proto)
++{
++  SOCKET s;
++  if (gerbil_winsock_start () != 0)
++    return -1;
++  s = WSASocketW (domain, type, proto, NULL, 0,
++                  WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
++  if (s != INVALID_SOCKET && domain == AF_INET6)
++    {
++      /* as on other systems, [::] is for IPv4 too */
++      DWORD only = 0;
++      setsockopt (s, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&only, sizeof (only));
++    }
++  if (s != INVALID_SOCKET && type == SOCK_DGRAM)
++    {
++      /* otherwise a datagram that nobody gets makes the next recvfrom fail */
++      BOOL report = FALSE;
++      DWORD n;
++      WSAIoctl (s, SIO_UDP_CONNRESET, &report, sizeof (report), NULL, 0, &n, NULL, NULL);
++    }
++  return gerbil_new_socket (s);
++}
++
++static ___GERBIL_UNUSED int gerbil_sockaddr_len (struct sockaddr *sa)
++{
++  switch (sa->sa_family)
++    {
++    case AF_INET:  return sizeof (struct sockaddr_in);
++    case AF_INET6: return sizeof (struct sockaddr_in6);
++    default:       return sizeof (struct sockaddr_un);
++    }
++}
++
++static ___GERBIL_UNUSED int gerbil_accept (int fd, struct sockaddr *sa, socklen_t *len)
++{
++  return gerbil_new_socket (accept (gerbil_fd_socket (fd), sa, len));
++}
++
++static ___GERBIL_UNUSED int gerbil_is_loopback (struct sockaddr *sa)
++{
++  if (sa->sa_family == AF_INET)
++    return (ntohl (((struct sockaddr_in *)sa)->sin_addr.s_addr) >> 24) == 127;
++  if (sa->sa_family == AF_INET6)
++    return IN6_IS_ADDR_LOOPBACK (&((struct sockaddr_in6 *)sa)->sin6_addr);
++  return 0;
++}
++
++static ___GERBIL_UNUSED int gerbil_path_exists (const char *path, int size)
++{
++  WCHAR wide[sizeof (((struct sockaddr_un *)0)->sun_path) + 1];
++  int n = MultiByteToWideChar (CP_UTF8, 0, path, strnlen (path, size), wide,
++                               sizeof (wide) / sizeof (WCHAR) - 1);
++  wide[n] = 0;
++  return GetFileAttributesW (wide) != INVALID_FILE_ATTRIBUTES;
++}
++
++static ___GERBIL_UNUSED int gerbil_connect (int fd, struct sockaddr *sa, int len)
++{
++  SOCKET s = gerbil_fd_socket (fd);
++  if (gerbil_is_loopback (sa))
++    {
++      /* Windows tries a refused connection again for 2 seconds. This fails for UDP. */
++      TCP_INITIAL_RTO_PARAMETERS rto;
++      DWORD n;
++      memset (&rto, 0, sizeof (rto));
++      rto.Rtt = (USHORT)-2;                  /* TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS */
++      rto.MaxSynRetransmissions = (UCHAR)-2;
++      WSAIoctl (s, SIO_TCP_INITIAL_RTO, &rto, sizeof (rto), NULL, 0, &n, NULL, NULL);
++    }
++  if (connect (s, sa, len) == 0)
++    return 0;
++  if (WSAGetLastError () == WSAEWOULDBLOCK)
++    {
++      errno = EINPROGRESS;
++      return -1;
++    }
++  gerbil_wsa_result (SOCKET_ERROR);
++  if (sa->sa_family == AF_UNIX &&
++      !gerbil_path_exists (((struct sockaddr_un *)sa)->sun_path,
++                           sizeof (((struct sockaddr_un *)sa)->sun_path)))
++    errno = ENOENT; /* Winsock says that it is refused, or that the network is down */
++  return -1;
++}
++
++/* => 0 if it fails */
++static ___GERBIL_UNUSED int gerbil_socket_info (SOCKET s, WSAPROTOCOL_INFOW *info)
++{
++  int len = sizeof (*info);
++  return getsockopt (s, SOL_SOCKET, SO_PROTOCOL_INFOW, (char *)info, &len) == 0;
++}
++
++/* Winsock reports a datagram that is larger than the buffer as an error, after filling it. */
++static ___GERBIL_UNUSED int gerbil_recv_result (int r, int count)
++{
++  if (r == SOCKET_ERROR && WSAGetLastError () == WSAEMSGSIZE)
++    return count;
++  return gerbil_wsa_result (r);
++}
++
++/* MSG_WAITALL is an error for a non-blocking socket; on other systems it does nothing there. */
++#define GERBIL_RECV_FLAGS(flags) ((flags) & ~MSG_WAITALL)
++
++static ___GERBIL_UNUSED int gerbil_recv (int fd, void *buf, int count, int flags)
++{
++  return gerbil_recv_result (recv (gerbil_fd_socket (fd), (char *)buf, count,
++                                   GERBIL_RECV_FLAGS (flags)),
++                             count);
++}
++
++static ___GERBIL_UNUSED int gerbil_recvfrom (int fd, void *buf, int count, int flags,
++                                          struct sockaddr *sa, socklen_t *len)
++{
++  return gerbil_recv_result (recvfrom (gerbil_fd_socket (fd), (char *)buf, count,
++                                       GERBIL_RECV_FLAGS (flags), sa, len),
++                             count);
++}
++
++static ___GERBIL_UNUSED int gerbil_getpeername (int fd, struct sockaddr *sa, socklen_t *len)
++{
++  SOCKET s = gerbil_fd_socket (fd);
++  WSAPROTOCOL_INFOW info;
++  int r = gerbil_wsa_result (getpeername (s, sa, len));
++  if (r == 0 && gerbil_socket_info (s, &info) && info.iSocketType == SOCK_STREAM)
++    {
++      /* it also succeeds while the connection is being made */
++      DWORD secs;
++      int n = sizeof (secs);
++      if (getsockopt (s, SOL_SOCKET, SO_CONNECT_TIME, (char *)&secs, &n) == 0 && secs == 0xffffffff)
++        {
++          errno = ENOTCONN;
++          return -1;
++        }
++    }
++  return r;
++}
++
++static ___GERBIL_UNUSED int gerbil_getsockname (int fd, struct sockaddr *sa, socklen_t *len)
++{
++  SOCKET s = gerbil_fd_socket (fd);
++  if (getsockname (s, sa, len) == 0)
++    return 0;
++  if (WSAGetLastError () == WSAEINVAL)
++    {
++      /* not bound yet: the null address, as on other systems */
++      WSAPROTOCOL_INFOW info;
++      if (gerbil_socket_info (s, &info))
++        {
++          memset (sa, 0, *len);
++          sa->sa_family = (ADDRESS_FAMILY)info.iAddressFamily;
++          return 0;
++        }
++    }
++  return gerbil_wsa_result (SOCKET_ERROR);
++}
++
++/* The options that Windows doesn't have are 0. */
++static ___GERBIL_UNUSED int gerbil_getsockopt (int fd, int level, int name, void *value, socklen_t *len)
++{
++  SOCKET s = gerbil_fd_socket (fd);
++  if (name == 0)
++    {
++      errno = ENOPROTOOPT;
++      return -1;
++    }
++  if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
++    {
++      DWORD ms = 0;
++      int n = sizeof (ms);
++      if (getsockopt (s, level, name, (char *)&ms, &n) != 0)
++        return gerbil_wsa_result (SOCKET_ERROR);
++      ((struct timeval *)value)->tv_sec = ms / 1000;
++      ((struct timeval *)value)->tv_usec = (ms % 1000) * 1000;
++      return 0;
++    }
++  memset (value, 0, *len); /* some options are only one byte */
++  if (getsockopt (s, level, name, (char *)value, len) != 0)
++    return gerbil_wsa_result (SOCKET_ERROR);
++  if (level == SOL_SOCKET && name == SO_ERROR && *(int *)value != 0)
++    *(int *)value = gerbil_errno (*(int *)value);
++  return 0;
++}
++
++static ___GERBIL_UNUSED int gerbil_setsockopt (int fd, int level, int name, void *value, socklen_t len)
++{
++  SOCKET s = gerbil_fd_socket (fd);
++  if (name == 0)
++    {
++      errno = ENOPROTOOPT;
++      return -1;
++    }
++  if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
++    {
++      struct timeval *tv = (struct timeval *)value;
++      DWORD ms = tv->tv_sec * 1000 + (tv->tv_usec + 999) / 1000;
++      return gerbil_wsa_result (setsockopt (s, level, name, (char *)&ms, sizeof (ms)));
++    }
++  if (level == SOL_SOCKET && (name == SO_REUSEADDR || name == SO_EXCLUSIVEADDRUSE))
++    {
++      /* As on other systems, this does nothing for a local socket. Winsock accepts SO_REUSEADDR
++         there, but then bind fails. */
++      WSAPROTOCOL_INFOW info;
++      if (gerbil_socket_info (s, &info) && info.iAddressFamily == AF_UNIX)
++        return 0;
++    }
++  if (level == IPPROTO_IP && name == IP_MULTICAST_IF && len == sizeof (struct ip_mreq))
++    return gerbil_wsa_result (setsockopt (s, level, name,
++                                          (char *)&((struct ip_mreq *)value)->imr_interface,
++                                          sizeof (struct in_addr)));
++  return gerbil_wsa_result (setsockopt (s, level, name, (char *)value, len));
++}
++
++/* From here on, the names of POSIX are the functions above. */
++#define socket(domain, type, proto) gerbil_socket (domain, type, proto)
++#define shutdown(fd, how) gerbil_wsa_result (shutdown (gerbil_fd_socket (fd), how))
++#define bind(fd, sa, len) gerbil_wsa_result (bind (gerbil_fd_socket (fd), sa, len))
++#define listen(fd, backlog) gerbil_wsa_result (listen (gerbil_fd_socket (fd), backlog))
++#define accept(fd, sa, len) gerbil_accept (fd, sa, len)
++#define connect(fd, sa, len) gerbil_connect (fd, sa, len)
++#define send(fd, buf, count, flags) \
++  gerbil_wsa_result (send (gerbil_fd_socket (fd), (char *)(buf), count, flags))
++#define sendto(fd, buf, count, flags, sa, len) \
++  gerbil_wsa_result (sendto (gerbil_fd_socket (fd), (char *)(buf), count, flags, sa, len))
++#define recv(fd, buf, count, flags) gerbil_recv (fd, buf, count, flags)
++#define recvfrom(fd, buf, count, flags, sa, len) gerbil_recvfrom (fd, buf, count, flags, sa, len)
++#define getpeername(fd, sa, len) gerbil_getpeername (fd, sa, len)
++#define getsockname(fd, sa, len) gerbil_getsockname (fd, sa, len)
++#define getsockopt(fd, level, name, value, len) gerbil_getsockopt (fd, level, name, value, len)
++#define setsockopt(fd, level, name, value, len) gerbil_setsockopt (fd, level, name, value, len)
++
++#endif
+diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
+index ae532dfa9..11dff3f5e 100644
+--- a/src/tools/build-spec.ss
++++ b/src/tools/build-spec.ss
+@@ -29,6 +29,7 @@
+ 
+ (def tool-modules
+   (cond-expand
+-    ;; the others need the sockets, processes and raw files of :std
+-    (windows '("env" "gxrun" "gxdoc" "gxprof"))
++    ;; the others need the processes of :std
++    (windows '("env" "gxrun" "gxdoc" "gxprof"
++               "gxhttpd/opt" "gxhttpd/config" "gxhttpd/server" "gxhttpd"))
+     (else all-tool-modules)))
