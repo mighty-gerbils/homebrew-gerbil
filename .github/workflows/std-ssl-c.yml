@@ -1,0 +1,21 @@
+# The C code of the OpenSSL modules of std, without Gerbil.
+name: windows-std-ssl-c
+on:
+  push:
+    branches: [windows/std-ssl]
+permissions:
+  contents: read
+jobs:
+  c:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          pacboy: gcc:p openssl:p python:p
+      - run: ./c/run.sh 2>&1
