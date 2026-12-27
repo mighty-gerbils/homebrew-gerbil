@@ -25,7 +25,8 @@ jobs:
       matrix:
         include:
           - {os: macos-15, variant: ""}
-          - {os: macos-15, variant: "+clang"}
+          - {os: macos-15, variant: "-gcc15"}
+          - {os: macos-15, variant: "+gcc14"}
           - {os: macos-15-intel, variant: ""}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
@@ -39,29 +40,21 @@ jobs:
           sudo installer -pkg "MacPorts-$MACPORTS-15-Sequoia.pkg" -target /
           echo "PATH=/opt/local/bin:/opt/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin" >> "$GITHUB_ENV"
 
-      # The tarball of the tag, which has its own checksum: the release may not be
-      # public yet.
-      - name: Make the source tarball and set up the port
+      # A cc that fails: the build must use the compiler that MacPorts chose.
+      - name: Set up the port
         run: |
-          tag=${GITHUB_REF_NAME#macports/}
-          git clone --branch "$tag" https://git.cons.io/mighty-gerbils/gerbil.git "$RUNNER_TEMP/gerbil"
-          git -C "$RUNNER_TEMP/gerbil" submodule update --init
-          "$RUNNER_TEMP/gerbil/dist/source-tarball.sh" -o "$RUNNER_TEMP" "$tag"
-          file="$RUNNER_TEMP/gerbil-$tag.tar.gz"
           ports=/opt/local/var/gerbil-ports
-          sudo mkdir -p $ports /opt/local/var/macports/distfiles/gerbil-scheme
-          sudo cp "$file" /opt/local/var/macports/distfiles/gerbil-scheme/
-          sed -i '' -E \
-            -e "s/(rmd160  )[0-9a-f]+/\1$(openssl dgst -rmd160 "$file" | awk '{print $NF}')/" \
-            -e "s/(sha256  )[0-9a-f]+/\1$(shasum -a 256 "$file" | cut -d' ' -f1)/" \
-            -e "s/(size    )[0-9]+/\1$(stat -f %z "$file")/" lang/gerbil-scheme/Portfile
-          grep -A2 '^checksums' lang/gerbil-scheme/Portfile
+          sudo mkdir -p $ports
           sudo cp -R lang $ports/
           (cd $ports && sudo portindex)
           echo "file://$ports [nosync]" | cat - /opt/local/etc/macports/sources.conf > sources.conf
           sudo cp sources.conf /opt/local/etc/macports/sources.conf
           sudo port -q sync
           port lint --nitpick gerbil-scheme
+          port info gerbil-scheme ${{ matrix.variant }}
+          port rdeps gerbil-scheme ${{ matrix.variant }} | head -40
+          printf '#!/bin/sh\necho "cc was called: $*" >&2\nexit 1\n' > cc
+          sudo install -m 755 cc /opt/local/bin/cc
 
       - run: sudo port -v -N test gerbil-scheme ${{ matrix.variant }}
 

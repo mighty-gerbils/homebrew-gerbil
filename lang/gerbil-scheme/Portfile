@@ -1,6 +1,7 @@
 # -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
 
 PortSystem              1.0
+PortGroup               compilers 1.0
 PortGroup               openssl 1.0
 
 # The port called gerbil is the hyperspectral image viewer.
@@ -32,12 +33,22 @@ depends_lib-append      port:sqlite3 \
 set gerbil_base         ${prefix}/libexec/${name}
 set gerbil_home         ${gerbil_base}/v${version}
 
-# GCC, unless the variant clang is chosen: it makes faster programs of the C code
-# of Gerbil. gxc calls it to compile programs, so it is needed at run time too.
-variant clang description {Use the clang of Xcode instead of GCC} {}
-if {![variant_isset clang]} {
-    compiler.whitelist      macports-gcc-15
-    depends_run-append      port:gcc15
+# The C that a 64-bit machine generated for the release is wrong on 32 bits, and
+# the build of the standard library needs more address space than they have.
+supported_archs         arm64 ppc64 x86_64
+
+# GCC makes faster programs of the C code of Gerbil than clang does. The variants
+# are for another GCC, and without any of them the port uses the default compiler.
+compiler.c_standard     2011
+compilers.choose        cc cxx
+compilers.setup         -clang -gccdevel
+if {![c_variant_isset]} {
+    default_variants-append +${compilers.gcc_default}
+}
+
+# gxc calls the C compiler to compile programs.
+if {[gcc_variant_isset]} {
+    depends_run-append  port:[gcc_variant_name]
 }
 
 # Gambit chooses the optimization of the C it generates.
@@ -49,7 +60,8 @@ universal_variant       no
 # The make of macOS doesn't tell the build how many jobs it was given. Without a
 # -j for make itself; use_parallel_build no would make build.jobs 1.
 build.jobs_arg
-build.env-append        GERBIL_BUILD_CORES=${build.jobs}
+build.env-append        GERBIL_BUILD_CORES=${build.jobs} \
+                        CC=${configure.cc}
 
 post-destroot {
     foreach program {gerbil gxc gxensemble gxi gxpkg gxprof gxtags gxtest} {
