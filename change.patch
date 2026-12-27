@@ -102,11 +102,12 @@ index 9ebefa3f..bf5b7098 100644
                           cpath1),
 diff --git a/tests/unit-tests/12-os/rename_file.scm b/tests/unit-tests/12-os/rename_file.scm
 new file mode 100644
-index 00000000..9fd267f3
+index 00000000..cba3a9d6
 --- /dev/null
 +++ b/tests/unit-tests/12-os/rename_file.scm
-@@ -0,0 +1,74 @@
-+;;; rename-file replaces a file only when asked, also while the file is open.
+@@ -0,0 +1,75 @@
++;;; rename-file replaces a file unless its third argument is #f, also while the
++;;; file is open.
 +
 +(include "#.scm")
 +
@@ -125,22 +126,22 @@ index 00000000..9fd267f3
 +   (write-file-string source "new")
 +   (write-file-string target "old")
 +
-+   ;; not replaced without the third argument
++   ;; not replaced with #f
 +
 +   (test-equal #t (error? (lambda () (rename-file source target #f))))
 +   (test-equal "new" (read-file-string source))
 +   (test-equal "old" (read-file-string target))
 +
-+   ;; a reader keeps the file that it opened
++   ;; replaced by default; a reader keeps the file that it opened
 +
 +   (define port (open-input-file target))
 +
-+   (rename-file source target #t)
++   (rename-file source target)
 +   (test-equal #f (file-exists? source))
 +   (test-equal "new" (read-file-string target))
 +   (test-equal "old" (read-line port #f))
 +
-+   ;; and again, with both readers
++   ;; and again with #t, with both readers
 +
 +   (define port2 (open-input-file target))
 +

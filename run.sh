@@ -32,7 +32,7 @@ for writers in 1 4; do
   printf '%020000d' 0 | tr 0 x > stress-file
   for i in 1 2 3 4; do MODE=read ../gsi/gsi $o -f stress.scm & done; sleep 2
   for i in $(seq $writers); do MODE=write ../gsi/gsi $o -f stress.scm & done; wait
-done > "$logs/stress.txt" 2>&1
+done > "$logs/stress.txt" 2> "$logs/stress.err"
 rm -f stress.scm stress-file stress-file.*; cd ..
 for t1 in test1 test2 test3 test4 test5 test6 test7 test8 test9 test10 ut test-inline-primitives test-process-devices; do
   grep -q "^$t1:" tests/makefile || continue

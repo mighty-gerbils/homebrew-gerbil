@@ -15,14 +15,15 @@ env:
 
 jobs:
   windows:
-    name: Windows, ${{ matrix.cc }}, ${{ matrix.tree }}
-    runs-on: windows-2025
+    name: Windows, ${{ matrix.os }}, ${{ matrix.cc }}, ${{ matrix.tree }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-2022, windows-2025]
         cc: [mingw, msvc]
-        tree: [base, all]
+        tree: [all]
     defaults:
       run:
         shell: msys2 {0}
@@ -51,6 +52,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: logs-${{ matrix.cc }}-${{ matrix.tree }}
+          name: logs-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.tree }}
           path: logs
           retention-days: 14

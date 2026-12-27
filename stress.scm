@@ -1,4 +1,4 @@
-;; MODE: write or read, FILE; a writer replaces the file 1000 times, a reader reads it for 25 seconds
+;; MODE: write or read, FILE; a writer replaces the file 3000 times, a reader reads it for 40 seconds
 (define file "stress-file")
 (define mode (getenv "MODE"))
 (define content (make-string 20000 #\x))
@@ -13,12 +13,12 @@
 (define ok 0) (define partial 0)
 (if (equal? mode "write")
     (let ((tmp (string-append file "." (number->string (##os-getpid)))))
-      (do ((i 0 (+ i 1))) ((= i 1000))
+      (do ((i 0 (+ i 1))) ((= i 3000))
         (if (attempt (lambda () (write-file-string tmp content) (rename-file tmp file #t) #t)) (set! ok (+ ok 1)))))
-    (let ((end (+ 25 (time->seconds (current-time)))))
+    (let ((end (+ 40 (time->seconds (current-time)))))
       (let loop ()
         (if (< (time->seconds (current-time)) end)
             (let ((s (attempt (lambda () (read-file-string file)))))
               (cond ((equal? s content) (set! ok (+ ok 1))) (s (set! partial (+ partial 1))))
               (loop))))))
-(write (list mode ok 'partial partial 'errors errors)) (newline)
+(write-string (string-append (object->string (list mode ok 'partial partial 'errors errors)) "\n"))
