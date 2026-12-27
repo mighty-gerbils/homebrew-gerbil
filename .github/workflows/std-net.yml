@@ -14,12 +14,12 @@ defaults:
   run:
     shell: msys2 {0}
 env:
-  BASE_RUN: 52070326107
-  BASE_NAME: net
+  BASE_RUN: 52145466662
+  BASE_NAME: core
 jobs:
   net:
     runs-on: windows-2025
-    timeout-minutes: 100
+    timeout-minutes: 150
     steps:
       - run: git config --global core.autocrlf false
         shell: bash
@@ -37,7 +37,7 @@ jobs:
           github-token: ${{ github.token }}
       - run: tar -C gerbil -xzf *.tgz && rm *.tgz
       - run: ./net-build.sh 2>&1 | tee logs/build.log
-        timeout-minutes: 60
+        timeout-minutes: 90
       - run: ./net-tests.sh 2>&1 | tee logs/net-tests.log
         timeout-minutes: 40
       - run: tar -C gerbil -czf net.tgz build build-env.sh src/gerbil/runtime/version.ss
