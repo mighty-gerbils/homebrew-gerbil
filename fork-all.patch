@@ -218,7 +218,7 @@ index 30cc465a..bb3c6db8 100644
    ___half_duplex_pipe select_abort; /* POSIX self-pipe */
    ___fdset fdset; /* Dynamic fdsets for unlimited file descriptors */
 diff --git a/lib/os_io.c b/lib/os_io.c
-index 9fab1955..8abb0afe 100644
+index 9fab1955..8d6822d0 100644
 --- a/lib/os_io.c
 +++ b/lib/os_io.c
 @@ -916,7 +916,9 @@ HANDLE wait_obj;)
@@ -339,7 +339,7 @@ index 9fab1955..8abb0afe 100644
  #endif
  
    } ___device_raw;
-@@ -10030,6 +10073,574 @@ typedef struct ___device_raw_vtbl_struct
+@@ -10030,6 +10073,567 @@ typedef struct ___device_raw_vtbl_struct
    } ___device_raw_vtbl;
  
  
@@ -385,30 +385,23 @@ index 9fab1955..8abb0afe 100644
 +#endif
 +
 +/*
-+ * The C runtime library calls the "invalid parameter handler", which
-+ * terminates the process by default, when it is given a file
-+ * descriptor that is not open.  An error code is preferable.  Where
-+ * the library can, only the handler of the current thread is changed.
++ * The universal C runtime library (UCRT) calls the "invalid parameter
++ * handler", which terminates the process by default, when it is given
++ * a file descriptor that is not open.  An error code is preferable, so
++ * the handler of the current thread is changed.  The one of the
++ * process is left alone, as other threads may depend on it.
 + */
 +
 +#ifdef _MSC_VER
 +#if _MSC_VER >= 1900
 +#define ___SET_INVALID_PARAMETER_HANDLER _set_thread_local_invalid_parameter_handler
-+#else
-+#if _MSC_VER >= 1400
-+#define ___SET_INVALID_PARAMETER_HANDLER _set_invalid_parameter_handler
-+#endif
 +#endif
 +#else
-+#ifdef __MINGW64_VERSION_MAJOR
-+#ifdef _UCRT
-+/* the UCRT has this function but the headers of MinGW-w64 don't */
++#if defined(__MINGW64_VERSION_MAJOR) && defined(_UCRT)
++/* the headers of MinGW-w64 don't declare it */
 +_CRTIMP _invalid_parameter_handler __cdecl
 +_set_thread_local_invalid_parameter_handler (_invalid_parameter_handler);
 +#define ___SET_INVALID_PARAMETER_HANDLER _set_thread_local_invalid_parameter_handler
-+#else
-+#define ___SET_INVALID_PARAMETER_HANDLER _set_invalid_parameter_handler
-+#endif
 +#endif
 +#endif
 +
@@ -914,7 +907,7 @@ index 9fab1955..8abb0afe 100644
  ___HIDDEN int ___device_raw_kind
     ___P((___device *self),
          (self)
-@@ -10063,14 +10674,16 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
+@@ -10063,14 +10667,16 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
        d->base.read_stage = ___STAGE_CLOSED; /* avoid multiple closes */
        d->base.write_stage = ___STAGE_CLOSED;
  
@@ -933,7 +926,7 @@ index 9fab1955..8abb0afe 100644
  #endif
  
      }
-@@ -10104,7 +10717,7 @@ ___device_select_state *state;)
+@@ -10104,7 +10710,7 @@ ___device_select_state *state;)
                 ? d->base.read_stage
                 : d->base.write_stage);
  
@@ -942,7 +935,7 @@ index 9fab1955..8abb0afe 100644
      {
        if (stage != ___STAGE_OPEN)
          state->timeout = ___time_mod.time_neg_infinity;
-@@ -10121,6 +10734,10 @@ ___device_select_state *state;)
+@@ -10121,6 +10727,10 @@ ___device_select_state *state;)
  #ifdef USE_POSIX
            ___device_select_add_fd (state, d->fd, for_op);
  #endif
@@ -953,7 +946,7 @@ index 9fab1955..8abb0afe 100644
          }
        return ___FIX(___SELECT_SETUP_DONE);
      }
-@@ -10150,8 +10767,14 @@ ___device_select_state *state;)
+@@ -10150,8 +10760,14 @@ ___device_select_state *state;)
  
  #ifdef USE_WIN32
  
@@ -970,7 +963,7 @@ index 9fab1955..8abb0afe 100644
  
  #endif
      }
-@@ -10189,7 +10812,15 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
+@@ -10189,7 +10805,15 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
    }
  };
  
@@ -987,7 +980,7 @@ index 9fab1955..8abb0afe 100644
  
  ___SCMOBJ ___device_raw_setup_from_fd
     ___P((___device_raw **dev,
-@@ -10207,6 +10838,15 @@ int direction;)
+@@ -10207,6 +10831,15 @@ int direction;)
  {
    ___device_raw *d;
  
@@ -1003,7 +996,7 @@ index 9fab1955..8abb0afe 100644
  #ifdef USE_FDSET_RESIZING
  
    if (!___fdset_resize (fd, fd))
-@@ -10238,7 +10878,17 @@ int direction;)
+@@ -10238,7 +10871,17 @@ int direction;)
  
    d->fd = fd;
  
@@ -1022,7 +1015,7 @@ index 9fab1955..8abb0afe 100644
  
    *dev = d;
  
-@@ -10257,19 +10907,40 @@ ___SCMOBJ fd;
+@@ -10257,19 +10900,40 @@ ___SCMOBJ fd;
  ___SCMOBJ flags;)
  {
  
@@ -1065,7 +1058,7 @@ index 9fab1955..8abb0afe 100644
    ifd = ___INT(fd);
  
    if ((e = ___device_raw_setup_from_fd
-@@ -10293,6 +10964,9 @@ ___SCMOBJ flags;)
+@@ -10293,6 +10957,9 @@ ___SCMOBJ flags;)
        return e;
      }
  
@@ -1075,7 +1068,7 @@ index 9fab1955..8abb0afe 100644
    return ___release_scmobj (result);
  
  #else
-@@ -11917,6 +12591,20 @@ ___processor_state ___ps;)
+@@ -11917,6 +12584,20 @@ ___processor_state ___ps;)
  
    if (___ps->os.select_abort == NULL)
      e = err_code_from_GetLastError ();
@@ -1096,7 +1089,7 @@ index 9fab1955..8abb0afe 100644
  
  #endif
  
-@@ -11941,6 +12629,7 @@ ___processor_state ___ps;)
+@@ -11941,6 +12622,7 @@ ___processor_state ___ps;)
  
  #ifdef USE_WIN32
  
@@ -1145,10 +1138,10 @@ index f9631ee8..29855365 100644
  
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
-index 00000000..9b41e382
+index 00000000..ff2397b1
 --- /dev/null
 +++ b/tests/raw-devices.scm
-@@ -0,0 +1,851 @@
+@@ -0,0 +1,935 @@
 +;;; Waiting for input and output on raw devices, which are opened from
 +;;; a file descriptor.  The program does the I/O itself.
 +
@@ -1497,6 +1490,77 @@ index 00000000..9b41e382
 +{
 +  shutdown (SOCK_FROM_FD(fd), 1);
 +}
++
++/*
++ * A program can have an invalid parameter handler, for the process or
++ * for a thread. Another thread uses the one of the process all the
++ * time, to see if opening a raw device changes it.
++ */
++
++#if defined(___OS_WIN32) && defined(_UCRT) || defined(_MSC_VER) && _MSC_VER >= 1900
++
++#ifndef _MSC_VER
++_CRTIMP _invalid_parameter_handler __cdecl
++_set_thread_local_invalid_parameter_handler (_invalid_parameter_handler);
++_CRTIMP _invalid_parameter_handler __cdecl
++_get_thread_local_invalid_parameter_handler (void);
++#endif
++
++static volatile LONG handler_calls, handler_expected, handler_local, handler_stop;
++static HANDLE handler_thread;
++static _invalid_parameter_handler handler_before;
++
++static void process_handler (const wchar_t *expression, const wchar_t *function,
++                             const wchar_t *file, unsigned int line, uintptr_t reserved)
++{
++  InterlockedIncrement (&handler_calls);
++}
++
++static void thread_handler (const wchar_t *expression, const wchar_t *function,
++                            const wchar_t *file, unsigned int line, uintptr_t reserved)
++{
++  InterlockedIncrement (&handler_local);
++}
++
++static DWORD WINAPI handler_loop (LPVOID param)
++{
++  while (!handler_stop)
++    {
++      _get_osfhandle (-1);
++      handler_expected++;
++    }
++  return 0;
++}
++
++static int handlers_start (void)
++{
++  handler_before = _set_invalid_parameter_handler (process_handler);
++  _set_thread_local_invalid_parameter_handler (thread_handler);
++  handler_thread = CreateThread (NULL, 0, handler_loop, NULL, 0, NULL);
++  while (handler_thread != NULL && handler_expected == 0) Sleep (1);
++  return handler_thread != NULL;
++}
++
++/* 1: the process, 2: this thread, 4: what the other thread saw, 8: calls here */
++static int handlers_stop (void)
++{
++  int changed = 0;
++  handler_stop = 1;
++  WaitForSingleObject (handler_thread, INFINITE);
++  CloseHandle (handler_thread);
++  if (handler_calls != handler_expected) changed |= 4;
++  if (handler_local != 0) changed |= 8;
++  if (_set_thread_local_invalid_parameter_handler (NULL) != thread_handler) changed |= 2;
++  if (_set_invalid_parameter_handler (handler_before) != process_handler) changed |= 1;
++  return changed;
++}
++
++#else
++
++static int handlers_start (void) { return 0; }
++static int handlers_stop (void) { return 0; }
++
++#endif
 +
 +c-declare-end
 +)
@@ -1978,6 +2042,19 @@ index 00000000..9b41e382
 +
 +      (check "invalid file descriptor" (fixnum? (open-device 1234 in)))
 +      (check "negative file descriptor" (fixnum? (open-device -1 in)))
++
++      (if ((c-lambda () bool "handlers_start"))
++          (call-with-pipe
++           (lambda (r w)
++             ;; the pipe was opened with valid file descriptors
++             (println "invalid parameter handlers")
++             (let loop ((i 0) (ok? #t))
++               (if (< i 100000)
++                   (loop (+ i 1) (and (fixnum? (open-device 1234 in)) ok?))
++                   (check "handlers: invalid file descriptors" ok?)))
++             (check "handlers: unchanged" (= 0 ((c-lambda () int "handlers_stop"))))
++             (close-port r)
++             (close-port w))))
 +
 +      (println "console")
 +

@@ -67,6 +67,31 @@ jobs:
           path: logs
           retention-days: 14
 
+  # What the older library does, and that the test of the handlers finds the old code.
+  handler:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: git make diffutils mingw-w64-x86_64-gcc
+          pacboy: gcc:p
+      - run: |
+          PATH=/mingw64/bin:$PATH gcc -o msvcrt.exe msvcrt.c && ./msvcrt.exe; echo "status $?"
+          gcc -o ucrt.exe msvcrt.c && ./ucrt.exe; echo "status $?"
+      - run: |
+          sed -i 's/^m="make/sed -i "s,define ___SET_INVALID_PARAMETER_HANDLER _set_thread_local,define ___SET_INVALID_PARAMETER_HANDLER _set," lib\/os_io.c; grep -n "define ___SET_INVALID" lib\/os_io.c\n&/' run.sh
+          UNDEF_CLOCK=1 ./run.sh fork all $CI_OPTS || true
+          grep -h "FAILED\|passed\|failures" logs/raw*.log || tail -5 logs/raw1.log
+          grep -q "FAILED: handlers: unchanged" logs/raw*.log
+
   msvc:
     name: Microsoft's compiler, ${{ matrix.where }}, ${{ matrix.tree }}
     runs-on: windows-2025
