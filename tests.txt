@@ -1,7 +1,0 @@
-std/os/signal-00-signalfd-test
-std/os/signal-01-signal-handler-test
-std/os/signal-handler-initialization-test
-std/os/signal-test
-std/os/process-windows-test
-std/os/descriptor-test
-std/os/shared-memory-test
