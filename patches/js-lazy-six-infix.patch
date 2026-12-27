@@ -1,4 +1,4 @@
-From 5df4f561f02c114a1a228a6c170137ace1514286 Mon Sep 17 00:00:00 2001
+From cb9e07c84ab30e30a19c2bba28317a47bfe50ff2 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 20:06:00 -0700
 Subject: [PATCH] js: define six.infix on its first use
@@ -13,7 +13,7 @@ an expansion is the same as before.
  1 file changed, 12 insertions(+), 1 deletion(-)
 
 diff --git a/src/gerbil/js/init.ss b/src/gerbil/js/init.ss
-index 360e57ff8..9fb844268 100644
+index 360e57ff8..1d7d493ab 100644
 --- a/src/gerbil/js/init.ss
 +++ b/src/gerbil/js/init.ss
 @@ -47,7 +47,7 @@ package: gerbil/js
@@ -36,7 +36,7 @@ index 360e57ff8..9fb844268 100644
 +           (let (ctx (current-expander-context))
 +             (lambda (stx)
 +               (parameterize ((current-expander-context ctx)
-+                              (gx#current-expander-marks []))
++                              (gx#current-expander-marks '()))
 +                 (gerbil/js/init#load-six-infix!)
 +                 (gx#core-apply-expander (syntax-local-value 'six.infix) stx)))))))
 +

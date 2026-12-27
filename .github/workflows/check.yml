@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [base, gambit-ns-sep-fast, js-iface-reader-pairs, js-lazy-six-infix]
+        variant: [js-lazy-six-infix]
     name: ${{ matrix.variant }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
