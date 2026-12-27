@@ -25,19 +25,20 @@ grep -A6 '\(c_intf\|os_shell\|os_files\)\.c.*\(warning\|error\)' "$logs"/core.lo
 # The C files in the repository are older than the Scheme files.
 rm -rf boot gsc-boot
 build bootstrap $m bootstrap; build bootclean $m bootclean; build core2 $m core
-cp ../probe.scm ../ctypes.scm tests/; cd tests
+cp ../probe.scm ../ctypes.scm ../strict.scm tests/; cd tests
 o=-:~~bin=../bin,~~lib=../lib,~~include=../include,debug-settings=-,io-settings=lu
 command -v timeout > /dev/null || timeout() { shift; "$@"; } # macOS
 if command -v taskkill > /dev/null; then ${CC_LONE:-gcc} $([ -n "${CC_LONE:-}" ] && echo -Fe:lone.exe || echo -o lone.exe) ../../lone.c > "$logs/lone.log" 2>&1; cat "$logs/lone.log"; fi
 timeout 100 ../gsi/gsi $o -f probe.scm > "$logs/probe.txt" 2>&1; echo "status $?" >> "$logs/probe.txt"
+strict=0; if [ -f lone.exe ]; then timeout 200 ../gsi/gsi $o -f strict.scm > "$logs/strict.txt" 2>&1; strict=$?; echo "status $strict" >> "$logs/strict.txt"; fi
 timeout 200 ../gsc/gsc $o -o ctypes.o1 ctypes.scm > "$logs/ctypes.txt" 2>&1; timeout 60 ../gsi/gsi $o ctypes.o1 >> "$logs/ctypes.txt" 2>&1
 timeout 60 ../gsi/gsi $o -f unit-tests/12-os/unicode_above_bmp.scm > "$logs/new-test.txt" 2>&1; echo "status $?" >> "$logs/new-test.txt"
-rm -f probe.scm ctypes.scm ctypes.o1 child.scm lone.exe lone.obj; cd ..
+rm -f strict.scm strict-child.scm probe.scm ctypes.scm ctypes.o1 child.scm lone.exe lone.obj; cd ..
 for t1 in test1 test2 test3 test4 test5 test6 test7 test8 test9 test10 ut test-inline-primitives test-process-devices; do
   grep -q "^$t1:" tests/makefile || continue
   if timeout 1200 make -C tests $t1 > "$logs/$t1.log" 2>&1; then echo "$t1 ok"; else echo "$t1 FAILED"; fi
 done > "$logs/results.txt" 2>&1
 set +x
-for f in probe ctypes new-test results; do echo "=== $f"; cut -c1-400 "$logs/$f.txt"; done
+for f in probe strict ctypes new-test results; do [ -f "$logs/$f.txt" ] && echo "=== $f"; cut -c1-400 "$logs/$f.txt"; done
 echo "=== ut"; tr '\r' '\n' < "$logs/ut.log" | grep -a 'FAILED\|PASSED\|\*\*\*' | tail -40 | cut -c1-300
-true
+[ $tree = base ] || [ $strict = 0 ] # the strict lists have to work

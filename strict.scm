@@ -1,0 +1,55 @@
+;; A name or a variable with a surrogate without its pair is an error of the whole list. The valid
+;; names beside it can be used one by one, and none of them stands for another.
+(define failed 0)
+(define (check name expected thunk)
+  (let ((r (call-with-current-continuation
+            (lambda (k) (with-exception-handler
+                         (lambda (e) (k (if (os-exception? e) 'os-exception (list 'other e)))) thunk)))))
+    (if (not (equal? r expected)) (set! failed (+ failed 1)))
+    (write (list (if (equal? r expected) 'ok 'FAILED) name r)) (newline)))
+(define (exe . args)
+  (let* ((port (open-process (list path: "./lone.exe" arguments: args stderr-redirection: #t)))
+         (r (read-line port #f)))
+    (close-port port)
+    (if (= 0 (process-status port)) (if (eof-object? r) "" r) (list 'status (process-status port) r))))
+(define (name . codes) (string-append "l" (list->string (map integer->char codes)) "e"))
+(define valid (list (cons "a" "a") (cons (name #xfffd) "r") (cons (name #x1f600) "p")))
+(define (path n) (string-append "names/" n))
+(define (codes s) (map char->integer (string->list s)))
+(define (try-valid)
+  (for-each (lambda (v) (check (list 'read (codes (car v))) (cdr v) (lambda () (read-file-string (path (car v)))))) valid))
+(define (try kinds)
+  (check (cons 'make kinds) "" (lambda () (apply exe "n" kinds)))
+  (check (cons 'list kinds) 'os-exception (lambda () (directory-files "names")))
+  (check (cons 'list-with-hidden kinds) 'os-exception
+         (lambda () (directory-files '(path: "names" ignore-hidden: #f))))
+  (check (cons 'port kinds) 'os-exception
+         (lambda () (let ((p (open-directory "names"))) (let loop () (if (eof-object? (read p)) 'end (loop)))))))
+;; only valid names: they are listed, and each is its own file
+(check 'make "" (lambda () (exe "n" "a" "r" "p")))
+(check 'list-valid (list-sort string<? (map car valid))
+       (lambda () (list-sort string<? (directory-files "names"))))
+(try-valid)
+(check 'remove "" (lambda () (exe "r" "a" "r" "p")))
+(for-each
+ (lambda (kinds)
+   (try kinds) (try-valid)
+   ;; renaming and deleting the U+FFFD file leaves the malformed one, so the list is still an error
+   (check 'rename #t (lambda () (rename-file (path (name #xfffd)) (path "b")) #t))
+   (check 'contents "r" (lambda () (read-file-string (path "b"))))
+   (check 'delete #t (lambda () (delete-file (path "b")) #t))
+   (check 'still 'os-exception (lambda () (directory-files "names")))
+   (check 'remove "" (lambda () (apply exe "r" kinds))))
+ '(("a" "h" "r" "p") ("a" "l" "r" "p") ("a" "h" "l" "r" "p")))
+(write-file-string "strict-child.scm" "#! gsi
+(define (try thunk) (call-with-current-continuation (lambda (k)
+  (with-exception-handler (lambda (e) (k (if (os-exception? e) 'os-exception 'other))) thunk))))
+(write (list (try (lambda () (list? (get-environment-variables)))) (getenv \"VALID\" #f)
+             (try (lambda () (map char->integer (string->list (getenv \"LONE\" #f)))))))
+(exit 0)")
+(check 'environment-high "(os-exception \"yes\" os-exception)" (lambda () (exe "E" "d83d")))
+(check 'environment-low "(os-exception \"yes\" os-exception)" (lambda () (exe "E" "de00")))
+(check 'environment-valid "(#t \"yes\" (108 65533 101))" (lambda () (exe "E" "fffd")))
+(delete-file "strict-child.scm")
+(display (if (= failed 0) "strict: all passed\n" "strict: FAILED\n"))
+(exit (if (= failed 0) 0 1))
