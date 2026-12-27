@@ -1,0 +1,29 @@
+# The files, pipes and devices of Gerbil's std on Windows. The changes are for
+# https://git.cons.io/mighty-gerbils/gerbil; GitHub only runs the build and the tests.
+name: windows-std-files
+
+on:
+  push:
+    branches:
+      - windows/std-files
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: msys2 {0}
+
+jobs:
+  c:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          pacboy: gcc:p
+      - run: cd ctest && gcc -Wall -Wno-format-security -I. -o test.exe test.c -lws2_32 && ./test.exe
+        timeout-minutes: 3
