@@ -1,0 +1,43 @@
+# gpress (gerbil-press, a documentation server in one executable) as a static executable on
+# musl: Gerbil at a ref of git.cons.io/mighty-gerbils/gerbil built in alpine, then gpress from
+# gpress.tar.gz (its source at a commit, with its app prebuilt), its tests, and a check that
+# the executable runs in a bare alpine and a bare ubuntu. The executable is an artifact.
+#   gh workflow run gpress-static.yml -R mighty-gerbils/homebrew-gerbil --ref check/gpress-static -f ref=<ref>
+name: gpress-static
+on:
+  push:
+    branches: ["check/gpress-static"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "branch, tag or commit of git.cons.io/mighty-gerbils/gerbil"
+        default: v0.19.1-doc
+        required: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+env:
+  REF: ${{ inputs.ref || 'v0.19.1-doc' }}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gerbil and gpress in alpine
+        run: docker run --rm -v "$PWD:/w" docker.io/library/alpine:3.23 sh /w/.github/gpress-static.sh "$REF"
+      - name: The executable alone, in bare alpine and ubuntu
+        run: |
+          for image in docker.io/library/alpine:3.23 docker.io/library/ubuntu:24.04; do
+            sudo sh -c "docker run --rm -v '$PWD/out:/o:ro' $image /o/gpress > out/bare-${image##*/}.log 2>&1 || true"
+            grep '^usage: gpress' "out/bare-${image##*/}.log"
+          done
+          cat out/times.txt out/binary.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpress-static-${{ github.run_id }}
+          path: out
+          retention-days: 30
