@@ -1,1 +1,5 @@
-std/log/rotate-test.ss
+std/os/process-windows-test.ss
+std/os/process-signal-test.ss
+std/os/signal-test.ss
+std/misc/process-test.ss
+std/io/file-test.ss

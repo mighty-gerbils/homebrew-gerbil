@@ -25,7 +25,7 @@ jobs:
         with:
           msystem: UCRT64
           pacboy: gcc:p
-      - run: cd ctest && mv fcntl.h fcntl.h.inc && gcc -Wall -Wno-format-security -I. -o test.exe test.c -lws2_32 && ./test.exe
+      - run: cd ctest && gcc -Wall -Wno-unused -I. -o test.exe test.c -lws2_32 && ./test.exe
         timeout-minutes: 3
 
   gerbil:
@@ -45,15 +45,15 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: files.tgz
-          key: files-${{ github.run_id }}
-          restore-keys: files-
+          key: process-${{ github.run_id }}
+          restore-keys: process-
       - if: steps.built.outputs.cache-matched-key != ''
         run: tar -C gerbil -xzf files.tgz && rm files.tgz
       - if: steps.built.outputs.cache-matched-key == ''
         uses: actions/download-artifact@v7
         with:
           name: core
-          run-id: 52057640514
+          run-id: 52145466662
           github-token: ${{ github.token }}
       - if: steps.built.outputs.cache-matched-key == ''
         run: tar -C gerbil -xzf core.tgz
@@ -65,10 +65,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: files.tgz
-          key: files-${{ github.run_id }}
-      - run: |
-          export PATH=$PWD/gerbil/build/bin:$PATH GERBIL_BUILD_PREFIX=$(cygpath -m $PWD/gerbil/build)
-          timeout 60 gxi.exe console.ss < /dev/null || true
+          key: process-${{ github.run_id }}
       - run: ./files-tests.sh 2>&1 | tee logs/tests.log
         timeout-minutes: 20
       - if: always()
