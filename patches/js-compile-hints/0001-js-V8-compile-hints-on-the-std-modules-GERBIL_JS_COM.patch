@@ -1,0 +1,90 @@
+From ee9ab61e3ed7453924893d8b9a9cb127c724b109 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 19:58:55 -0700
+Subject: [PATCH] js: V8 compile hints on the std modules;
+ GERBIL_JS_COMPILE_HINTS=all for the REPL
+
+A std module runs when it loads, so ask V8 to compile all its functions at
+once (//# allFunctionsCalledOnLoad) instead of lazily, one at a time. In the
+browser REPL, (import :std/format) takes about 12% less time.
+
+GERBIL_JS_COMPILE_HINTS=all at pnpm build puts the hint on the REPL's repl.js
+and core.js as well: that saves a bit more, but costs about 40 MB of heap at
+the prompt, so it is off by default.
+---
+ src/gerbil/js/README.md               | 4 ++++
+ src/gerbil/js/gerbil-scheme/build.mjs | 9 ++++++---
+ src/gerbil/js/gerbil-scheme/std.mjs   | 4 +++-
+ 3 files changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/src/gerbil/js/README.md b/src/gerbil/js/README.md
+index 6f2ad1b0a..d1a8a1235 100644
+--- a/src/gerbil/js/README.md
++++ b/src/gerbil/js/README.md
+@@ -27,6 +27,10 @@ BUILD_DIR="$OLDPWD/build-js" pnpm build
+ pnpm test
+ ```
+ 
++The modules of the standard library ask V8 to compile all their functions when they load
++(`//# allFunctionsCalledOnLoad`). `GERBIL_JS_COMPILE_HINTS=all` does that for the REPL's
++`repl.js` and `core.js` too: it starts faster but uses about 40 MB more memory.
++
+ ## Versions
+ 
+ `gerbil-scheme` has the version of Gerbil: `0.19.0` for v0.19, and `0.19.1` for v0.19.1.
+diff --git a/src/gerbil/js/gerbil-scheme/build.mjs b/src/gerbil/js/gerbil-scheme/build.mjs
+index 807f39fb9..007b6ed47 100644
+--- a/src/gerbil/js/gerbil-scheme/build.mjs
++++ b/src/gerbil/js/gerbil-scheme/build.mjs
+@@ -4,7 +4,7 @@ import fs from 'fs';
+ import path from 'path';
+ import { pathToFileURL } from 'url';
+ import { minify } from '../gambit/gambit-scheme/minify.mjs';
+-import { buildLibrary } from './std.mjs';
++import { buildLibrary, COMPILE_HINT } from './std.mjs';
+ 
+ if (!process.env.BUILD_DIR) throw new Error('set BUILD_DIR to the output directory of build.sh');
+ const build = path.resolve(process.env.BUILD_DIR);
+@@ -66,9 +66,12 @@ await buildLibrary(lib, dist);
+ // the repl uses these too, see ../library.js, but it has the expander in repl.js
+ const repl = path.join(build, 'repl');
+ if (fs.existsSync(repl)) {
++  // GERBIL_JS_COMPILE_HINTS=all: V8 compiles all of these at once too; a faster start, but
++  // ~40 MB more memory
++  const hint = process.env.GERBIL_JS_COMPILE_HINTS === 'all' ? COMPILE_HINT : '';
+   const program = fs.readFileSync(path.join(build, 'repl.js'), 'utf8');
+-  fs.writeFileSync(path.join(repl, 'repl.js'), await minify(program));
+-  fs.writeFileSync(path.join(repl, 'core.js'), await minify(toModules({
++  fs.writeFileSync(path.join(repl, 'repl.js'), hint + await minify(program));
++  fs.writeFileSync(path.join(repl, 'core.js'), hint + await minify(toModules({
+     files: readFiles(CORE_INTERFACES), code: readCode(['linked'], CORE)
+   })));
+   fs.copyFileSync(path.join(dist, 'compiler-modules.js'), path.join(repl, 'compiler.js'));
+diff --git a/src/gerbil/js/gerbil-scheme/std.mjs b/src/gerbil/js/gerbil-scheme/std.mjs
+index 8ee1ac96b..c94dc453b 100644
+--- a/src/gerbil/js/gerbil-scheme/std.mjs
++++ b/src/gerbil/js/gerbil-scheme/std.mjs
+@@ -9,6 +9,7 @@ import { minify } from '../gambit/gambit-scheme/minify.mjs';
+ import { phaseOf } from './src/modules.js';
+ 
+ const isTest = (id) => /-test$/.test(id);
++export const COMPILE_HINT = '//# allFunctionsCalledOnLoad\n';
+ 
+ // The phase of a compiled file, from its path (src/modules.js). Matching it with a pattern such
+ // as (?:~.*?)?(?:~(\d+))? doesn't work: the first part takes the ~1 and leaves the phase
+@@ -72,10 +73,11 @@ export async function buildLibrary(lib, dist) {
+     [...new Set([...text.matchAll(pattern)].map((match) => match[1]))]
+       .filter((id) => modules.has(id) || expander.has(id));
+ 
++  // A module runs when it is loaded, so V8 compiles all of its functions at once (compile hint)
+   const write = async (file, { statements, body }) => {
+     fs.mkdirSync(path.dirname(path.join(dist, file)), { recursive: true });
+     const code = /=> \{/.test(body) ? await minify(`export default ${body};`) : `export default ${body};\n`;
+-    fs.writeFileSync(path.join(dist, file), statements + code);
++    fs.writeFileSync(path.join(dist, file), COMPILE_HINT + statements + code);
+   };
+   const source = ({ imports, files, code }) => `{ imports: [${imports.join(', ')}],
+ files: {${files.map((file) => `\n${JSON.stringify(file)}: ${JSON.stringify(read(file))}`).join(',')}},
+-- 
+2.56.1
+

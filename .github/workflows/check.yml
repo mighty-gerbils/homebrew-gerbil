@@ -1,0 +1,114 @@
+# Start-up speed of the expander and the JavaScript REPL: v0.19.1-staging of
+# https://git.cons.io/mighty-gerbils/gerbil with the patches of each variant (none for base).
+#   js-compile-hints: V8 compile hints on the std modules (and GERBIL_JS_COMPILE_HINTS=all)
+#   expander-prelude-eq: an eq table for the prelude context of a module
+#   expander-lazy-type-props: that and a fast path for (%#ref id) properties
+# Each job builds Gerbil with target js, runs the tests, times imports in gxi, then makes
+# the doc site with the REPL, an artifact for timing the REPL in a browser.
+name: check expander-speed
+on:
+  push:
+    branches: ["check/expander-speed"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: 7c097183055c54a8f7f5f091ece4cc871c8115f8
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, js-compile-hints, expander-prelude-eq, expander-lazy-type-props]
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      SRC: ${{ github.workspace }}/gerbil
+      LOGS: ${{ github.workspace }}/logs
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: check }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 12.4.1 }
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
+          mkdir -p "$LOGS"
+          nproc; free -g
+      - name: Source
+        run: |
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
+          cd "$SRC"
+          git checkout -q "$COMMIT"
+          for p in "$GITHUB_WORKSPACE"/check/patches/${{ matrix.variant }}/*.patch; do
+            [ -f "$p" ] && git -c user.name=check -c user.email=check@localhost am -q "$p"
+          done
+          git log --oneline -3 | tee "$LOGS/source.txt"
+      - name: Build
+        working-directory: gerbil
+        run: |
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= --enable-targets=js > "$LOGS/configure.log" 2>&1
+          make -j"$(nproc)" > "$LOGS/make.log" 2>&1 || { tail -200 "$LOGS/make.log"; exit 1; }
+          tail -5 "$LOGS/make.log"
+      - name: Time imports in gxi
+        working-directory: gerbil
+        run: sh "$GITHUB_WORKSPACE/check/bench/gxi-imports.sh" 15 2>&1 | tee "$LOGS/gxi-imports.log"
+      - name: Gerbil tests
+        if: ${{ !cancelled() && matrix.variant != 'js-compile-hints' }}
+        working-directory: gerbil
+        run: |
+          ./build.sh test --parallel "$(nproc)" gerbil/test/... std/... lang/... tools/... > "$LOGS/test.log" 2>&1 \
+            || { grep -iE 'FAIL|ERROR' "$LOGS/test.log" | tail -80; exit 1; }
+          tail -20 "$LOGS/test.log"
+      - name: Gerbil in JavaScript (build.sh build-js)
+        if: ${{ !cancelled() }}
+        working-directory: gerbil
+        run: ./run.sh src/gerbil/js/build.sh "$SRC/build-js" > "$LOGS/build-js.log" 2>&1 || { tail -100 "$LOGS/build-js.log"; exit 1; }
+      - name: JavaScript packages (pnpm install, build, test)
+        if: ${{ !cancelled() }}
+        working-directory: gerbil/src/gerbil/js
+        run: |
+          pnpm install --no-frozen-lockfile > "$LOGS/pnpm-install.log" 2>&1
+          BUILD_DIR="$SRC/build-js" pnpm build 2>&1 | tee "$LOGS/pnpm-build.log"
+          pnpm test 2>&1 | tee "$LOGS/pnpm-test.log"
+      - name: Doc site (make doc)
+        if: ${{ !cancelled() }}
+        working-directory: gerbil
+        run: |
+          (cd doc/app && pnpm install --no-frozen-lockfile) > "$LOGS/doc-app-install.log" 2>&1
+          make doc > "$LOGS/make-doc.log" 2>&1 || { tail -100 "$LOGS/make-doc.log"; exit 1; }
+          test -f build/doc/repl/index.html
+          git log -1 --format='%H %s' > build/doc/BUILD-INFO.txt
+      - name: The REPL's repl.js and core.js with GERBIL_JS_COMPILE_HINTS=all
+        if: ${{ matrix.variant == 'js-compile-hints' }}
+        working-directory: gerbil/src/gerbil/js/gerbil-scheme
+        run: |
+          GERBIL_JS_COMPILE_HINTS=all BUILD_DIR="$SRC/build-js" node build.mjs
+          mkdir -p "$SRC/hints-all"
+          cp "$SRC/build-js/repl/repl.js" "$SRC/build-js/repl/core.js" "$SRC/hints-all/"
+          head -c 40 "$SRC/hints-all/repl.js"; echo
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: doc-site-${{ matrix.variant }}
+          path: gerbil/build/doc
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ matrix.variant == 'js-compile-hints' }}
+        with:
+          name: hints-all
+          path: gerbil/hints-all
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-${{ matrix.variant }}
+          path: logs
+          retention-days: 14
