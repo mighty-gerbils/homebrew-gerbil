@@ -1,4 +1,4 @@
-# The test without the fix, and then with it, on Linux.
+# The test without the fix, and then with it, on Linux and macOS.
 name: ssl-moving-buffer
 on:
   push:
@@ -7,16 +7,33 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     defaults:
       run:
         shell: bash -xeuo pipefail {0}
     steps:
       - uses: actions/checkout@v6
-      - run: |
+      - if: runner.os == 'Linux'
+        run: |
           sudo apt-get update
           sudo apt-get install -y libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+      - if: runner.os == 'macOS'
+        env: { HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1" }
+        run: |
+          brew install coreutils gcc openssl@3 pkg-config sqlite zlib
+          bin="$(brew --prefix gcc)/bin"
+          cc="$(ls -1 "$bin"/gcc-[0-9]* | sort -V | tail -n 1)"; cxx="$(ls -1 "$bin"/g++-[0-9]* | sort -V | tail -n 1)"
+          {
+            echo "CC=$cc"; echo "CXX=$cxx"; echo "GERBIL_GCC=$cc"
+            echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig"
+          } >> "$GITHUB_ENV"
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+      - run: |
           git config --global user.name build; git config --global user.email build@localhost
           mkdir gerbil; cd gerbil; git init -q
           git remote add origin https://git.cons.io/mighty-gerbils/gerbil.git
@@ -30,7 +47,7 @@ jobs:
       - run: |
           cd gerbil
           ./configure --prefix="$HOME/prefix" --enable-march= --version-string=v0.19.1-DEV
-          make -j4
+          make -j3
       - name: Without the fix, the new test has to fail
         run: |
           cd gerbil
@@ -40,7 +57,7 @@ jobs:
         run: |
           cd gerbil
           git apply ../fix.patch
-          GERBIL_BUILD_CORES=4 make stdlib > std.log 2>&1 || { tail -50 std.log; exit 1; }
+          GERBIL_BUILD_CORES=3 make stdlib > std.log 2>&1 || { tail -50 std.log; exit 1; }
           failed=0
           for t in $(cd src; ls std/net/ssl/*-test.ss std/net/ssl-test.ss std/net/http/*-test.ss std/net/smtp/*-test.ss 2>/dev/null); do
             if timeout 600 ./build.sh test "$t" > t.log 2>&1; then echo "ok $t"; else echo "FAILED $t"; tail -40 t.log; failed=1; fi
