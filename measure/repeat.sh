@@ -9,7 +9,7 @@ while [ $i -le "$n" ]; do
   s=$(date +%s)
   if ./build.sh test "$t" > "$log" 2>&1; then r=PASS; else r=FAIL; status=1; fi
   echo "$r $t run $i: $(( $(date +%s) - s ))s"
-  [ $r = FAIL ] && grep -E "^ERROR|^\*\*\* ERROR" "$log" | head -8
+  [ $r = FAIL ] && grep -E "^MODULE |^ERROR|^\*\*\* ERROR" "$log" | grep -B1 ERROR | head -12
   i=$((i+1))
 done
 exit $status

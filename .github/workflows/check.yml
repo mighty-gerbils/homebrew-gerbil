@@ -59,13 +59,13 @@ jobs:
           mkdir -p measure/bench-out && cp measure/bench.ss measure/bench-out/ && cd measure/bench-out
           "$HOME/gerbil/run.sh" gxc -O -exe -o bench bench.ss
           for i in 1 2 3; do ./bench; done 2>&1 | tee "$GITHUB_WORKSPACE/logs/bench.log"
-      - name: Repeat download-test
+      - name: Repeat std/ensemble
         if: ${{ !cancelled() }}
         run: |
           useradd -m tester
           chmod 755 "$HOME" && chown -R tester "$HOME/gerbil" && chmod 777 logs
-          runuser -u tester -- env LANG=C.UTF-8 LC_ALL=C.UTF-8 sh measure/repeat.sh "$HOME/gerbil" "$GITHUB_WORKSPACE/logs" 16 \
-            std/ensemble/svc/sys/logger/download-test.ss 2>&1 | tee logs/tests-summary.log; exit ${PIPESTATUS[0]}
+          runuser -u tester -- env LANG=C.UTF-8 LC_ALL=C.UTF-8 sh measure/repeat.sh "$HOME/gerbil" "$GITHUB_WORKSPACE/logs" 4 \
+            std/ensemble/... 2>&1 | tee logs/tests-summary.log; exit ${PIPESTATUS[0]}
       - name: Results
         if: ${{ !cancelled() }}
         run: |
