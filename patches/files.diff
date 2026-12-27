@@ -1,3 +1,25 @@
+diff --git a/doc/doc-index.ss b/doc/doc-index.ss
+index 59b311969..4ed35c0aa 100644
+--- a/doc/doc-index.ss
++++ b/doc/doc-index.ss
+@@ -33,7 +33,7 @@
+     (if (null? entries)
+       files
+       (let* ((name (car entries))
+-             (path (path-expand name directory)))
++             (path (string-append directory "/" name)))
+         (cond
+          ((or (member name skipped-directories) (member name skipped-files) (member path excluded-paths))
+           (loop (cdr entries) files))
+@@ -195,7 +195,7 @@
+                  (name (substring line 4 name-end))
+                  (link (token line (fx+ name-end 3)))
+                  (hash (string-index link #\#))
+-                 (file (path-expand (substring link 0 hash) "src/gerbil/core"))
++                 (file (string-append "src/gerbil/core/" (substring link 0 hash)))
+                  (finders (page file))
+                  (section ((cdr finders) (substring link (fx+ hash 1) (string-length link)))))
+             (if section
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
 index 2d5b60567..1af035234 100644
 --- a/src/std/build-spec.ss
@@ -22,7 +44,7 @@ index 2d5b60567..1af035234 100644
      (gxc: "os/exec" "-cc-options" "-D_GNU_SOURCE")
      "os/signal"
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
-index 38374d1ba..9eee50f53 100644
+index 38374d1ba..cf1e7b42c 100644
 --- a/src/std/build-windows.ss
 +++ b/src/std/build-windows.ss
 @@ -28,7 +28,8 @@
@@ -35,6 +57,31 @@ index 38374d1ba..9eee50f53 100644
      "log/rotate" "log/api" "log" "db/connpool" "db"
      "encoding/protobuf/google/protobuf/any" "encoding/protobuf/google/protobuf/descriptor"
      "encoding/protobuf/google/protobuf/duration" "encoding/protobuf/google/protobuf/empty"
+@@ -84,7 +85,8 @@
+     "text/markup/base/document" "text/markup/djot/ast" "text/markup/djot/attributes"
+     "text/markup/djot/inline" "text/markup/djot/block" "text/markup/djot/parse"
+     "text/markup/base/render" "text/markup/djot/api" "text/markup/djot" "text/markup/md/ast"
+-    "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md"
++    "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md/defs"
++    "text/markup/md"
+     "text/markup/txi/ast" "text/markup/txi/parse" "text/markup/txi" "net/s3/interface"
+     "net/s3/response" "text/markup/tal/reader" "text/markup/tal/compiler"
+     "text/markup/tal/runtime" "text/markup/tal"
+diff --git a/src/std/os/exec-test.ss b/src/std/os/exec-test.ss
+index f202c7928..d61ace8b8 100644
+--- a/src/std/os/exec-test.ss
++++ b/src/std/os/exec-test.ss
+@@ -8,7 +8,9 @@
+         :std/io/tempfile
+         ./exec
+         ./error)
+-(export exec-test)
++(cond-expand
++  (windows (export)) ; exec isn't there: see ./process-windows-test
++  (else (export exec-test)))
+ 
+ (def (exec-child (body : :t))
+   => :string
 diff --git a/src/std/os/exec.ss b/src/std/os/exec.ss
 index 8fc6cf108..32f1eaa5c 100644
 --- a/src/std/os/exec.ss
@@ -88,6 +135,19 @@ index ab85cc059..b405717fd 100644
 +   (def-C-lambda getppid () int "gerbil_getppid"))
 +  (else
 +   (def-C-lambda getppid () int)))
+diff --git a/src/std/os/process-signal-test.ss b/src/std/os/process-signal-test.ss
+index 4dd0235ff..0fb5f47c8 100644
+--- a/src/std/os/process-signal-test.ss
++++ b/src/std/os/process-signal-test.ss
+@@ -1,7 +1,7 @@
+ ;;; -*- Gerbil -*-
+ ;;; © Gerbil contributors
+ ;;; Ending a live child with the primitive that ./process stops its children with. On its own, as
+-;;; ./process isn't on Windows yet.
++;;; ./process doesn't use it on Windows.
+ (import :std/test)
+ (export process-signal-test)
+ 
 diff --git a/src/std/os/process-test.ss b/src/std/os/process-test.ss
 index 08b977d9c..3fb422c87 100644
 --- a/src/std/os/process-test.ss
@@ -105,10 +165,10 @@ index 08b977d9c..3fb422c87 100644
    => :string
 diff --git a/src/std/os/process-windows-test.ss b/src/std/os/process-windows-test.ss
 new file mode 100644
-index 000000000..a3cfba2a0
+index 000000000..50e2aa19b
 --- /dev/null
 +++ b/src/std/os/process-windows-test.ss
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,315 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; ./process on Windows. The children are Gerbil programs, as there is no /bin/sh.
@@ -119,6 +179,8 @@ index 000000000..a3cfba2a0
 +        :std/sync/threads
 +        :std/time/time
 +        ./error
++        ./exec
++        ./pid
 +        ./process
 +        ./pty
 +        ./signal
@@ -268,6 +330,12 @@ index 000000000..a3cfba2a0
 +           (check-exit child code (if (fxnegative? n) (fx+ n 4294967296) n))))
 +       [0 17 143 -5]))
 +
++    (test-case "getppid is this process"
++      (with-child (child (start-process! gxi
++                           (program '(import :std/os/pid) '(write [(getpid) (getppid)]))))
++        (check (call-with-input-string (process-output (child.stdout)) read)
++               => [(child.pid) (getpid)])))
++
 +    (test-case "what can't start"
 +      (check-exception (start-process! "C:/no/such/program" ["x"])
 +                       (lambda (e) (and (os-error? e) (fx= (OSError-errno e) ENOENT))))
@@ -327,11 +395,11 @@ index 000000000..a3cfba2a0
 +        (child.signal SIGINT)
 +        (check (read-line-from (child.stdout)) => "break")
 +        (check-exit child code 7))
-+      ;; without a handler it ends the program
++      ;; without a handler it ends the program; Gambit does that itself, with this exit code
 +      (with-child (child (start-process! gxi sleeper gxexec: #t))
 +        (check (read-line-from (child.stdout)) => "ready")
 +        (child.signal 21)
-+        (check-exit child signal SIGINT))
++        (check-exit child code 70))
 +      ;; and a process that isn't in a job of its own can't get it
 +      (with-child (child (start-process! gxi sleeper))
 +        (check-exception (child.signal SIGINT) os-error?)))
@@ -414,6 +482,7 @@ index 000000000..a3cfba2a0
 +    (test-case "what isn't there raises an error"
 +      (check-exception (open-pty) os-error?)
 +      (check-exception (kill -1 SIGTERM) os-error?)
++      (check-exception (execv gxi (program '(void))) os-error?)
 +      (check-exception (add-signal-handler! SIGCHLD void) ContractViolation?))))
 diff --git a/src/std/os/process-windows.h b/src/std/os/process-windows.h
 new file mode 100644
@@ -1472,6 +1541,21 @@ index 2e147a2d8..a1ce70ee1 100644
 +}
 +#endif
  #endif
+diff --git a/src/std/os/pty-test.ss b/src/std/os/pty-test.ss
+index cbd766005..65049c209 100644
+--- a/src/std/os/pty-test.ss
++++ b/src/std/os/pty-test.ss
+@@ -4,7 +4,9 @@
+         :std/error
+         ./device
+         ./pty)
+-(export pty-test)
++(cond-expand
++  (windows (export)) ; open-pty isn't there: see ./process-windows-test
++  (else (export pty-test)))
+ 
+ (def pty-test
+   (test-suite "POSIX terminals"
 diff --git a/src/std/os/pty.ss b/src/std/os/pty.ss
 index 1317b36ef..4c7e44dde 100644
 --- a/src/std/os/pty.ss
@@ -1797,6 +1881,91 @@ index ee37da334..1abe3a9de 100644
 +    (windows
 +     32)
      (else #f)))
+diff --git a/src/std/shell-test.ss b/src/std/shell-test.ss
+index 1fac2dcf0..38476c436 100644
+--- a/src/std/shell-test.ss
++++ b/src/std/shell-test.ss
+@@ -12,7 +12,9 @@
+         :std/shell
+         :std/string/stringer
+         :std/test)
+-(export shell-test)
++(cond-expand
++  (windows (export)) ; these cases need sh: see ./shell-windows-test
++  (else (export shell-test)))
+ 
+ (defstruct shell-label ((value :- :string)) final: #t)
+ (implement Stringer shell-label
+diff --git a/src/std/shell-windows-test.ss b/src/std/shell-windows-test.ss
+new file mode 100644
+index 000000000..e2c5be578
+--- /dev/null
++++ b/src/std/shell-windows-test.ss
+@@ -0,0 +1,64 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; ./shell on Windows, with programs of Windows and Gerbil: there is no sh.
++(import :std/io/tempfile
++        :std/misc/ports
++        :std/misc/process
++        :std/os/error
++        :std/shell
++        :std/test)
++(cond-expand
++  (windows (export shell-windows-test))
++  (else (export)))
++
++(def gxi (path-expand "~~bin/gxi.exe"))
++(def copy '(let loop () (let (char (read-char)) (unless (eof-object? char) (write-char char) (loop)))))
++(def complain '(begin (display "out") (force-output)
++                      (display "err" (current-error-port)) (force-output (current-error-port))))
++
++(def (call-with-path (path : :string) (thunk : :procedure))
++  => :t
++  (let (old (getenv "PATH" ""))
++    (unwind-protect!
++      (begin (setenv "PATH" path) (thunk))
++      (setenv "PATH" old))))
++
++(def shell-windows-test
++  (test-suite ":std/shell on Windows"
++    (test-case "arguments, a pipeline and its status"
++      (check ($ ,gxi -e "(write (list 1 \"a b\"))" :> read) => [1 "a b"])
++      (check ($ ,gxi -e "(display \"abc\")" :: ,gxi -e ,(object->string copy) :> read-line) => "abc")
++      (check ($! ,gxi -e "(exit 7)" :: ,gxi -e "(exit 9)") => 7)
++      (check ($! ,gxi -e "(exit 0)") => 0)
++      (check-exception ($ ,gxi -e "(exit 7)") process-error?))
++
++    (test-case "a lot of input and output"
++      (let (data (make-string 200000 #\x))
++        (check ($ ,gxi -e ,(object->string copy) :< (lambda (port) (display data port))
++                  :> read-all-as-string)
++               => data)))
++
++    (test-case "streams without a handler use the current ports"
++      (let ((out (open-output-string)) (err (open-output-string)))
++        (parameterize ((current-output-port out) (current-error-port err))
++          ($ ,gxi -e ,(object->string complain)))
++        (check (get-output-string out) => "out")
++        (check (get-output-string err) => "err")))
++
++    (test-case "PATH has ; between its entries, and names get an extension"
++      (check ($ cmd /d /c "echo hello" :> read-line) => "hello\r")
++      (check ($ cmd.exe /d /c "echo hello" :> read-line) => "hello\r")
++      (call-with-temporary-directory "shell path-"
++        (lambda (dir)
++          (write-file-string (path-expand "a script.cmd" dir) "@echo [%1]\r\n@exit /b 3\r\n")
++          (call-with-path (string-append "C:\\no such directory;;" dir)
++            (lambda ()
++              (check ($! "a script" "x y" :> (lambda (port) (check (read-line port) => "[\"x y\"]\r"))) => 3)
++              ;; an empty entry isn't the working directory
++              (parameterize ((current-directory dir))
++                (call-with-path ";C:\\no such directory;"
++                  (lambda ()
++                    (check-exception ($ "a script")
++                                     (lambda (e) (and (os-error? e) (eqv? (OSError-errno e) ENOENT)))))))))))
++      (check-exception ($! no-such-gerbil-program) os-error?)
++      (check-exception ($! "C:\\no\\such\\program") os-error?))))
 diff --git a/src/std/shell.ss b/src/std/shell.ss
 index c479b0cdf..b2b918107 100644
 --- a/src/std/shell.ss

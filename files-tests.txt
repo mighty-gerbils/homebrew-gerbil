@@ -3,3 +3,7 @@ std/os/process-signal-test.ss
 std/os/signal-test.ss
 std/misc/process-test.ss
 std/io/file-test.ss
+std/shell-windows-test.ss
+std/os/signal-handler-initialization-test.ss
+std/os/flock-test.ss
+std/os/pipe-test.ss
