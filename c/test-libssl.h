@@ -84,11 +84,40 @@ static void compare(const char *bundle)
  fclose(f); ERR_clear_error();
  printf("bundle: %d certificates, %d of them not in ROOT\n", in + out, out);
 }
+/* A client that closes right after its handshake: what the server gets */
+static void at_once(int delay)
+{
+ EVP_PKEY *key = EVP_EC_gen("P-256"); X509 *x = X509_new();
+ ASN1_INTEGER_set(X509_get_serialNumber(x), 1); X509_gmtime_adj(X509_getm_notBefore(x), 0); X509_gmtime_adj(X509_getm_notAfter(x), 3600);
+ X509_set_pubkey(x, key); X509_sign(x, key, EVP_sha256());
+ SSL_CTX *sc = SSL_CTX_new(TLS_server_method()), *cc = SSL_CTX_new(TLS_client_method());
+ SSL_CTX_use_certificate(sc, x); SSL_CTX_use_PrivateKey(sc, key);
+ for (int i = 0; i < 6; i++) {
+  struct sockaddr_in a = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) }; int len = sizeof a; u_long on = 1;
+  SOCKET l = socket(AF_INET, SOCK_STREAM, 0), c = socket(AF_INET, SOCK_STREAM, 0), s;
+  bind(l, (void *)&a, sizeof a); listen(l, 1); getsockname(l, (void *)&a, &len); connect(c, (void *)&a, sizeof a); s = accept(l, NULL, NULL);
+  ioctlsocket(c, FIONBIO, &on); ioctlsocket(s, FIONBIO, &on);
+  SSL *cs = SSL_new(cc), *ss = SSL_new(sc); SSL_set_fd(cs, (int)c); SSL_set_fd(ss, (int)s);
+  int r = 0; ___SCMOBJ q = 0;
+  for (int k = 0; k < 100 && r != 1; k++) { r = SSL_connect(cs); if (r != 1) { q = ffi_ssl_accept(ss, (___SCMOBJ)detail); Sleep(5); } }
+  if (i & 1) SSL_shutdown(cs);
+  closesocket(c); Sleep(delay);
+  ERR_clear_error(); WSASetLastError(0);
+  int e, w; r = SSL_accept(ss); w = WSAGetLastError(); e = SSL_get_error(ss, r);
+  printf("   at once%s, %d ms: accept %d error %d queue %lx winsock %d", i & 1 ? " with close_notify" : "", delay, r, e, ERR_peek_last_error(), w);
+  if (r != 1) { q = ffi_ssl_error(ss, r, (___SCMOBJ)detail); printf(" ours %d: %lld", q == ___FAL, (long long)detail->body.s64[2]); }
+  else { unsigned char b[8]; q = ffi_ssl_read(ss, (___SCMOBJ)u8(NULL, 8), 0, 8, (___SCMOBJ)detail); (void)b; printf(" read %lld: %lld %lld", (long long)q, (long long)detail->body.s64[1], (long long)detail->body.s64[2]); }
+  puts("");
+  SSL_free(cs); SSL_free(ss); closesocket(s); closesocket(l);
+ }
+ SSL_CTX_free(sc); SSL_CTX_free(cc); X509_free(x); EVP_PKEY_free(key); fflush(stdout);
+}
 int main(int argc, char **argv)
 {
  WSADATA w; int none = argc > 1 && !strcmp(argv[1], "none");
  WSAStartup(MAKEWORD(2, 2), &w);
  detail = u8(NULL, 24);
+ if (none) { at_once(0); at_once(100); }
  printf("default cert file: %s\n", X509_get_default_cert_file());
  SSL_CTX *ctx = ffi_client_ssl_ctx(TLS1_2_VERSION);
  run(none ? "default without a file" : "default with cert.pem", ctx, !none);

@@ -124,8 +124,16 @@ static ___SCMOBJ ffi_release_X509 (void *ptr)
 
 static ___SCMOBJ ffi_ssl_error(SSL *ssl, int r, ___SCMOBJ detail)
 {
+#ifdef _WIN32
+ int sys = WSAGetLastError();
+#endif
  int err = SSL_get_error(ssl, r);
  unsigned long last = ERR_peek_last_error();
+#ifdef _WIN32
+ /* OpenSSL can leave its queue empty; the flag is the one it has for system errors */
+ if (err == SSL_ERROR_SYSCALL && last == 0 && sys != 0)
+  last = ERR_SYSTEM_FLAG | (unsigned long) sys;
+#endif
  switch (err) {
   case SSL_ERROR_WANT_READ:
    return ___CHR(114);

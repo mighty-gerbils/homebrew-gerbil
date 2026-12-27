@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 22:27:52 -0700
+Date: Sat, 26 Dec 2026 22:41:20 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -21,34 +21,41 @@ Subject: [PATCH] The changes for Windows
  src/std/build-std.ss                          |   7 +-
  src/std/build-windows.ss                      | 106 ++++++
  src/std/crypto/kdf.md                         |   6 +-
- src/std/crypto/kdf.ss                         |  39 ++-
- src/std/crypto/libcrypto.ss                   | 179 +++++++---
+ src/std/crypto/kdf.ss                         |  39 +-
+ src/std/crypto/libcrypto.ss                   | 179 ++++++---
+ src/std/encoding/protobuf/protobuf-test.ss    |   3 +-
  src/std/interactive-test.ss                   |   4 +-
  src/std/io.md                                 |   4 +-
+ src/std/io/bio/api.ss                         |  13 +-
  src/std/io/socket/api.ss                      |  11 +-
  src/std/io/socket/socket-test.ss              |   5 +-
  src/std/io/tempfile.md                        |   3 +
  src/std/io/tempfile.ss                        |  10 +-
- src/std/make.ss                               | 124 +++++--
+ src/std/make.ss                               | 124 ++++--
  src/std/net/http/common/filename.ss           |  45 +++
+ src/std/net/http/http-test.ss                 |  13 +-
+ src/std/net/http/server.md                    |   8 +-
+ src/std/net/http/server/file-test.ss          |   8 +-
  src/std/net/http/server/handlers/directory.ss |   2 +
+ src/std/net/http/server/mux/dynamic-test.ss   |   8 +-
  src/std/net/http/server/mux/dynamic.ss        |   5 +-
+ src/std/net/http/server/proxy-tls-test.ss     |   7 +-
  src/std/net/ssl.md                            |   6 +
  src/std/net/ssl/authority-test.ss             |  16 +-
  src/std/net/ssl/authority.md                  |   2 +
- src/std/net/ssl/authority.ss                  | 139 +++++++-
+ src/std/net/ssl/authority.ss                  | 139 ++++++-
  src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
- src/std/net/ssl/libssl.ss                     |  36 +-
+ src/std/net/ssl/libssl.ss                     |  44 ++-
  src/std/net/ssl/mutual-tls-test.ss            |  18 +-
  src/std/os/device.md                          |   3 +
- src/std/os/device.ss                          | 139 ++++++++
+ src/std/os/device.ss                          | 139 +++++++
  src/std/os/error.md                           |   3 +
  src/std/os/error.ss                           | 130 +++++++
  src/std/os/fcntl.md                           |   4 +
- src/std/os/fcntl.ss                           | 118 ++++++-
+ src/std/os/fcntl.ss                           | 118 +++++-
  src/std/os/file.md                            |   8 +
- src/std/os/file.ss                            | 264 +++++++++++++-
+ src/std/os/file.ss                            | 264 ++++++++++++-
  src/std/os/flock.md                           |   4 +
  src/std/os/flock.ss                           |  50 ++-
  src/std/os/hostname.md                        |   2 +-
@@ -60,14 +67,14 @@ Subject: [PATCH] The changes for Windows
  src/std/os/shared-memory.md                   |   7 +-
  src/std/os/shared-memory.ss                   |  75 +++-
  src/std/os/sockaddr.ss                        |  25 +-
- src/std/os/socket.md                          |   5 +
+ src/std/os/socket.md                          |   6 +
  src/std/os/socket.ss                          |  36 +-
  src/std/os/sockopt.md                         |   6 +
  src/std/os/sockopt.ss                         |  33 +-
- src/std/os/winsock.h                          | 322 ++++++++++++++++++
+ src/std/os/winsock.h                          | 353 ++++++++++++++++++
  src/std/time/date.ss                          |  14 +-
  src/tools/build-spec.ss                       |   9 +-
- 63 files changed, 2245 insertions(+), 259 deletions(-)
+ 70 files changed, 2331 insertions(+), 273 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
@@ -1242,6 +1249,22 @@ index bf6a40297..f5c4c06ef 100644
   return job;
  }
  
+diff --git a/src/std/encoding/protobuf/protobuf-test.ss b/src/std/encoding/protobuf/protobuf-test.ss
+index 33437ed96..b700255f0 100644
+--- a/src/std/encoding/protobuf/protobuf-test.ss
++++ b/src/std/encoding/protobuf/protobuf-test.ss
+@@ -398,9 +398,10 @@
+           (def lib (path-expand "lib" dir))
+           (def (write-file! name text)
+             (call-with-output-file (path-expand name src) (cut display text <>)))
++          (def separator (cond-expand (windows ";") (else ":")))
+           ;; stderr goes into the result, so that a failed check shows it
+           (def (run! . args)
+-            (run-process ["env" (string-append "GERBIL_LOADPATH=" lib ":" (getenv "GERBIL_LOADPATH" ""))
++            (run-process ["env" (string-append "GERBIL_LOADPATH=" lib separator (getenv "GERBIL_LOADPATH" ""))
+                           args ...]
+                          stderr-redirection: #t check-status: #f))
+           (create-directory src)
 diff --git a/src/std/interactive-test.ss b/src/std/interactive-test.ss
 index 13e5ccc78..f3d1a6069 100644
 --- a/src/std/interactive-test.ss
@@ -1286,6 +1309,42 @@ index f6392b3be..155a8ad72 100644
  #### unix-connect
  
  ```scheme def
+diff --git a/src/std/io/bio/api.ss b/src/std/io/bio/api.ss
+index d97785302..0e952912b 100644
+--- a/src/std/io/bio/api.ss
++++ b/src/std/io/bio/api.ss
+@@ -63,12 +63,21 @@
+   (BufferedWriter
+    (make-memory-output-buffer buffer #f cached? 0)))
+ 
++;; The console of Windows has characters of 16 bits: bytes given to its port are taken as halves of characters.
++(cond-expand
++  ((and ,(compilation-target? C) windows)
++   (def (byte-port? port)
++     => :boolean
++     (and (binary-port? port) (not (tty? port)))))
++  (else
++   (defrule (byte-port? port) (binary-port? port))))
++
+ ;; Gambit disallows byte reads while decoded characters or a peeked EOF
+ ;; are pending. Keep reading such a port as text for the reader's lifetime
+ ;; so we don't mix a UTF-8 prefix with bytes in the port's original encoding.
+ (def (open-input-port-buffered-reader (port : :port) (buffer-or-size default-buffer-size))
+   => BufferedReader
+-  (if (and (binary-port? port) (zero? (input-port-characters-buffered port)))
++  (if (and (byte-port? port) (zero? (input-port-characters-buffered port)))
+     (BufferedReader (make-port-input-buffer port #f #f 0 0))
+     (open-string-port-buffered-reader port buffer-or-size)))
+ 
+@@ -77,7 +86,7 @@
+ ;; For binary ports, wraps directly via port-output-buffer.
+ (def (open-output-port-buffered-writer (port : :port) (buffer-or-size default-buffer-size))
+   => BufferedWriter
+-  (if (binary-port? port)
++  (if (byte-port? port)
+     (BufferedWriter (make-port-output-buffer port #f))
+     (open-string-port-buffered-writer port buffer-or-size)))
+ 
 diff --git a/src/std/io/socket/api.ss b/src/std/io/socket/api.ss
 index 667cf1e17..68678e882 100644
 --- a/src/std/io/socket/api.ss
@@ -1586,6 +1645,95 @@ index 000000000..aef2d0c29
 +   (def (servlet-file? (path : :string))
 +     => :boolean
 +     (equal? ".ss" (path-extension path)))))
+diff --git a/src/std/net/http/http-test.ss b/src/std/net/http/http-test.ss
+index edb97a7e2..10af4306f 100644
+--- a/src/std/net/http/http-test.ss
++++ b/src/std/net/http/http-test.ss
+@@ -16,6 +16,8 @@
+ (def assets-dir (path-expand "assets" log-dir))
+ (def test-file-path (path-expand "resource.txt" log-dir))
+ (def private-dir (path-expand "assets-private" log-dir))
++;; Gambit doesn't make links on Windows
++(def links? (cond-expand (windows #f) (else #t)))
+ 
+ ;; the same directory as path, relative to the current directory
+ (def (relative-path path)
+@@ -69,7 +71,8 @@
+              (path-expand "site/page.txt" private-dir)])
+   (call-with-output-file (path-expand "private.txt" private-dir)
+     (cut display "private" <>))
+-  (create-symbolic-link private-dir (path-expand "link" assets-dir))
++  (when links?
++    (create-symbolic-link private-dir (path-expand "link" assets-dir)))
+   (using (server (force server) : Server)
+     (server.start!)))
+ 
+@@ -194,15 +197,17 @@
+               "/home/../private.txt"])
+          (check (get* paths) => (map (lambda (path) [path 404]) paths)))
+        (let (expected
+-             '(("/assets/file.txt" "file")
++             `(("/assets/file.txt" "file")
+                ("/assets//file.txt" "file")
+                ("/assets/./file.txt" "file")
+                ("/assets/sub" "page")
+                ("/assets/sub/" "page")
+                ("/assets/~page.txt" "page")
+                ;; a link that the administrator made
+-               ("/assets/link/private.txt" "private")
+-               ("/assets/link" 403)
++               ,@(if links?
++                   '(("/assets/link/private.txt" "private")
++                     ("/assets/link" 403))
++                   [])
+                ("/relative/file.txt" "file")
+                ("/home/page.txt" "page")))
+          (check (get* (map car expected)) => expected))
+diff --git a/src/std/net/http/server.md b/src/std/net/http/server.md
+index ce3fe9481..361fd50e8 100644
+--- a/src/std/net/http/server.md
++++ b/src/std/net/http/server.md
+@@ -370,7 +370,9 @@ Match the path itself or the path followed by a slash and a suffix. For example,
+ 
+ Cache the original file in memory up to 32 KiB. Each request checks the
+ device, inode, size and modification time. Replacing a file with an older
+-release invalidates the cache too.
++release invalidates the cache too. On Windows there is no device and inode to
++check: a file replaced by one of the same size and the same modification time
++is served from the cache.
+ 
+ Like `new-file-handler`, this handler can serve a [precompressed
+ copy](server/handlers/file.md#precompressed-copies). It remembers which
+@@ -420,6 +422,10 @@ repeated slashes count as one. A path with a `..` component, or one that doesn't
+ name an existing file, gets a 404 response. Symbolic links are followed, also
+ when they lead out of the directory.
+ 
++On Windows a path with `\`, `:` or another character that no file name has, one
++with a component that ends in a dot or a space, and the name of a device such
++as `NUL` get a 404 response too: Windows would open another file for them.
++
+ #### new-directory-listing-handler
+ 
+ ```scheme def
+diff --git a/src/std/net/http/server/file-test.ss b/src/std/net/http/server/file-test.ss
+index afba7e377..db720eea5 100644
+--- a/src/std/net/http/server/file-test.ss
++++ b/src/std/net/http/server/file-test.ss
+@@ -202,8 +202,12 @@
+               ;; A rollback, then a different inode at the same time and size.
+               (replace-page! "release 1" 1700000000.25)
+               (check (page-text) => "release 1")
+-              (replace-page! "release 3" 1700000000.25)
+-              (check (page-text) => "release 3")
++              ;; Gambit gives no inode on Windows, where the size and the time decide.
++              (cond-expand
++                (windows (void))
++                (else
++                 (replace-page! "release 3" 1700000000.25)
++                 (check (page-text) => "release 3")))
+               ;; Rewrite in place, changing only the size.
+               (write-page! page "release 3.1" 1700000000.25)
+               (check (page-text) => "release 3.1")
 diff --git a/src/std/net/http/server/handlers/directory.ss b/src/std/net/http/server/handlers/directory.ss
 index 5d1a5f245..3f6937d36 100644
 --- a/src/std/net/http/server/handlers/directory.ss
@@ -1606,6 +1754,39 @@ index 5d1a5f245..3f6937d36 100644
                              (try (file-info target)
                                   (catch (e) #f)))))
              (if info
+diff --git a/src/std/net/http/server/mux/dynamic-test.ss b/src/std/net/http/server/mux/dynamic-test.ss
+index e0b2e6bde..d765cb4c6 100644
+--- a/src/std/net/http/server/mux/dynamic-test.ss
++++ b/src/std/net/http/server/mux/dynamic-test.ss
+@@ -16,6 +16,9 @@
+         ./dynamic)
+ (export dynamic-mux-test)
+ 
++;; no name on Windows has a colon
++(def colons? (cond-expand (windows #f) (else #t)))
++
+ (def servlet-source #<<GERBIL
+ (import :std/net/http/server :std/net/http/server/mux/dynamic)
+ (export handler-init! request-handler)
+@@ -114,7 +117,7 @@ GERBIL
+       (call-with-temporary-directory "dynamic-mux-"
+         (lambda (dir)
+           (create-directory* (path-expand "v1/docs" dir))
+-          (create-directory* (path-expand "v1/a:b" dir))
++          (when colons? (create-directory* (path-expand "v1/a:b" dir)))
+           (write-file-string (path-expand "index.html" dir) "root")
+           (write-file-string (path-expand "v1/index.html" dir) "v1")
+           (write-file-string (path-expand "v1/docs/index.html" dir) "docs")
+@@ -128,7 +131,8 @@ GERBIL
+                      => [301 "docs/?lang=en" ""])
+               (check (get (string-append url "/v1/docs?lang=fr&v=%2F") #f)
+                      => [301 "docs/?lang=fr&v=%2F" ""])
+-              (check (get (string-append url "/v1/a:b") #f) => [301 "./a:b/" ""])
++              (when colons?
++                (check (get (string-append url "/v1/a:b") #f) => [301 "./a:b/" ""]))
+               (check (get (string-append url "/v1") #t) => [200 #f "v1"])
+               (check (get (string-append url "/v1/docs") #t) => [200 #f "docs"])
+               (check (get (string-append url "/v1/") #f) => [200 #f "v1"])
 diff --git a/src/std/net/http/server/mux/dynamic.ss b/src/std/net/http/server/mux/dynamic.ss
 index faaa08f7d..1a659249a 100644
 --- a/src/std/net/http/server/mux/dynamic.ss
@@ -1632,6 +1813,33 @@ index faaa08f7d..1a659249a 100644
                        (file-cache-entry file-path expire now
                                          (find-servlet-handler self.servlets self.mx file-path self.cfg))
                        (file-cache-entry file-path expire now
+diff --git a/src/std/net/http/server/proxy-tls-test.ss b/src/std/net/http/server/proxy-tls-test.ss
+index 9c02e2dd5..e176d61e1 100644
+--- a/src/std/net/http/server/proxy-tls-test.ss
++++ b/src/std/net/http/server/proxy-tls-test.ss
+@@ -16,6 +16,9 @@
+         :std/time/timeout)
+ (export proxy-tls-test)
+ 
++;; the system error of a peer that is gone, as OpenSSL gives it: Winsock's own on Windows (WSAECONNRESET)
++(def connection-lost-code (cond-expand (windows 10054) (else EPIPE)))
++
+ (def upstream-address "inet4:127.0.0.1:20023")
+ (def proxy-address "inet4:127.0.0.1:20024")
+ 
+@@ -89,10 +92,10 @@
+     (test-case "a client that leaves in the middle of an answer is nothing to report"
+       (check (outcome-of-leaving) => 'quiet))
+     (test-case "a lost connection told from the other failures of TLS"
+-      (check (ssl-connection-lost? (tls-failure 5 (+ #x80000000 EPIPE))) => #t)
++      (check (ssl-connection-lost? (tls-failure 5 (+ #x80000000 connection-lost-code))) => #t)
+       ;; another error of the system, the protocol's, and errors that aren't TLS's
+       (check (ssl-connection-lost? (tls-failure 5 (+ #x80000000 9))) => #f)
+       (check (ssl-connection-lost? (tls-failure 5 0)) => #f)
+-      (check (ssl-connection-lost? (tls-failure 1 EPIPE)) => #f)
++      (check (ssl-connection-lost? (tls-failure 1 connection-lost-code)) => #f)
+       (check (ssl-connection-lost? (IOError "SSL error" irritants: [])) => #f)
+       (check (ssl-connection-lost? 'something) => #f))))
 diff --git a/src/std/net/ssl.md b/src/std/net/ssl.md
 index f53cdb7bb..34e66bc99 100644
 --- a/src/std/net/ssl.md
@@ -1979,7 +2187,7 @@ index e85c92a2c..5aa40677b 100644
  
  (defrule (raise-ssl-error where result)
 diff --git a/src/std/net/ssl/libssl.ss b/src/std/net/ssl/libssl.ss
-index 72b338092..11923dae8 100644
+index 72b338092..8bee5d857 100644
 --- a/src/std/net/ssl/libssl.ss
 +++ b/src/std/net/ssl/libssl.ss
 @@ -65,7 +65,17 @@
@@ -2001,7 +2209,24 @@ index 72b338092..11923dae8 100644
             "<openssl/ssl.h>"
             "<openssl/conf.h>"
             "<openssl/err.h>"
-@@ -215,7 +225,20 @@ static ___SCMOBJ ffi_ssl_set_host(SSL *ssl, char* hostname, ___SCMOBJ detail)
+@@ -114,8 +124,16 @@ static ___SCMOBJ ffi_release_X509 (void *ptr)
+ 
+ static ___SCMOBJ ffi_ssl_error(SSL *ssl, int r, ___SCMOBJ detail)
+ {
++#ifdef _WIN32
++ int sys = WSAGetLastError();
++#endif
+  int err = SSL_get_error(ssl, r);
+  unsigned long last = ERR_peek_last_error();
++#ifdef _WIN32
++ /* OpenSSL can leave its queue empty; the flag is the one it has for system errors */
++ if (err == SSL_ERROR_SYSCALL && last == 0 && sys != 0)
++  last = ERR_SYSTEM_FLAG | (unsigned long) sys;
++#endif
+  switch (err) {
+   case SSL_ERROR_WANT_READ:
+    return ___CHR(114);
+@@ -215,7 +233,20 @@ static ___SCMOBJ ffi_ssl_set_host(SSL *ssl, char* hostname, ___SCMOBJ detail)
  
  static ___SCMOBJ ffi_ssl_set_fd(SSL *ssl, int fd, ___SCMOBJ detail)
  {
@@ -2022,7 +2247,7 @@ index 72b338092..11923dae8 100644
   if (r > 0) {
    return ___FIX(r);
   }
-@@ -756,6 +779,11 @@ END-C
+@@ -756,6 +787,11 @@ END-C
    TLS1_2_VERSION
    TLS1_3_VERSION)
  
@@ -2034,7 +2259,7 @@ index 72b338092..11923dae8 100644
  (def-C-type/pointer SSL_METHOD)
  (def-C-type/pointer SSL_CTX release: "ffi_release_SSL_CTX")
  (def-C-type/pointer SSL     release: "ffi_release_SSL")
-@@ -795,7 +823,7 @@ END-C
+@@ -795,7 +831,7 @@ END-C
  
  (def-C-lambda make-client-ssl-context/v (int) SSL_CTX* "ffi_client_ssl_ctx")
  (def-C-lambda make-insecure-client-ssl-context () SSL_CTX* "ffi_insecure_ssl_ctx")
@@ -2043,7 +2268,7 @@ index 72b338092..11923dae8 100644
  (def-C-lambda ssl-context-add-server-name/c (SSL_CTX* char-string SSL_CTX*) int "ffi_ssl_ctx_add_server_name")
  (def-C-lambda ssl-context-dns-name-count/c (SSL_CTX*) int "ffi_ssl_ctx_dns_name_count")
  (def-C-lambda ssl-context-dns-name/c (SSL_CTX* int) UTF-8-string "ffi_ssl_ctx_dns_name")
-@@ -803,7 +831,7 @@ END-C
+@@ -803,7 +839,7 @@ END-C
  
  ;; Mutual TLS for clients and servers. Trust the root in caroot and the
  ;; authorities in ca-file and ca-path. Both peers must present certificates.
@@ -2052,7 +2277,7 @@ index 72b338092..11923dae8 100644
  
  ;; aliased from libcrypto
  (def-C-type/pointer EVP_PKEY release: "ffi_release_EVP_PKEY")
-@@ -813,7 +841,7 @@ END-C
+@@ -813,7 +849,7 @@ END-C
  (def-C-lambda X509_get_pubkey (X509*) EVP_PKEY*)
  (def-C-lambda X509_get_common_name (X509*) UTF-8-string "ffi_X509_get_common_name")
  (def-C-lambda X509_get_san_uris (X509*) char-string "ffi_X509_get_san_uris")
@@ -3370,15 +3595,16 @@ index 9203d2389..404ec54bc 100644
    => :fixnum
    "sizeof(((struct sockaddr_un *)0)->sun_path)")
 diff --git a/src/std/os/socket.md b/src/std/os/socket.md
-index 944a34dcd..9f6d5b781 100644
+index 944a34dcd..3ca4bee54 100644
 --- a/src/std/os/socket.md
 +++ b/src/std/os/socket.md
-@@ -27,6 +27,11 @@ within the buffer. A nonnegative count may be shorter than requested.
+@@ -27,6 +27,12 @@ within the buffer. A nonnegative count may be shorter than requested.
  A pending operation can return `-EAGAIN` or `-EWOULDBLOCK`. Wait for
  readiness before retrying. Other failures raise [OS errors](error.md).
  
 +On Windows the descriptor is one of the C library that owns a socket of Winsock.
-+Its errors become the same `errno` values as on other systems. Local sockets
++Its errors become the same `errno` values as on other systems. Connecting to
++`0.0.0.0` or `::` connects to the machine itself, as on Linux. Local sockets
 +(`AF_UNIX`) are only for streams there. An IPv6 socket is for IPv4 too, unless
 +`IPV6_V6ONLY` is set.
 +
@@ -3526,10 +3752,10 @@ index 4ec5c4c57..e412b138d 100644
     (def (__getsockopt fd level name value)
 diff --git a/src/std/os/winsock.h b/src/std/os/winsock.h
 new file mode 100644
-index 000000000..aa8108e5b
+index 000000000..373259b51
 --- /dev/null
 +++ b/src/std/os/winsock.h
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,353 @@
 +/* The calls of POSIX sockets, on Windows. A module includes this after (C-windows-errors) and
 +   (C-windows-devices).
 +
@@ -3669,6 +3895,15 @@ index 000000000..aa8108e5b
 +  return 0;
 +}
 +
++static ___GERBIL_UNUSED int gerbil_is_any (struct sockaddr *sa)
++{
++  if (sa->sa_family == AF_INET)
++    return ((struct sockaddr_in *)sa)->sin_addr.s_addr == htonl (INADDR_ANY);
++  if (sa->sa_family == AF_INET6)
++    return IN6_IS_ADDR_UNSPECIFIED (&((struct sockaddr_in6 *)sa)->sin6_addr);
++  return 0;
++}
++
 +static ___GERBIL_UNUSED int gerbil_path_exists (const char *path, int size)
 +{
 +  WCHAR wide[sizeof (((struct sockaddr_un *)0)->sun_path) + 1];
@@ -3681,6 +3916,17 @@ index 000000000..aa8108e5b
 +static ___GERBIL_UNUSED int gerbil_connect (int fd, struct sockaddr *sa, int len)
 +{
 +  SOCKET s = gerbil_fd_socket (fd);
++  struct sockaddr_storage local;
++  if (gerbil_is_any (sa) && len <= (int)sizeof (local))
++    {
++      /* connecting to 0.0.0.0 or :: is connecting to this machine on Unix, and an error here */
++      memcpy (&local, sa, len);
++      if (sa->sa_family == AF_INET)
++        ((struct sockaddr_in *)&local)->sin_addr.s_addr = htonl (INADDR_LOOPBACK);
++      else
++        ((struct sockaddr_in6 *)&local)->sin6_addr = in6addr_loopback;
++      sa = (struct sockaddr *)&local;
++    }
 +  if (gerbil_is_loopback (sa))
 +    {
 +      /* Windows tries a refused connection again for 2 seconds. This fails for UDP. */
@@ -3716,6 +3962,9 @@ index 000000000..aa8108e5b
 +/* Winsock reports a datagram that is larger than the buffer as an error, after filling it. */
 +static ___GERBIL_UNUSED int gerbil_recv_result (int r, int count)
 +{
++  /* the other end is gone: ECONNRESET on Unix */
++  if (r == SOCKET_ERROR && WSAGetLastError () == WSAECONNABORTED)
++    WSASetLastError (WSAECONNRESET);
 +  if (r == SOCKET_ERROR && WSAGetLastError () == WSAEMSGSIZE)
 +    return count;
 +  return gerbil_wsa_result (r);
@@ -3723,6 +3972,14 @@ index 000000000..aa8108e5b
 +
 +/* MSG_WAITALL is an error for a non-blocking socket; on other systems it does nothing there. */
 +#define GERBIL_RECV_FLAGS(flags) ((flags) & ~MSG_WAITALL)
++
++/* sending to an end that is gone: EPIPE on Unix, WSAECONNABORTED here */
++static ___GERBIL_UNUSED int gerbil_send_result (int r)
++{
++  if (r == SOCKET_ERROR && WSAGetLastError () == WSAECONNABORTED)
++    WSASetLastError (WSAESHUTDOWN);
++  return gerbil_wsa_result (r);
++}
 +
 +static ___GERBIL_UNUSED int gerbil_recv (int fd, void *buf, int count, int flags)
 +{
@@ -3841,7 +4098,7 @@ index 000000000..aa8108e5b
 +#define accept(fd, sa, len) gerbil_accept (fd, sa, len)
 +#define connect(fd, sa, len) gerbil_connect (fd, sa, len)
 +#define send(fd, buf, count, flags) \
-+  gerbil_wsa_result (send (gerbil_fd_socket (fd), (char *)(buf), count, flags))
++  gerbil_send_result (send (gerbil_fd_socket (fd), (char *)(buf), count, flags))
 +#define sendto(fd, buf, count, flags, sa, len) \
 +  gerbil_wsa_result (sendto (gerbil_fd_socket (fd), (char *)(buf), count, flags, sa, len))
 +#define recv(fd, buf, count, flags) gerbil_recv (fd, buf, count, flags)
