@@ -22,6 +22,11 @@ export GERBIL_BUILD_CORES=$(nproc)
 cd src
 time ./build.sh stdlib
 r=$?
+# only these tools: the others need more modules
+sed -i "s,(windows '(.*,(windows '(\"env\" \"gxrun\" \"gxpkg/lock\" \"gxpkg\" \"gxtags\"," tools/build-spec.ss
+sed -i '/^ *"gxhttpd\/opt" "gxhttpd\/config" "gxhttpd\/server" "gxhttpd"))$/s/.*/))/' tools/build-spec.ss
+grep -A4 windows tools/build-spec.ss
+[ $r = 0 ] && { time ./build.sh tools; r=$?; }
 cd ../build/lib
 missing=0
 for m in $(cat "$here/modules.txt"); do [ -e std/$m.ssi ] || { echo "NOT BUILT: $m"; missing=1; }; done

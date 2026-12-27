@@ -51,3 +51,30 @@ jobs:
           name: logs-ssl
           path: logs
           retention-days: 14
+  unix:
+    name: ubuntu, ${{ matrix.tree }}
+    if: contains(github.event.head_commit.message, 'linux')
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [changed, base]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=3" >> "$GITHUB_ENV"
+      - run: mkdir -p logs && ./fetch.sh ${{ matrix.tree }} 2>&1 | tee logs/fetch.log
+      - run: ./unix-build.sh 2>&1 | tee logs/build.log
+      - run: ./unix-tests.sh 2>&1 | tee logs/tests.log
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-unix-${{ matrix.tree }}
+          path: logs
+          retention-days: 14

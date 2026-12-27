@@ -6,7 +6,7 @@ here=$PWD
 mkdir -p logs/tests
 cd gerbil/src
 tests=$(ls gerbil/test/*-test.ss std/make-test.ss std/time/*-test.ss std/format/*-test.ss std/format-test.ss \
-  std/io/*-test.ss std/io/*/*-test.ss std/os/*-test.ss std/cli/*-test.ss tools/gxrun-test.ss tools/gxtest-test.ss 2>/dev/null)
+  std/io/*-test.ss std/io/*/*-test.ss std/os/*-test.ss std/cli/*-test.ss tools/gxrun-test.ss tools/gxtest-test.ss tools/gxpkg-test.ss tools/gxpkg/*-test.ss tools/gxtags-test.ss 2>/dev/null)
 make_tests=$(find std/make std/crypto std/net std/log std/db std/encoding/protobuf std/ensemble/ucan \
   std/ensemble/keystore -name '*-test.ss' 2>/dev/null)
 make_tests="$make_tests std/interactive-test.ss std/string/uuid-test.ss std/text/markup/djot-test.ss"

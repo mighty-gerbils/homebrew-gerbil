@@ -1,3 +1,10 @@
+std/os/link-test
+tools/gxpkg-test
+tools/gxpkg/install-test
+tools/gxpkg/resolve-test
+tools/gxpkg/lock-test
+tools/gxtags-test
+tools/gxrun-test
 std/os/private-test
 std/ensemble/keystore/persistent-test
 std/ensemble/keystore/memory-test

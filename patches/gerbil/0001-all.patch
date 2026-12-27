@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 10:54:25 -0700
+Date: Sun, 27 Dec 2026 11:06:40 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -19,7 +19,7 @@ Subject: [PATCH] The changes for Windows
  src/gerbil/runtime/util.ss                    |   8 +-
  src/gerbil/test/compiler-test.ss              |  76 +++-
  src/gerbil/test/gxc-test.ss                   |  34 +-
- src/std/build-spec.ss                         |  35 +-
+ src/std/build-spec.ss                         |  36 +-
  src/std/build-std.ss                          |   7 +-
  src/std/build-windows.ss                      | 107 ++++++
  src/std/crypto/kdf.md                         |   6 +-
@@ -39,7 +39,7 @@ Subject: [PATCH] The changes for Windows
  src/std/io/socket/api.ss                      |  11 +-
  src/std/io/socket/socket-test.ss              |   5 +-
  src/std/io/tempfile.md                        |   5 +
- src/std/io/tempfile.ss                        |  60 ++-
+ src/std/io/tempfile.ss                        |  69 +++-
  src/std/make-test.ss                          | 213 ++++++++---
  src/std/make.ss                               | 124 ++++--
  src/std/net/http/common/filename.ss           |  45 +++
@@ -58,7 +58,7 @@ Subject: [PATCH] The changes for Windows
  src/std/net/ssl/error.ss                      |  12 +-
  src/std/net/ssl/libssl.ss                     |  44 ++-
  src/std/net/ssl/mutual-tls-test.ss            |  18 +-
- src/std/os.md                                 |   1 +
+ src/std/os.md                                 |   2 +
  src/std/os/device.md                          |   3 +
  src/std/os/device.ss                          | 139 +++++++
  src/std/os/error.md                           |   3 +
@@ -71,11 +71,14 @@ Subject: [PATCH] The changes for Windows
  src/std/os/flock.ss                           |  50 ++-
  src/std/os/hostname.md                        |   2 +-
  src/std/os/hostname.ss                        |  34 +-
+ src/std/os/link-test.ss                       |  84 +++++
+ src/std/os/link.md                            |  69 ++++
+ src/std/os/link.ss                            | 299 +++++++++++++++
  src/std/os/pipe.md                            |   2 +
  src/std/os/pipe.ss                            |  13 +-
  src/std/os/private-test.ss                    | 129 +++++++
  src/std/os/private.md                         |  81 ++++
- src/std/os/private.ss                         | 323 ++++++++++++++++
+ src/std/os/private.ss                         | 324 ++++++++++++++++
  src/std/os/process-signal-test.ss             |  49 +++
  src/std/os/process.ss                         |   5 +-
  src/std/os/shared-memory.md                   |   7 +-
@@ -91,10 +94,18 @@ Subject: [PATCH] The changes for Windows
  src/std/text/markup/sink.ss                   |   2 +-
  src/std/time/date.ss                          |  14 +-
  src/tools/build-spec.ss                       |   9 +-
- 87 files changed, 3246 insertions(+), 368 deletions(-)
+ src/tools/gxpkg-test.ss                       |  18 +-
+ src/tools/gxpkg.md                            |   4 +
+ src/tools/gxpkg.ss                            |  47 ++-
+ src/tools/gxpkg/install-test.ss               |   4 +-
+ src/tools/gxpkg/resolve-test.ss               |   9 +-
+ 95 files changed, 3766 insertions(+), 394 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
+ create mode 100644 src/std/os/link-test.ss
+ create mode 100644 src/std/os/link.md
+ create mode 100644 src/std/os/link.ss
  create mode 100644 src/std/os/private-test.ss
  create mode 100644 src/std/os/private.md
  create mode 100644 src/std/os/private.ss
@@ -136,7 +147,7 @@ index a85574927..8f42af8df 100755
  case $(uname -sm) in
      "Linux x86_64") c_entries=auto ;;
 diff --git a/src/build.sh b/src/build.sh
-index 9b540adaf..39bee23ff 100755
+index 9b540adaf..f3b1c536c 100755
 --- a/src/build.sh
 +++ b/src/build.sh
 @@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
@@ -259,7 +270,7 @@ index 9b540adaf..39bee23ff 100755
    feedback_low "Building gerbil tools"
    (cd tools && gxi ./build.ss) || die
 +  if [ "${windows}" = t ]; then
-+    for tool in gxrun gxdoc gxprof gxhttpd; do
++    for tool in gxrun gxpkg gxtags gxdoc gxprof gxhttpd; do
 +      link_tool "${GERBIL_BUILD_PREFIX}/bin" "${tool}"
 +    done
 +    return
@@ -911,7 +922,7 @@ index bb137d6a4..b2093e1b8 100644
                (delete-file override)))
            (write-source! "use.ss" '((import :std/struct/queue) (export main) (def (main) (void))))
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 732ca45d6..7061f22a2 100644
+index 732ca45d6..92c1775da 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
 @@ -3,6 +3,12 @@
@@ -927,7 +938,7 @@ index 732ca45d6..7061f22a2 100644
  (def (build-spec . _)
    `(;; v0.19 stdlib
      (gxc: "build-config" (extra-inputs: ("build-features.ss")))
-@@ -57,20 +63,21 @@
+@@ -57,20 +63,22 @@
      "ffi"
      "ffi-test-support"
      "os/error"
@@ -937,6 +948,7 @@ index 732ca45d6..7061f22a2 100644
 -    "os/flock"
 +    (gxc: "os/device" ,@winsock-options ,@(include-gambit-sharp))
 +    "os/private"
++    "os/link"
 +    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE" ,@winsock-options)
 +    (gxc: "os/fcntl" ,@winsock-options)
 +    (gxc: "os/flock" ,@winsock-options)
@@ -957,7 +969,7 @@ index 732ca45d6..7061f22a2 100644
      (gxc: "os/memory-native" (extra-inputs: ("os/memory-native.h")))
      "os/memory"
      "os/pid"
-@@ -291,6 +298,12 @@
+@@ -291,6 +299,12 @@
                             (if (enable-shared?)
                               [(string-append "-L" (gerbil-libdir)) "-lgambit"]
                               []))))
@@ -970,7 +982,7 @@ index 732ca45d6..7061f22a2 100644
        (else
         `(gxc: "net/ssl/libssl"
  	      "-ld-options" ,(ldflags "libssl" "-lssl"))))
-@@ -302,7 +315,10 @@
+@@ -302,7 +316,10 @@
      (gxc: "net/ssl/authority"
            "-cc-options" ,(cppflags "libssl" "")
            "-ld-options" ,(append-options (ldflags "libssl" "-lssl")
@@ -982,7 +994,7 @@ index 732ca45d6..7061f22a2 100644
      "net/ssl/interface"
      "net/ssl/socket"
      "net/ssl/client"
-@@ -368,6 +384,7 @@
+@@ -368,6 +385,7 @@
  
      "net/uri"
      "net/url"
@@ -1010,7 +1022,7 @@ index 49f42ec01..14be73000 100644
 +    (apply make spec dependency-processes: #t args)))
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
 new file mode 100644
-index 000000000..27a7e428a
+index 000000000..6d8bd64de
 --- /dev/null
 +++ b/src/std/build-windows.ss
 @@ -0,0 +1,107 @@
@@ -1044,7 +1056,7 @@ index 000000000..27a7e428a
 +    "net/smtp/interface" "net/smtp/session" "net/smtp/client" "net/smtp/connection"
 +    "net/smtp/auth" "net/smtp/api" "net/smtp" "net/repl" "net/s3/client" "net/s3"
 +    "net/waf/operator" "net/waf/rule" "net/waf/url" "net/waf"
-+    "os/fcntl" "os/private" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
++    "os/fcntl" "os/private" "os/link" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
 +    "log/rotate" "log/api" "log" "db/connpool" "db"
 +    "encoding/protobuf/google/protobuf/any" "encoding/protobuf/google/protobuf/descriptor"
 +    "encoding/protobuf/google/protobuf/duration" "encoding/protobuf/google/protobuf/empty"
@@ -1888,10 +1900,20 @@ index b8930e401..e09982f0f 100644
  
  | Binding | Description |
 diff --git a/src/std/io/tempfile.ss b/src/std/io/tempfile.ss
-index 2c0d4b96a..aa6cbc49c 100644
+index 2c0d4b96a..fbfa4bd9d 100644
 --- a/src/std/io/tempfile.ss
 +++ b/src/std/io/tempfile.ss
-@@ -15,7 +15,15 @@
+@@ -7,6 +7,9 @@
+         :std/crypto/random
+         :std/encoding/base64
+         ./file)
++(cond-expand
++  (windows (import (only-in :std/os/link delete-tree)))
++  (else))
+ (export current-temporary-directory
+         make-temporary-file-name
+         clear-temporary-file!
+@@ -15,7 +18,15 @@
          call-with-temporary-directory)
  
  (def current-temporary-directory
@@ -1908,7 +1930,7 @@ index 2c0d4b96a..aa6cbc49c 100644
  
  (def {R} (call-with-temporary-file-name (prefix : :string)
                                          (proc   : (Fn (:string) R))
-@@ -48,12 +56,50 @@
+@@ -48,12 +59,50 @@
                                          (proc   : (Fn (:string) R))
                                          suffix: (suffix : :string := ""))
    => (:- R)
@@ -1965,6 +1987,19 @@ index 2c0d4b96a..aa6cbc49c 100644
  
  (def (make-temporary-file-name (prefix : :string)
                                 suffix: (suffix : :string := ""))
+@@ -64,7 +113,11 @@
+ (def (clear-temporary-file! (name : :string))
+   => :void
+   (when (file-exists? name)
+-    (delete-file-or-directory name #t)))
++    (cond-expand
++      ;; Gambit doesn't delete a read-only file there, such as an object of git, and it
++      ;; deletes what is behind a link to a directory
++      (windows (delete-tree name))
++      (else (delete-file-or-directory name #t)))))
+ 
+ (def (make-random-name (prefix : :string)
+                        suffix: (suffix : :string := ""))
 diff --git a/src/std/make-test.ss b/src/std/make-test.ss
 index d26c15efe..047674235 100644
 --- a/src/std/make-test.ss
@@ -3128,14 +3163,15 @@ index 1671972df..cf1923ff1 100644
        (listener.close)
        [client-outcome server-outcome])))
 diff --git a/src/std/os.md b/src/std/os.md
-index 79893f84f..2ec4d9583 100644
+index 79893f84f..62f5a39e2 100644
 --- a/src/std/os.md
 +++ b/src/std/os.md
-@@ -20,6 +20,7 @@ modules expose those operations individually.
+@@ -20,6 +20,8 @@ modules expose those operations individually.
  | [`:std/os/pty`](os/pty.md) | Allocate a pseudoterminal. |
  | [`:std/os/device`](os/device.md) | Read, write and close native devices. |
  | [`:std/os/file`](os/file.md) | Open, seek and synchronize files. |
 +| [`:std/os/private`](os/private.md) | Create and check files that only the user can access. |
++| [`:std/os/link`](os/link.md) | Link to directories, and delete a tree without following links. |
  | [`:std/os/fcntl`](os/fcntl.md) | Inspect or change descriptor flags. |
  | [`:std/os/flock`](os/flock.md) | Coordinate access with file locks. |
  | [`:std/os/memory`](os/memory.md) | Work with native memory. |
@@ -4092,6 +4128,476 @@ index b4dd8946e..ab4622d02 100644
  (C-declare #<<END-C
  __thread char hostname_buf[1024];
  static char* ffi_gethostname() {
+diff --git a/src/std/os/link-test.ss b/src/std/os/link-test.ss
+new file mode 100644
+index 000000000..0fe4aeada
+--- /dev/null
++++ b/src/std/os/link-test.ss
+@@ -0,0 +1,84 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Links to directories, and deleting a tree
++(import :std/test
++        :std/io/tempfile
++        :std/misc/process
++        :std/os/link)
++(export link-test)
++
++(def (write-file path)
++  (call-with-output-file path (cut display "x" <>)))
++
++(def (make-read-only path)
++  (cond-expand
++    (windows (run-process ["attrib" "+R" path]))
++    (else (run-process ["chmod" "a-w" path]))))
++
++(def link-test
++  (test-suite "links and trees"
++    (test-case "a link to a directory"
++      (call-with-temporary-directory "link-"
++        (lambda (root)
++          (def target (path-expand "Ζωή é" root))
++          (def path (path-expand "link to it" root))
++          (def file (path-expand "file" target))
++          (create-directory target)
++          (write-file file)
++          (create-directory-link target path)
++          (check (link? path) => #t)
++          (check (link? target) => #f)
++          (check (link? file) => #f)
++          (check (file-exists? (path-expand "file" path)) => #t)
++          (check-exception (create-directory-link target path) true)
++          (check-exception (delete-link target) true)
++          (check-exception (delete-link file) true)
++          (delete-link path)
++          (check-exception (link? path) true)
++          (check (file-exists? file) => #t))))
++
++    (test-case "only a directory can be the target"
++      (call-with-temporary-directory "link-"
++        (lambda (root)
++          (def file (path-expand "file" root))
++          (def path (path-expand "link" root))
++          (write-file file)
++          (check-exception (create-directory-link file path) true)
++          (check-exception (create-directory-link (path-expand "missing" root) path) true)
++          (check (file-exists? path) => #f))))
++
++    (test-case "a target that is deleted"
++      (call-with-temporary-directory "link-"
++        (lambda (root)
++          (def target (path-expand "target" root))
++          (def path (path-expand "link" root))
++          (create-directory target)
++          (create-directory-link target path)
++          (delete-tree target)
++          (check (link? path) => #t)
++          (delete-link path)
++          (check-exception (link? path) true))))
++
++    (test-case "delete a tree, and not what is behind its links"
++      (call-with-temporary-directory "link-"
++        (lambda (root)
++          (def tree (path-expand "tree" root))
++          (def outside (path-expand "outside" root))
++          (def deep (path-expand "b" (path-expand "a" tree)))
++          (create-directory outside)
++          (write-file (path-expand "file" outside))
++          (create-directory* deep)
++          (write-file (path-expand ".hidden" deep))
++          (write-file (path-expand "read-only" deep))
++          (make-read-only (path-expand "read-only" deep))
++          (create-directory-link outside (path-expand "link" deep))
++          (delete-tree tree)
++          (check (file-exists? tree) => #f)
++          (check (file-exists? (path-expand "file" outside)) => #t)
++          (create-directory-link outside tree)
++          (delete-tree tree)
++          (check-exception (link? tree) true)
++          (check (file-exists? (path-expand "file" outside)) => #t)
++          (delete-tree (path-expand "file" outside))
++          (check (file-exists? (path-expand "file" outside)) => #f)
++          (check-exception (delete-tree tree) true))))))
+diff --git a/src/std/os/link.md b/src/std/os/link.md
+new file mode 100644
+index 000000000..46bde96f8
+--- /dev/null
++++ b/src/std/os/link.md
+@@ -0,0 +1,69 @@
++# Links and trees
++
++Link to a directory, and delete a directory with all that is in it. These
++procedures work in the same way on Windows, where a symbolic link needs rights
++that most users don't have.
++
++```scheme
++(import :std/os/link)
++```
++
++A link to a directory is a symbolic link on most systems and a junction on
++Windows. A junction can only link to a directory of the same computer.
++Gambit's `file-info` doesn't see junctions, and `delete-file-or-directory`
++deletes what is behind them: use `link?` and `delete-tree` there.
++
++## Exports
++
++| Binding | Purpose |
++| --- | --- |
++| [`create-directory-link`](#create-directory-link) | Make a link to a directory. |
++| [`link?`](#link) | Check for a link. |
++| [`delete-link`](#delete-link) | Delete a link. |
++| [`delete-tree`](#delete-tree) | Delete a file or a directory with all that is in it. |
++
++See also [Native files](file.md) and [Private files and directories](private.md).
++
++## Reference
++
++### Procedures
++
++#### create-directory-link
++
++```scheme def
++(def (create-directory-link (target : :string) (path : :string))
++  => :void)
++```
++
++Make `path` a link to the directory `target`. The link has the absolute path of
++`target`. Raises an error if `path` exists, or if `target` isn't a directory.
++
++#### link?
++
++```scheme def
++(def (link? (path : :string))
++  => :boolean)
++```
++
++True if `path` is a link itself: a symbolic link, or a junction on Windows.
++Raises an error if there is nothing at `path`.
++
++#### delete-link
++
++```scheme def
++(def (delete-link (path : :string))
++  => :void)
++```
++
++Delete a link, and not what it links to. Raises an error if `path` isn't a link.
++
++#### delete-tree
++
++```scheme def
++(def (delete-tree (path : :string))
++  => :void)
++```
++
++Delete a file, or a directory with all that is in it. Links are deleted and not
++followed. On Windows this also deletes read-only files. It stops with an error at
++the first file that can't be deleted; what was deleted before stays deleted.
+diff --git a/src/std/os/link.ss b/src/std/os/link.ss
+new file mode 100644
+index 000000000..23b2e3f25
+--- /dev/null
++++ b/src/std/os/link.ss
+@@ -0,0 +1,299 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Links to directories, and deleting a tree without following them
++(import ./error)
++(export create-directory-link
++        link?
++        delete-link
++        delete-tree)
++
++(cond-expand
++  ((and ,(compilation-target? C) windows)
++   (import :std/ffi
++           (only-in ./private C-windows-private))
++
++   ;; Make path a link to a directory. On Windows it is a junction, which needs no rights,
++   ;; unlike a symbolic link. Raises an error if path exists or target isn't a directory.
++   (def (create-directory-link (target : :string) (path : :string))
++     => :void
++     (do-syscall (create-junction-syscall (path-expand target) (path-expand path)))
++     (void))
++
++   ;; Whether path is a symbolic link, or a junction, and not what it links to.
++   (def (link? (path : :string))
++     => :boolean
++     (fx= 1 (do-syscall (link-syscall (path-expand path)))))
++
++   ;; Delete a link, and not what it links to.
++   (def (delete-link (path : :string))
++     => :void
++     (do-syscall (delete-link-syscall (path-expand path)))
++     (void))
++
++   ;; Delete a file or a directory with all that is in it. Links are deleted and not followed.
++   (def (delete-tree (path : :string))
++     => :void
++     (do-syscall (delete-tree-syscall (path-expand path)))
++     (void))
++
++   (C-ffi-macrology)
++   (C-windows-errors)
++   (C-windows-private)
++   (C-declare #<<END-C
++#include <winioctl.h>
++#include <stddef.h>
++#include <string.h>
++
++/* The full path, which can then be longer than MAX_PATH. To free, or NULL with errno set. */
++static wchar_t *gerbil_long_path (const char *path)
++{
++  static const wchar_t prefix[] = L"\\\\?\\";
++  wchar_t *full = NULL, *wide = gerbil_wide_path (path);
++  DWORD n, start;
++  if (wide == NULL)
++    return NULL;
++  n = GetFullPathNameW (wide, 0, NULL, NULL);
++  if (n == 0)
++    errno = gerbil_errno (GetLastError ());
++  else if ((full = malloc ((n + 5) * sizeof (wchar_t))) != NULL)
++    {
++      n = GetFullPathNameW (wide, n, full + 4, NULL);
++      /* a path of a server, or with a prefix already, stays as it is */
++      start = (full[4] == L'\\' && full[5] == L'\\') ? 4 : 0;
++      if (start == 0)
++        memcpy (full, prefix, 4 * sizeof (wchar_t));
++      else
++        memmove (full, full + 4, (n + 1) * sizeof (wchar_t));
++      n = (DWORD)wcslen (full);
++      while (n > 7 && full[n - 1] == L'\\')
++        full[--n] = 0;
++    }
++  free (wide);
++  return full;
++}
++
++static int gerbil_is_link (const wchar_t *path, DWORD attributes)
++{
++  WIN32_FIND_DATAW data;
++  HANDLE h;
++  if (!(attributes & FILE_ATTRIBUTE_REPARSE_POINT))
++    return 0;
++  h = FindFirstFileW (path, &data);
++  if (h == INVALID_HANDLE_VALUE)
++    return 0;
++  FindClose (h);
++  return IsReparseTagNameSurrogate (data.dwReserved0) != 0;
++}
++
++static int gerbil_link (const char *path)
++{
++  int result;
++  DWORD attributes;
++  wchar_t *full = gerbil_long_path (path);
++  if (full == NULL)
++    return -errno;
++  attributes = GetFileAttributesW (full);
++  result = attributes == INVALID_FILE_ATTRIBUTES
++           ? -gerbil_errno (GetLastError ())
++           : gerbil_is_link (full, attributes);
++  free (full);
++  return result;
++}
++
++/* one file, empty directory or link */
++static int gerbil_delete_one (const wchar_t *path, DWORD attributes)
++{
++  if (attributes & FILE_ATTRIBUTE_READONLY)
++    SetFileAttributesW (path, attributes & ~FILE_ATTRIBUTE_READONLY);
++  return ___TRAP_WIN32 ((attributes & FILE_ATTRIBUTE_DIRECTORY)
++                        ? RemoveDirectoryW (path)
++                        : DeleteFileW (path));
++}
++
++static int gerbil_delete_link (const char *path)
++{
++  int result;
++  DWORD attributes;
++  wchar_t *full = gerbil_long_path (path);
++  if (full == NULL)
++    return -errno;
++  attributes = GetFileAttributesW (full);
++  if (attributes == INVALID_FILE_ATTRIBUTES)
++    result = -gerbil_errno (GetLastError ());
++  else if (!gerbil_is_link (full, attributes))
++    result = -EINVAL;
++  else
++    result = gerbil_delete_one (full, attributes);
++  free (full);
++  return result;
++}
++
++static int gerbil_delete_wide_tree (const wchar_t *path)
++{
++  int result = 0;
++  DWORD attributes = GetFileAttributesW (path);
++  if (attributes == INVALID_FILE_ATTRIBUTES)
++    return -gerbil_errno (GetLastError ());
++  if ((attributes & FILE_ATTRIBUTE_DIRECTORY) && !gerbil_is_link (path, attributes))
++    {
++      WIN32_FIND_DATAW data;
++      HANDLE h;
++      size_t n = wcslen (path);
++      wchar_t *child = malloc ((n + 2 + MAX_PATH) * sizeof (wchar_t));
++      if (child == NULL)
++        return -ENOMEM;
++      wcscpy (child, path);
++      wcscpy (child + n, L"\\*");
++      h = FindFirstFileW (child, &data);
++      if (h == INVALID_HANDLE_VALUE)
++        result = GetLastError () == ERROR_FILE_NOT_FOUND ? 0 : -gerbil_errno (GetLastError ());
++      else
++        {
++          do
++            if (wcscmp (data.cFileName, L".") != 0 && wcscmp (data.cFileName, L"..") != 0)
++              {
++                wcscpy (child + n + 1, data.cFileName);
++                result = gerbil_delete_wide_tree (child);
++              }
++          while (result == 0 && FindNextFileW (h, &data));
++          if (result == 0 && GetLastError () != ERROR_NO_MORE_FILES)
++            result = -gerbil_errno (GetLastError ());
++          FindClose (h);
++        }
++      free (child);
++    }
++  return result < 0 ? result : gerbil_delete_one (path, attributes);
++}
++
++static int gerbil_delete_tree (const char *path)
++{
++  int result;
++  wchar_t *full = gerbil_long_path (path);
++  if (full == NULL)
++    return -errno;
++  result = gerbil_delete_wide_tree (full);
++  free (full);
++  return result;
++}
++
++/* what the data of a junction is, from the documentation of FSCTL_SET_REPARSE_POINT */
++typedef struct
++{
++  DWORD tag;
++  WORD length, reserved;
++  WORD substitute_offset, substitute_length, print_offset, print_length;
++  wchar_t names[1];
++} gerbil_junction;
++
++static int gerbil_set_junction (const wchar_t *path, const wchar_t *target)
++{
++  /* the names are \??\C:\target and C:\target, each with a 0 */
++  size_t n = wcslen (target), size = offsetof (gerbil_junction, names) + (2 * n + 6) * sizeof (wchar_t);
++  gerbil_junction *junction;
++  HANDLE h;
++  DWORD written;
++  int result;
++  if (size > MAXIMUM_REPARSE_DATA_BUFFER_SIZE)
++    return -ENAMETOOLONG;
++  h = CreateFileW (path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
++                   FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++  if (h == INVALID_HANDLE_VALUE)
++    return -gerbil_errno (GetLastError ());
++  junction = calloc (1, size);
++  if (junction == NULL)
++    result = -ENOMEM;
++  else
++    {
++      junction->tag = IO_REPARSE_TAG_MOUNT_POINT;
++      junction->length = (WORD)(size - offsetof (gerbil_junction, substitute_offset));
++      junction->substitute_length = (WORD)((n + 4) * sizeof (wchar_t));
++      junction->print_offset = (WORD)((n + 5) * sizeof (wchar_t));
++      junction->print_length = (WORD)(n * sizeof (wchar_t));
++      wcscpy (junction->names, L"\\??\\");
++      wcscpy (junction->names + 4, target);
++      wcscpy (junction->names + n + 5, target);
++      result = ___TRAP_WIN32 (DeviceIoControl (h, FSCTL_SET_REPARSE_POINT, junction, (DWORD)size,
++                                               NULL, 0, &written, NULL));
++      free (junction);
++    }
++  CloseHandle (h);
++  return result;
++}
++
++static int gerbil_create_junction (const char *target, const char *path)
++{
++  int result;
++  DWORD attributes;
++  wchar_t *to = gerbil_long_path (target), *from;
++  if (to == NULL)
++    return -errno;
++  from = gerbil_long_path (path);
++  if (from == NULL)
++    {
++      result = -errno;
++      free (to);
++      return result;
++    }
++  attributes = GetFileAttributesW (to);
++  if (attributes == INVALID_FILE_ATTRIBUTES)
++    result = -gerbil_errno (GetLastError ());
++  else if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))
++    result = -ENOTDIR;
++  else if (wcsncmp (to, L"\\\\?\\", 4) != 0 || to[4] == 0 || to[5] != L':')
++    result = -EOPNOTSUPP; /* a junction is only for a local directory */
++  else if (!CreateDirectoryW (from, NULL))
++    result = -gerbil_errno (GetLastError ());
++  else
++    {
++      result = gerbil_set_junction (from, to + 4);
++      if (result < 0)
++        RemoveDirectoryW (from);
++    }
++  free (to);
++  free (from);
++  return result;
++}
++END-C
++)
++
++   (def-C-lambda (create-junction-syscall (target : nonnull-UTF-8-string) (path : nonnull-UTF-8-string))
++     => int
++     "gerbil_create_junction")
++   (def-C-lambda (link-syscall (path : nonnull-UTF-8-string))
++     => int
++     "gerbil_link")
++   (def-C-lambda (delete-link-syscall (path : nonnull-UTF-8-string))
++     => int
++     "gerbil_delete_link")
++   (def-C-lambda (delete-tree-syscall (path : nonnull-UTF-8-string))
++     => int
++     "gerbil_delete_tree"))
++  (else
++   (def (create-directory-link (target : :string) (path : :string))
++     => :void
++     (let (target (path-expand target))
++       (unless (eq? (file-type target) 'directory)
++         (raise-os-error create-directory-link ENOTDIR target path))
++       (create-symbolic-link target path)
++       (void)))
++
++   (def (link? (path : :string))
++     => :boolean
++     (eq? (file-info-type (file-info path #f)) 'symbolic-link))
++
++   (def (delete-link (path : :string))
++     => :void
++     (unless (link? path)
++       (raise-os-error delete-link EINVAL path))
++     (delete-file path)
++     (void))
++
++   (def (delete-tree (path : :string))
++     => :void
++     (cond
++      ((eq? (file-info-type (file-info path #f)) 'directory)
++       (for-each (lambda (name) (delete-tree (path-expand name path)))
++                 (directory-files [path: path ignore-hidden: 'dot-and-dot-dot]))
++       (delete-directory path))
++      (else (delete-file path)))
++     (void))))
 diff --git a/src/std/os/pipe.md b/src/std/os/pipe.md
 index 7959c697e..e950354e2 100644
 --- a/src/std/os/pipe.md
@@ -4374,10 +4880,10 @@ index 000000000..815cbe09b
 +exists. Links aren't followed.
 diff --git a/src/std/os/private.ss b/src/std/os/private.ss
 new file mode 100644
-index 000000000..e09708de6
+index 000000000..83732274d
 --- /dev/null
 +++ b/src/std/os/private.ss
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,324 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; Files and directories that only the user can access
@@ -4595,17 +5101,18 @@ index 000000000..e09708de6
 +/* the volume and the number of the file on it, in 24 bytes */
 +static int gerbil_file_identity (const char *path, void *identity)
 +{
-+  FILE_ID_INFO id;
++  /* FILE_ID_INFO and FileIdInfo, which are only in the headers for Windows 8 and newer */
++  struct { ULONGLONG volume; BYTE file[16]; } id;
 +  BY_HANDLE_FILE_INFORMATION info;
 +  int result = 0;
 +  HANDLE h = gerbil_open_path (path, FILE_READ_ATTRIBUTES);
 +  if (h == INVALID_HANDLE_VALUE)
 +    return -errno;
 +  memset (identity, 0, 24);
-+  if (GetFileInformationByHandleEx (h, FileIdInfo, &id, sizeof (id)))
++  if (GetFileInformationByHandleEx (h, (FILE_INFO_BY_HANDLE_CLASS)18, &id, sizeof (id)))
 +    {
-+      memcpy (identity, &id.VolumeSerialNumber, 8);
-+      memcpy ((char *)identity + 8, &id.FileId, 16);
++      memcpy (identity, &id.volume, 8);
++      memcpy ((char *)identity + 8, id.file, 16);
 +    }
 +  else if (GetFileInformationByHandle (h, &info)) /* a file system without them, such as FAT */
 +    {
@@ -5580,7 +6087,7 @@ index fa07e7cad..71a071a6c 100644
       (inexact->exact (floor (time->seconds (current-time)))))
  
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index d792886b1..11dff3f5e 100644
+index d792886b1..32b6fdda2 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
 @@ -1,6 +1,6 @@
@@ -5599,6 +6106,264 @@ index d792886b1..11dff3f5e 100644
 +(def tool-modules
 +  (cond-expand
 +    ;; the others need the processes of :std
-+    (windows '("env" "gxrun" "gxdoc" "gxprof"
++    (windows '("env" "gxrun" "gxpkg/lock" "gxpkg" "gxdoc" "gxtags" "gxprof"
 +               "gxhttpd/opt" "gxhttpd/config" "gxhttpd/server" "gxhttpd"))
 +    (else all-tool-modules)))
+diff --git a/src/tools/gxpkg-test.ss b/src/tools/gxpkg-test.ss
+index f80395d24..5921f5a2a 100644
+--- a/src/tools/gxpkg-test.ss
++++ b/src/tools/gxpkg-test.ss
+@@ -122,7 +122,23 @@
+       (check (valid-pkg-name? "github.com/user/repo") => #t)
+       (check (valid-pkg-name? "repo") => #t)
+       (for-each (lambda (name) (check (valid-pkg-name? name) => #f))
+-                ["" "." ".." "a/../.." "a//b" "a/./b" "/etc" "~/x" "a\\b" "a/"]))
++                ["" "." ".." "a/../.." "a//b" "a/./b" "/etc" "~/x" "a\\b" "a/"])
++      (cond-expand
++        (windows (check (valid-pkg-name? "C:/x") => #f)
++                 (check (valid-pkg-name? "C:x") => #f))
++        (else (void))))
++    (test-case "link and unlink leave the linked directory as it is"
++      (def source (test-path "linked-source"))
++      (create-directory* source)
++      (write-file-string (path-expand "gerbil.pkg" source) "(package: linked)")
++      (write-file-string (path-expand "build.ss" source) "(void)")
++      (pkg-link "example.org/user/linked" source)
++      (check (and (member "example.org/user/linked" (pkg-list)) #t) => #t)
++      (check (read-file-string (test-path "pkg/example.org/user/linked/gerbil.pkg")) => "(package: linked)")
++      (check (pkg-uninstall "example.org/user/linked" #t) => #f)
++      (pkg-unlink "example.org/user/linked" #t)
++      (check (file-exists? (test-path "pkg/example.org/user/linked")) => #f)
++      (check (read-file-string (path-expand "gerbil.pkg" source)) => "(package: linked)"))
+     (test-case "uninstall refuses a name outside the package root"
+       ;; "." was the package root itself: uninstall ran build.ss clean in the current
+       ;; directory, then rm -rf on every installed package
+diff --git a/src/tools/gxpkg.md b/src/tools/gxpkg.md
+index 4904055e8..84c69a89d 100644
+--- a/src/tools/gxpkg.md
++++ b/src/tools/gxpkg.md
+@@ -105,3 +105,7 @@ Use `list` to see installed packages, and `install`, `update` and `uninstall` to
+ the package directories used for discovery. See the
+ [package manager guide](../guide/package-manager.md) for workflows and
+ `gerbil pkg help install` for an individual command's options.
++
++On Windows, `link` makes a junction instead of a symbolic link, as that needs no
++special rights: the checkout must be a directory of the same computer. A package's
++`build.ss` always runs through `gxi`.
+diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
+index 645cd6047..4d08e8b8c 100644
+--- a/src/tools/gxpkg.ss
++++ b/src/tools/gxpkg.ss
+@@ -32,6 +32,7 @@
+         :std/list/list-builder
+         :std/misc/process
+         :std/net/request
++        :std/os/link
+         :std/string/misc
+         :std/text/rx
+         :std/text/template
+@@ -362,7 +363,8 @@
+ (def (setup-local-path!)
+   (let* (($GERBIL_PATH (gerbil-path))
+          ($PATH (getenv "PATH"))
+-         ($PATH (string-append $GERBIL_PATH "/bin" ":" $PATH)))
++         (separator (cond-expand (windows ";") (else ":")))
++         ($PATH (string-append $GERBIL_PATH "/bin" separator $PATH)))
+     (setenv "PATH" $PATH)))
+ 
+ ;;; action implementation -- script api
+@@ -391,7 +393,7 @@
+       (force +pkg-root-dir+))))
+ 
+ ;; The directory of a package in the package root. A package is a relative path, as
+-;; github.com/user/repo, so that uninstall's rm -rf and the others stay in the root:
++;; github.com/user/repo, so that uninstall's delete-tree and the others stay in the root:
+ ;; ".", "" and "x/../.." would name the root itself or a directory above it.
+ (def (pkg-dir pkg)
+   (unless (valid-pkg-name? pkg)
+@@ -404,6 +406,8 @@
+        (not (memv (string-ref pkg 0) '(#\/ #\~)))
+        (not (char=? (string-ref pkg (fx1- (string-length pkg))) #\/))
+        (not (string-index pkg #\\))
++       ;; a drive, or a stream of a file
++       (cond-expand (windows (not (string-index pkg #\:))) (else #t))
+        (andmap (lambda (part) (not (member part '("" "." ".."))))
+                (string-split pkg #\/))))
+ 
+@@ -411,6 +415,7 @@
+   (with-pkg-build-env
+    (def prefix (or package-prefix
+                    (getenv "USER" #f)
++                   (cond-expand (windows (getenv "USERNAME" #f)) (else #f))
+                    (error "Package prefix not specified with -p or --package, and USER not defined")))
+    (def name (or package-name
+                  (path-strip-directory (path-normalize* (current-directory)))))
+@@ -525,7 +530,7 @@
+    (let* ((root (pkg-root-dir))
+           (dest (pkg-dir pkg)))
+      (and (file-exists? dest)
+-          (not (file-symbolic-link? dest))
++          (not (link? dest))
+           (begin
+             (unless force?
+               (let (deps (pkg-dependents pkg))
+@@ -533,8 +538,7 @@
+                   (error "Refuse to uninstall package; orphaned dependencies" deps))))
+             (pkg-clean pkg)
+             (displayln "... uninstall " pkg)
+-            (run-process ["rm" "-rf" (path-normalize* dest)]
+-                         coprocess: void)
++            (delete-tree dest)
+             (let (tagf (pkg-tag-file pkg))
+               (when (file-exists? tagf)
+                 (delete-file tagf)))
+@@ -559,7 +563,7 @@
+          (dest (pkg-dir pkg)))
+     (unless (file-exists? dest)
+       (error "Cannot update unknown package" pkg))
+-    (and (not (file-symbolic-link? dest))
++    (and (not (link? dest))
+          (pkg-fetch-git pkg tag))))
+ 
+ (def (pkg-fetch pkg tag)
+@@ -741,20 +745,23 @@
+     ;; - etc ...
+     ;; ... but where to stop, so just trust the user and link!
+     (create-directory* (path-directory dest))
+-    (create-symbolic-link src dest)))
++    (cond-expand
++      ;; symbolic links need rights that users don't have; this is a junction
++      (windows (create-directory-link src dest))
++      (else (create-symbolic-link src dest)))))
+ 
+ (def (pkg-unlink pkg (force? #f))
+   (let* ((root (pkg-root-dir))
+          (dest (pkg-dir pkg)))
+     (when (file-exists? dest)
+-      (unless (file-symbolic-link? dest)
++      (unless (link? dest)
+         (error "Cannot unlink package; not a symbolic link" dest))
+       (unless force?
+         (let (deps (pkg-dependents pkg))
+           (unless (null? deps)
+             (error "Refuse to unlink package; orphaned dependencies" deps))))
+       (pkg-clean pkg)
+-      (delete-file dest))))
++      (delete-link dest))))
+ 
+ (def (pkg-build pkg (dependencies? #f) (dependents? #f))
+   (pkg-build-selected [pkg] dependencies? dependents?))
+@@ -1269,7 +1276,7 @@
+ (def (pkg-managed? pkg)
+   (let (dir (pkg-dir pkg))
+     (or (not (file-exists? dir))
+-        (and (not (file-symbolic-link? dir))
++        (and (not (link? dir))
+              (file-exists? (path-expand ".git" dir))))))
+ 
+ ;; Install the project's dependencies: settle the version of every package
+@@ -1521,8 +1528,13 @@
+      ((and interrupted? (andmap (cut equal? <> " D") states))
+       (displayln "... restoring missing files of " pkg)
+       ;; from the index, and never over a file that is there
+-      (run-process ["sh" "-c" "git ls-files -z --deleted -- . ':(exclude)manifest.ss' | git checkout-index -z --stdin"]
+-                   directory: dest coprocess: void stdout-redirection: #f))
++      (let (files (run-process ["git" "ls-files" "-z" "--deleted" "--" "." ":(exclude)manifest.ss"]
++                               directory: dest))
++        (run-process ["git" "checkout-index" "-z" "--stdin"]
++                     directory: dest stdout-redirection: #f
++                     coprocess: (lambda (process)
++                                  (write-string files process)
++                                  (close-output-port process)))))
+      (interrupted?
+       (error "A checkout of the package was interrupted, and it has other changes; save them, delete it and install again"
+              pkg dest))
+@@ -1648,10 +1660,6 @@
+ (def (file-directory? path)
+   (eq? (file-type path) 'directory))
+ 
+-(def (file-symbolic-link? path)
+-  (eq? (file-info-type (file-info path #f))
+-       'symbolic-link))
+-
+ (def (displayln/err . args)
+   (parameterize ((current-output-port (current-error-port)))
+     (apply displayln args)))
+@@ -1681,7 +1689,7 @@
+ (def (path-normalize* (path : :string)) => :string
+   (let* ((path (path-normalize path))
+          (last (fx1- (string-length path))))
+-    (if (eqv? (string-ref path last) #\/)
++    (if (memv (string-ref path last) (cond-expand (windows '(#\/ #\\)) (else '(#\/))))
+       (substring path 0 last)
+       path)))
+ 
+@@ -1776,8 +1784,11 @@ END
+ 
+ ;; A build script that lost its executable bit, as in an archive or a
+ ;; checkout without file modes, runs through gxi like its #! line would.
++;; Windows has no #! lines.
+ (def (build-script-command build.ss)
+-  (if (zero? (bitwise-and (file-info-mode (file-info build.ss #t)) #o100))
++  (if (cond-expand
++        (windows #t)
++        (else (zero? (bitwise-and (file-info-mode (file-info build.ss #t)) #o100))))
+     ["gxi" build.ss]
+     [build.ss]))
+ 
+diff --git a/src/tools/gxpkg/install-test.ss b/src/tools/gxpkg/install-test.ss
+index 8532b0060..ac9515d40 100644
+--- a/src/tools/gxpkg/install-test.ss
++++ b/src/tools/gxpkg/install-test.ss
+@@ -2,7 +2,7 @@
+ ;;; © Gerbil contributors
+ (import :std/test
+         :std/misc/ports
+-        :std/misc/process
++        (only-in :std/os/link delete-tree)
+         ../gxpkg
+         ./lock
+         "./test-support")
+@@ -28,7 +28,7 @@
+         (read-file-string (test-path "built")))
+       (def (lock) (read-lock (path-expand "gerbil.lock" project) valid-pkg-name?))
+       (def (forget!)
+-        (run-process ["rm" "-rf" (test-path "pkg/locked.test")] coprocess: void))
++        (delete-tree (test-path "pkg/locked.test")))
+       (create-directory* project)
+       (manifest! "locked.test/a" "locked.test/b")
+       (parameterize ((current-directory project))
+diff --git a/src/tools/gxpkg/resolve-test.ss b/src/tools/gxpkg/resolve-test.ss
+index f65fa789a..1ab20482f 100644
+--- a/src/tools/gxpkg/resolve-test.ss
++++ b/src/tools/gxpkg/resolve-test.ss
+@@ -3,6 +3,7 @@
+ (import :std/test
+         :std/misc/ports
+         :std/misc/process
++        (only-in :std/os/link create-directory-link delete-tree)
+         :std/string/misc
+         ../gxpkg
+         ./lock
+@@ -25,8 +26,8 @@
+ 
+ ;; a project without a lock or installed packages
+ (def (new-project! . specs)
+-  (run-process ["rm" "-rf" (test-path "pkg/locked.test") (path-expand "gerbil.lock" project)]
+-               coprocess: void)
++  (for-each (lambda (path) (when (file-exists? path) (delete-tree path)))
++            [(test-path "pkg/locked.test") (path-expand "gerbil.lock" project)])
+   (apply manifest! specs))
+ 
+ (def (deps . args)
+@@ -97,8 +98,8 @@
+       (new-project! "u@v1")
+       (deps "install")
+       (def lock (read-file-string (path-expand "gerbil.lock" project)))
+-      (run-process ["mv" (installed "u") (test-path "linked")] coprocess: void)
+-      (create-symbolic-link (test-path "linked") (installed "u"))
++      (rename-file (installed "u") (test-path "linked"))
++      (create-directory-link (test-path "linked") (installed "u"))
+       (manifest! "u@v2")
+       (deps "install")
+       (check (read-file-string (path-expand "gerbil.lock" project)) => lock)

@@ -55,6 +55,7 @@ net/http/client
 net/request
 os/fcntl
 os/private
+os/link
 os/file
 os/flock
 os/pipe
@@ -126,10 +127,12 @@ hash/misc
 struct/lru
 struct/option
 struct/queue
+struct/pqueue
 cli/getopt
 text/rx
 text/glob
 text/parser/char-set
+text/template
 text/include
 net/waf/tables
 encoding/base64
