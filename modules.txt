@@ -59,6 +59,14 @@ os/link
 os/file
 os/flock
 os/pipe
+os/pid
+os/signal
+os/signal-test-support
+os/pty
+os/process-windows
+os/process
+os/exec
+shell
 io/file
 io/tempfile
 os/memory-native
@@ -116,7 +124,10 @@ format/api
 format
 time/time
 time/timeout
+sync/atom
+sync/channel
 sync/completion
+sync/wg
 make
 build-script
 test/base

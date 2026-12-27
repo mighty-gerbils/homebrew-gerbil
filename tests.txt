@@ -1,3 +1,4 @@
+tools/gxtest-test
 std/os/link-test
 tools/gxpkg-test
 tools/gxpkg/install-test
@@ -19,3 +20,5 @@ gerbil/test/inference-test
 std/make-test
 gerbil/test/compiler-test
 gerbil/test/gxc-test
+std/shell-test
+std/os/process-test

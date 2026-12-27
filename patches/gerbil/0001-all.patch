@@ -1,34 +1,36 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 11:06:40 -0700
+Date: Sun, 27 Dec 2026 11:43:43 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
  configure                                     |  16 +-
- src/build.sh                                  |  65 +++-
+ doc/doc-index.ss                              |   4 +-
+ src/build.sh                                  |  65 +-
  src/build/build-bach.ss                       |   2 +
  src/build/build-libgerbil.ss                  |   2 +-
  src/gambit                                    |   2 +-
  src/gerbil/boot-gxi.c                         |  17 +
- src/gerbil/compiler/driver.ss                 | 131 +++++--
+ src/gerbil/compiler/driver.ss                 | 131 +++-
  src/gerbil/expander/root.ss                   |   2 +
  src/gerbil/gxc-main.ss                        |   2 +-
- src/gerbil/launcher.c                         |  65 ++++
+ src/gerbil/launcher.c                         |  65 ++
  src/gerbil/main.ss                            |   8 +-
  src/gerbil/runtime/init.ss                    |   8 +-
  src/gerbil/runtime/util.ss                    |   8 +-
- src/gerbil/test/compiler-test.ss              |  76 +++-
+ src/gerbil/test/compiler-test.ss              |  76 ++-
  src/gerbil/test/gxc-test.ss                   |  34 +-
- src/std/build-spec.ss                         |  36 +-
+ src/std/build-spec.ss                         |  48 +-
  src/std/build-std.ss                          |   7 +-
- src/std/build-windows.ss                      | 107 ++++++
+ src/std/build-windows.ss                      | 109 ++++
+ src/std/cli/getopt-test.ss                    |   3 +-
  src/std/crypto/kdf.md                         |   6 +-
  src/std/crypto/kdf.ss                         |  39 +-
- src/std/crypto/libcrypto.ss                   | 179 ++++++---
+ src/std/crypto/libcrypto.ss                   | 179 ++++--
  src/std/encoding/protobuf/protobuf-test.ss    |   3 +-
  src/std/ensemble/keystore.md                  |   3 +-
  src/std/ensemble/keystore/persistent-test.ss  |  39 +-
- src/std/ensemble/keystore/persistent.ss       |  43 ++-
+ src/std/ensemble/keystore/persistent.ss       |  43 +-
  src/std/interactive-test.ss                   |   4 +-
  src/std/io.md                                 |   4 +-
  src/std/io/bio/api.md                         |   2 +-
@@ -39,10 +41,10 @@ Subject: [PATCH] The changes for Windows
  src/std/io/socket/api.ss                      |  11 +-
  src/std/io/socket/socket-test.ss              |   5 +-
  src/std/io/tempfile.md                        |   5 +
- src/std/io/tempfile.ss                        |  69 +++-
- src/std/make-test.ss                          | 213 ++++++++---
- src/std/make.ss                               | 124 ++++--
- src/std/net/http/common/filename.ss           |  45 +++
+ src/std/io/tempfile.ss                        |  69 +-
+ src/std/make-test.ss                          | 213 +++++--
+ src/std/make.ss                               | 124 +++-
+ src/std/net/http/common/filename.ss           |  45 ++
  src/std/net/http/http-test.ss                 |  23 +-
  src/std/net/http/server.md                    |   8 +-
  src/std/net/http/server/file-test.ss          |   8 +-
@@ -53,42 +55,53 @@ Subject: [PATCH] The changes for Windows
  src/std/net/ssl.md                            |   8 +
  src/std/net/ssl/authority-test.ss             |  16 +-
  src/std/net/ssl/authority.md                  |   2 +
- src/std/net/ssl/authority.ss                  |  97 ++++-
+ src/std/net/ssl/authority.ss                  |  97 ++-
  src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
- src/std/net/ssl/libssl.ss                     |  44 ++-
+ src/std/net/ssl/libssl.ss                     |  44 +-
  src/std/net/ssl/mutual-tls-test.ss            |  18 +-
  src/std/os.md                                 |   2 +
  src/std/os/device.md                          |   3 +
- src/std/os/device.ss                          | 139 +++++++
+ src/std/os/device.ss                          | 139 ++++
  src/std/os/error.md                           |   3 +
- src/std/os/error.ss                           | 130 +++++++
+ src/std/os/error.ss                           | 130 ++++
+ src/std/os/exec.ss                            |   9 +
  src/std/os/fcntl.md                           |   4 +
- src/std/os/fcntl.ss                           | 118 +++++-
+ src/std/os/fcntl.ss                           | 118 +++-
  src/std/os/file.md                            |   9 +
- src/std/os/file.ss                            | 271 +++++++++++++-
+ src/std/os/file.ss                            | 271 +++++++-
  src/std/os/flock.md                           |   4 +
- src/std/os/flock.ss                           |  50 ++-
+ src/std/os/flock.ss                           |  50 +-
  src/std/os/hostname.md                        |   2 +-
  src/std/os/hostname.ss                        |  34 +-
- src/std/os/link-test.ss                       |  84 +++++
- src/std/os/link.md                            |  69 ++++
- src/std/os/link.ss                            | 299 +++++++++++++++
+ src/std/os/link-test.ss                       |  84 +++
+ src/std/os/link.md                            |  69 ++
+ src/std/os/link.ss                            | 299 +++++++++
+ src/std/os/pid.ss                             |  25 +-
  src/std/os/pipe.md                            |   2 +
  src/std/os/pipe.ss                            |  13 +-
- src/std/os/private-test.ss                    | 129 +++++++
- src/std/os/private.md                         |  81 ++++
- src/std/os/private.ss                         | 324 ++++++++++++++++
- src/std/os/process-signal-test.ss             |  49 +++
- src/std/os/process.ss                         |   5 +-
+ src/std/os/private-test.ss                    | 129 ++++
+ src/std/os/private.md                         |  81 +++
+ src/std/os/private.ss                         | 324 ++++++++++
+ src/std/os/process-signal-test.ss             |  49 ++
+ src/std/os/process-test.ss                    |   4 +-
+ src/std/os/process-windows-test.ss            | 306 +++++++++
+ src/std/os/process-windows.h                  | 600 ++++++++++++++++++
+ src/std/os/process-windows.ss                 | 117 ++++
+ src/std/os/process.ss                         | 151 ++++-
+ src/std/os/pty-native.h                       |  63 ++
+ src/std/os/pty.ss                             |  14 +-
  src/std/os/shared-memory.md                   |   7 +-
- src/std/os/shared-memory.ss                   |  75 +++-
+ src/std/os/shared-memory.ss                   |  75 ++-
+ src/std/os/signal-handler.ss                  | 130 ++++
+ src/std/os/signal.ss                          | 108 ++++
  src/std/os/sockaddr.ss                        |  25 +-
  src/std/os/socket.md                          |   6 +
  src/std/os/socket.ss                          |  36 +-
  src/std/os/sockopt.md                         |   6 +
  src/std/os/sockopt.ss                         |  33 +-
- src/std/os/winsock.h                          | 353 ++++++++++++++++++
+ src/std/os/winsock.h                          | 353 +++++++++++
+ src/std/shell.ss                              |  63 +-
  src/std/string/path.md                        |   2 +-
  src/std/string/path.ss                        |  14 +-
  src/std/text/markup/sink.ss                   |   2 +-
@@ -96,10 +109,12 @@ Subject: [PATCH] The changes for Windows
  src/tools/build-spec.ss                       |   9 +-
  src/tools/gxpkg-test.ss                       |  18 +-
  src/tools/gxpkg.md                            |   4 +
- src/tools/gxpkg.ss                            |  47 ++-
+ src/tools/gxpkg.ss                            |  47 +-
  src/tools/gxpkg/install-test.ss               |   4 +-
  src/tools/gxpkg/resolve-test.ss               |   9 +-
- 95 files changed, 3766 insertions(+), 394 deletions(-)
+ src/tools/gxtest-test.ss                      |  10 +-
+ src/tools/gxtest.ss                           |   5 +-
+ 110 files changed, 5324 insertions(+), 457 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
@@ -110,6 +125,9 @@ Subject: [PATCH] The changes for Windows
  create mode 100644 src/std/os/private.md
  create mode 100644 src/std/os/private.ss
  create mode 100644 src/std/os/process-signal-test.ss
+ create mode 100644 src/std/os/process-windows-test.ss
+ create mode 100644 src/std/os/process-windows.h
+ create mode 100644 src/std/os/process-windows.ss
  create mode 100644 src/std/os/winsock.h
 
 diff --git a/configure b/configure
@@ -146,8 +164,30 @@ index a85574927..8f42af8df 100755
  gambit_shared="--disable-shared"
  case $(uname -sm) in
      "Linux x86_64") c_entries=auto ;;
+diff --git a/doc/doc-index.ss b/doc/doc-index.ss
+index 59b311969..4ed35c0aa 100644
+--- a/doc/doc-index.ss
++++ b/doc/doc-index.ss
+@@ -33,7 +33,7 @@
+     (if (null? entries)
+       files
+       (let* ((name (car entries))
+-             (path (path-expand name directory)))
++             (path (string-append directory "/" name)))
+         (cond
+          ((or (member name skipped-directories) (member name skipped-files) (member path excluded-paths))
+           (loop (cdr entries) files))
+@@ -195,7 +195,7 @@
+                  (name (substring line 4 name-end))
+                  (link (token line (fx+ name-end 3)))
+                  (hash (string-index link #\#))
+-                 (file (path-expand (substring link 0 hash) "src/gerbil/core"))
++                 (file (string-append "src/gerbil/core/" (substring link 0 hash)))
+                  (finders (page file))
+                  (section ((cdr finders) (substring link (fx+ hash 1) (string-length link)))))
+             (if section
 diff --git a/src/build.sh b/src/build.sh
-index 9b540adaf..f3b1c536c 100755
+index 9b540adaf..b173a658e 100755
 --- a/src/build.sh
 +++ b/src/build.sh
 @@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
@@ -270,7 +310,7 @@ index 9b540adaf..f3b1c536c 100755
    feedback_low "Building gerbil tools"
    (cd tools && gxi ./build.ss) || die
 +  if [ "${windows}" = t ]; then
-+    for tool in gxrun gxpkg gxtags gxdoc gxprof gxhttpd; do
++    for tool in gxrun gxtest gxpkg gxtags gxdoc gxprof gxhttpd; do
 +      link_tool "${GERBIL_BUILD_PREFIX}/bin" "${tool}"
 +    done
 +    return
@@ -922,7 +962,7 @@ index bb137d6a4..b2093e1b8 100644
                (delete-file override)))
            (write-source! "use.ss" '((import :std/struct/queue) (export main) (def (main) (void))))
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 732ca45d6..92c1775da 100644
+index 732ca45d6..e3ba1564c 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
 @@ -3,6 +3,12 @@
@@ -938,7 +978,7 @@ index 732ca45d6..92c1775da 100644
  (def (build-spec . _)
    `(;; v0.19 stdlib
      (gxc: "build-config" (extra-inputs: ("build-features.ss")))
-@@ -57,20 +63,22 @@
+@@ -57,29 +63,35 @@
      "ffi"
      "ffi-test-support"
      "os/error"
@@ -969,7 +1009,24 @@ index 732ca45d6..92c1775da 100644
      (gxc: "os/memory-native" (extra-inputs: ("os/memory-native.h")))
      "os/memory"
      "os/pid"
-@@ -291,6 +299,12 @@
+     (gxc: "os/pty" (extra-inputs: ("os/pty-native.h"))
+           "-cc-options" "-D_GNU_SOURCE"
+-          "-ld-options" ,(cond-expand (darwin "") (else "-lutil")))
+-    (gxc: "os/process-native" (extra-inputs: ("os/pty-native.h" "os/process-native.h"))
+-          "-cc-options" "-D_GNU_SOURCE"
+-          "-ld-options" ,(cond-expand (darwin "") (else "-lutil")))
++          "-ld-options" ,(cond-expand ((or darwin windows) "") (else "-lutil")))
++    ,(cond-expand
++       (windows
++        '(gxc: "os/process-windows" (extra-inputs: ("os/process-windows.h"))))
++       (else
++        `(gxc: "os/process-native" (extra-inputs: ("os/pty-native.h" "os/process-native.h"))
++               "-cc-options" "-D_GNU_SOURCE"
++               "-ld-options" ,(cond-expand (darwin "") (else "-lutil")))))
+     "os/process"
+     (gxc: "os/exec" "-cc-options" "-D_GNU_SOURCE")
+     "os/signal"
+@@ -291,6 +303,12 @@
                             (if (enable-shared?)
                               [(string-append "-L" (gerbil-libdir)) "-lgambit"]
                               []))))
@@ -982,7 +1039,7 @@ index 732ca45d6..92c1775da 100644
        (else
         `(gxc: "net/ssl/libssl"
  	      "-ld-options" ,(ldflags "libssl" "-lssl"))))
-@@ -302,7 +316,10 @@
+@@ -302,7 +320,10 @@
      (gxc: "net/ssl/authority"
            "-cc-options" ,(cppflags "libssl" "")
            "-ld-options" ,(append-options (ldflags "libssl" "-lssl")
@@ -994,7 +1051,7 @@ index 732ca45d6..92c1775da 100644
      "net/ssl/interface"
      "net/ssl/socket"
      "net/ssl/client"
-@@ -368,6 +385,7 @@
+@@ -368,6 +389,7 @@
  
      "net/uri"
      "net/url"
@@ -1022,10 +1079,10 @@ index 49f42ec01..14be73000 100644
 +    (apply make spec dependency-processes: #t args)))
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
 new file mode 100644
-index 000000000..6d8bd64de
+index 000000000..fb8515b9a
 --- /dev/null
 +++ b/src/std/build-windows.ss
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,109 @@
 +;;; -*- Gerbil -*-
 +;;; The modules of build-spec.ss that work on Windows. The rest needs what :std doesn't have
 +;;; there yet: sockets, signals and processes, or a module that uses them.
@@ -1056,7 +1113,8 @@ index 000000000..6d8bd64de
 +    "net/smtp/interface" "net/smtp/session" "net/smtp/client" "net/smtp/connection"
 +    "net/smtp/auth" "net/smtp/api" "net/smtp" "net/repl" "net/s3/client" "net/s3"
 +    "net/waf/operator" "net/waf/rule" "net/waf/url" "net/waf"
-+    "os/fcntl" "os/private" "os/link" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
++    "os/fcntl" "os/private" "os/link" "os/file" "os/flock" "os/pipe" "os/pid" "os/signal" "os/signal-test-support"
++    "os/signal-handler" "os/pty" "os/process-windows" "os/process" "os/exec" "shell" "io/file" "io/tempfile"
 +    "log/rotate" "log/api" "log" "db/connpool" "db"
 +    "encoding/protobuf/google/protobuf/any" "encoding/protobuf/google/protobuf/descriptor"
 +    "encoding/protobuf/google/protobuf/duration" "encoding/protobuf/google/protobuf/empty"
@@ -1112,7 +1170,8 @@ index 000000000..6d8bd64de
 +    "text/markup/base/document" "text/markup/djot/ast" "text/markup/djot/attributes"
 +    "text/markup/djot/inline" "text/markup/djot/block" "text/markup/djot/parse"
 +    "text/markup/base/render" "text/markup/djot/api" "text/markup/djot" "text/markup/md/ast"
-+    "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md"
++    "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md/defs"
++    "text/markup/md"
 +    "text/markup/txi/ast" "text/markup/txi/parse" "text/markup/txi" "net/s3/interface"
 +    "net/s3/response" "text/markup/tal/reader" "text/markup/tal/compiler"
 +    "text/markup/tal/runtime" "text/markup/tal"
@@ -1133,6 +1192,20 @@ index 000000000..6d8bd64de
 +  (filter (lambda (item)
 +            (member (if (pair? item) (cadr item) item) windows-modules))
 +          spec))
+diff --git a/src/std/cli/getopt-test.ss b/src/std/cli/getopt-test.ss
+index 53d91cd2f..48b90ab98 100644
+--- a/src/std/cli/getopt-test.ss
++++ b/src/std/cli/getopt-test.ss
+@@ -635,7 +635,8 @@
+     (test-case "a child killed by a signal cannot report success"
+       (check (gxi-exit-code '(import :std/os/pid :std/os/signal)
+                             '(kill (getpid) SIGKILL))
+-             => -9))
++             ;; Windows has no signals, but an exit code
++             => (cond-expand (windows 137) (else -9))))
+ 
+     (test-case "fresh interpreter loads the getopt source with omitted keywords"
+       (def source (path-expand "getopt.ss" (path-directory (this-source-file))))
 diff --git a/src/std/crypto/kdf.md b/src/std/crypto/kdf.md
 index 2c722c2c0..d2bc3d910 100644
 --- a/src/std/crypto/kdf.md
@@ -3501,6 +3574,26 @@ index 9fe484fb4..2fa3de269 100644
     (def-C-const*
       E2BIG
       EACCES
+diff --git a/src/std/os/exec.ss b/src/std/os/exec.ss
+index 8fc6cf108..32f1eaa5c 100644
+--- a/src/std/os/exec.ss
++++ b/src/std/os/exec.ss
+@@ -12,6 +12,15 @@
+ (C-ffi-macrology)
+ (C-include "<unistd.h>" "<errno.h>")
+ 
++;; Windows can't replace the program of a process. Its C library has functions with these
++;; names, but they start another process and end this one, so whoever waits for it is misled.
++(cond-expand
++  (windows
++   (C-declare "#define execv(path, argv) (errno = ENOSYS)"
++              "#define execve(path, argv, envp) (errno = ENOSYS)"
++              "#define execvp(file, argv) (errno = ENOSYS)"))
++  (else))
++
+ ;; POSIX exec preserves interval timers but resets caught signal handlers.
+ ;; Suspend Gambit's process heartbeat so it cannot kill the replacement with
+ ;; SIGVTALRM (SIGALRM on platforms using a real-time heartbeat). On failure,
 diff --git a/src/std/os/fcntl.md b/src/std/os/fcntl.md
 index ca0eaad88..b4c836ce4 100644
 --- a/src/std/os/fcntl.md
@@ -4598,6 +4691,39 @@ index 000000000..23b2e3f25
 +       (delete-directory path))
 +      (else (delete-file path)))
 +     (void))))
+diff --git a/src/std/os/pid.ss b/src/std/os/pid.ss
+index ab85cc059..b405717fd 100644
+--- a/src/std/os/pid.ss
++++ b/src/std/os/pid.ss
+@@ -10,4 +10,27 @@
+            "<unistd.h>")
+ 
+ (def-C-lambda getpid () int)
+-(def-C-lambda getppid () int)
++(cond-expand
++  (windows
++   (C-declare #<<END-C
++#include <windows.h>
++#include <tlhelp32.h>
++/* The parent can have ended, and another process can have its number. */
++static int gerbil_getppid (void)
++{
++  int result = 0;
++  DWORD me = GetCurrentProcessId ();
++  PROCESSENTRY32W entry;
++  HANDLE all = CreateToolhelp32Snapshot (TH32CS_SNAPPROCESS, 0);
++  if (all == INVALID_HANDLE_VALUE) return 0;
++  entry.dwSize = sizeof entry;
++  for (BOOL more = Process32FirstW (all, &entry); more; more = Process32NextW (all, &entry))
++    if (entry.th32ProcessID == me) { result = entry.th32ParentProcessID; break; }
++  CloseHandle (all);
++  return result;
++}
++END-C
++)
++   (def-C-lambda getppid () int "gerbil_getppid"))
++  (else
++   (def-C-lambda getppid () int)))
 diff --git a/src/std/os/pipe.md b/src/std/os/pipe.md
 index 7959c697e..e950354e2 100644
 --- a/src/std/os/pipe.md
@@ -5263,22 +5389,1429 @@ index 000000000..4dd0235ff
 +          (lambda (port signal)
 +            (check (signal 18) ? negative?)
 +            (check (process-status port .5 'running) => 'running))))))))
+diff --git a/src/std/os/process-test.ss b/src/std/os/process-test.ss
+index 08b977d9c..3fb422c87 100644
+--- a/src/std/os/process-test.ss
++++ b/src/std/os/process-test.ss
+@@ -9,7 +9,9 @@
+         ./process
+         ./signal
+         ./error)
+-(export process-test)
++(cond-expand
++  (windows (export)) ; these cases need /bin/sh: see ./process-windows-test
++  (else (export process-test)))
+ 
+ (def (process-output (reader : Reader))
+   => :string
+diff --git a/src/std/os/process-windows-test.ss b/src/std/os/process-windows-test.ss
+new file mode 100644
+index 000000000..a3cfba2a0
+--- /dev/null
++++ b/src/std/os/process-windows-test.ss
+@@ -0,0 +1,306 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; ./process on Windows. The children are Gerbil programs, as there is no /bin/sh.
++(import :std/test
++        :std/error
++        :std/io
++        (only-in :std/string/misc string-trim-eol)
++        :std/sync/threads
++        :std/time/time
++        ./error
++        ./process
++        ./pty
++        ./signal
++        ./signal-handler)
++(cond-expand
++  (windows (export process-windows-test))
++  (else (export)))
++
++(def gxi (path-expand "~~bin/gxi.exe"))
++
++(def (process-output (reader : Reader))
++  => :string
++  (utf8->string (read-all-from-reader reader)))
++
++(def (process-gone? (pid : :fixnum))
++  => :boolean
++  (try (kill pid 0) #f
++       (catch (os-error? e)
++         (if (fx= (OSError-errno e) ESRCH) #t (raise e)))))
++
++(def (await-process-gone (pid : :fixnum))
++  => :void
++  (let (deadline (+ (current-time-seconds) 10))
++    (let loop ()
++      (unless (process-gone? pid)
++        (when (> (current-time-seconds) deadline)
++          (error "process survived" pid))
++        (thread-sleep! .02)
++        (loop)))))
++
++(def (read-line-from (reader : Reader))
++  => :string
++  (let ((byte (make-u8vector 1)) (out (open-output-u8vector)))
++    (let loop ()
++      (let (n (reader.read byte))
++        (unless (or (fxzero? n) (fx= (u8vector-ref byte 0) 10))
++          (write-u8 (u8vector-ref byte 0) out)
++          (loop))))
++    (utf8->string (get-output-u8vector out))))
++
++;; The text of a terminal without its sequences, which can come at any place in it.
++(def (plain-text (text : :string))
++  => :string
++  (let loop ((chars (string->list text)) (out []))
++    (match chars
++      ([#\x1b #\[ . rest]
++       (loop (let skip ((rest rest))
++               (match rest
++                 ([char . rest] (if (char<=? #\@ char #\~) rest (skip rest)))
++                 (else [])))
++             out))
++      ([#\x1b #\] . rest]
++       (loop (let skip ((rest rest))
++               (match rest
++                 ([char . rest] (if (eqv? char #\x07) rest (skip rest)))
++                 (else [])))
++             out))
++      ([char . rest] (loop rest (cons char out)))
++      (else (list->string (reverse out))))))
++
++;; The arguments for gxi to run the forms.
++(def (program . forms)
++  (cons "gxi" (apply append (map (lambda (form) ["-e" (object->string form)]) forms))))
++
++(defrule (with-child (child expr) body ...)
++  (using (child expr : Process)
++    (unwind-protect! (begin body ...) (Process-close child))))
++
++;; its exit code and signal
++(def (exit-of (child : Process))
++  => :list
++  (using (result (child.wait timeout: 30) : ProcessExit)
++    [result.code result.signal]))
++
++(defrules check-exit (code signal)
++  ((_ child code value)
++   (check (exit-of child) => [value #f]))
++  ((_ child signal value)
++   (check (exit-of child) => [#f value])))
++
++(def sleeper (program '(begin (display "ready\n") (force-output) (thread-sleep! 60))))
++
++(def process-windows-test
++  (test-suite "native processes on Windows"
++    (test-case "arguments arrive as they were given"
++      (call-with-temporary-directory "process args-"
++        (lambda (dir)
++          (def script (path-expand "show args.ss" dir))
++          ;; Gambit reads a character over #xFFFF in its arguments as two, so there is none here
++          (def args ["plain" "" "a b" "a\"b" "\"" "\\" "a\\" "a b\\" "a\\\"b" "a b\\\\" "\\\\server\\share x\\"
++                     "λ é 日本" "*" "?" "%PATH%" "a&b|c<d>e^f" "'single'" "tab\there" "two\nlines" "--x=1"])
++          (write-file-string script
++            "(write (cdr (command-line)) (current-output-port)) (force-output)")
++          (with-child (child (start-process! gxi (cons* "gxi" script args)))
++            (check (call-with-input-string (process-output (child.stdout)) read) => (cons script args))
++            (check-exit child code 0)))))
++
++    (test-case "environment and directory"
++      (call-with-temporary-directory "process λ-"
++        (lambda (dir)
++          (with-child (child (start-process! gxi
++                               (program '(write [(getenv "VALUE" #f) (getenv "PATH" #f) (current-directory)]))
++                               directory: dir environment: ["VALUE=é x" (string-append "GERBIL_HOME=" (gerbil-home))]))
++            (let (result (call-with-input-string (process-output (child.stdout)) read))
++              (check (car result) => "é x")
++              (check (cadr result) => #f)
++              (check (file-exists? (path-expand "." (caddr result))) => #t)
++              (check (path-normalize (caddr result)) => (path-normalize (string-append dir "/"))))
++            (check-exit child code 0)))))
++
++    (test-case "separate and merged output"
++      (def forms (program '(begin (display "out") (force-output)
++                                  (display "err" (current-error-port)) (force-output (current-error-port)))))
++      (with-child (child (start-process! gxi forms))
++        (check (process-output (child.stdout)) => "out")
++        (check (process-output (child.stderr)) => "err"))
++      (with-child (child (start-process! gxi forms stderr-to-stdout: #t))
++        (check (child.stderr) => #f)
++        (check (process-output (child.stdout)) => "outerr")))
++
++    (test-case "a child has no handles of another one"
++      (def cat (program '(let loop () (let (line (read-line)) (unless (eof-object? line) (displayln line) (loop))))))
++      (with-child (child (start-process! gxi cat))
++        (with-child (other (start-process! gxi sleeper))
++          (check (read-line-from (other.stdout)) => "ready")
++          (using (input (child.stdin) : Writer)
++            (input.write (string->utf8 "hello\n"))
++            (input.close))
++          ;; the end of the input would not arrive if the other child had this pipe too
++          (check (process-output (child.stdout)) => "hello\n")
++          (check-exit child code 0))))
++
++    (test-case "ports for the pipes of a child"
++      (def cat (program '(let loop () (let (line (read-line)) (unless (eof-object? line) (displayln line) (loop))))))
++      (def text (string-append (make-string 100000 #\x) "λ"))
++      (with-child (child (start-process! gxi cat))
++        (let (writer (spawn-thread (cut call-with-process-port child 'stdin (cut display text <>))))
++          (check (call-with-process-port child 'stdout read-line) => text)
++          (thread-join!/error writer))
++        (check-exit child code 0)))
++
++    (test-case "exit codes have 32 bits"
++      (for-each
++       (lambda (n)
++         (with-child (child (start-process! (path-expand "System32/cmd.exe" (getenv "SystemRoot"))
++                                            ["cmd" "/d" "/c" "exit" (number->string n)]))
++           (check-exit child code (if (fxnegative? n) (fx+ n 4294967296) n))))
++       [0 17 143 -5]))
++
++    (test-case "what can't start"
++      (check-exception (start-process! "C:/no/such/program" ["x"])
++                       (lambda (e) (and (os-error? e) (fx= (OSError-errno e) ENOENT))))
++      (check-exception (start-process! (getenv "SystemRoot") ["x"])
++                       (lambda (e) (and (os-error? e) (fx= (OSError-errno e) EACCES))))
++      (check-exception (start-process! gxi (program '(void)) directory: "C:/no/such/directory") os-error?)
++      (check-exception (start-process! gxi ["a\"b"]) os-error?))
++
++    (test-case "a batch file gets safe arguments, and others are refused"
++      (call-with-temporary-directory "process bat-"
++        (lambda (dir)
++          (def file (path-expand "show it.bat" dir))
++          (write-file-string file "@echo off\r\necho [%1] [%2] [%3]\r\nexit /b 5\r\n")
++          (with-child (child (start-process! file ["show" "a b" "x&echo no" ""]))
++            (check (process-output (child.stdout)) => "[\"a b\"] [\"x&echo no\"] [\"\"]\r\n")
++            (check-exit child code 5))
++          (for-each
++           (lambda (arg)
++             (check-exception (start-process! file ["show" arg]) ContractViolation?)
++             ;; Windows ignores the dots and spaces at the end of a name
++             (check-exception (start-process! (string-append file ". .") ["show" arg]) ContractViolation?))
++           ["\"&calc" "%PATH%" "a\r\nb"]))))
++
++    (test-case "signals end a process, and the others are an error"
++      (for-each
++       (lambda (signo)
++         (with-child (child (start-process! gxi sleeper))
++           (check (read-line-from (child.stdout)) => "ready")
++           (check-exception (child.wait timeout: .01) Timeout?)
++           (check-exception (child.signal SIGHUP) os-error?)
++           (check (process-gone? (child.pid)) => #f)
++           (child.signal signo)
++           (check-exit child signal signo)
++           ;; it has ended: not an error
++           (child.signal signo)
++           (check (process-gone? (child.pid)) => #t)))
++       [SIGTERM SIGKILL])
++      (with-child (child (start-process! gxi sleeper))
++        (kill (child.pid) SIGTERM)
++        (check-exit child code 143))
++      (with-child (child (start-process! gxi sleeper))
++        (child.stop)
++        (check-exit child signal SIGTERM)
++        (child.close)))
++
++    (test-case "SIGINT is a Ctrl-Break for a job, which a handler gets"
++      (with-child (child (start-process! gxi
++                           (program '(import :std/os/signal :std/os/signal-handler)
++                                    '(begin
++                                       (add-signal-handler! 21 ; SIGBREAK
++                                         (lambda () (display "break\n") (force-output) (exit 7)))
++                                       (display "ready\n")
++                                       (force-output)
++                                       (thread-sleep! 60)))
++                           gxexec: #t))
++        (check (read-line-from (child.stdout)) => "ready")
++        (child.signal SIGINT)
++        (check (read-line-from (child.stdout)) => "break")
++        (check-exit child code 7))
++      ;; without a handler it ends the program
++      (with-child (child (start-process! gxi sleeper gxexec: #t))
++        (check (read-line-from (child.stdout)) => "ready")
++        (child.signal 21)
++        (check-exit child signal SIGINT))
++      ;; and a process that isn't in a job of its own can't get it
++      (with-child (child (start-process! gxi sleeper))
++        (check-exception (child.signal SIGINT) os-error?)))
++
++    (test-case "a job ends with its leader, its signal and its owner"
++      ;; prints the pid of a grandchild, and then waits or ends
++      (def (parent then)
++        (program '(import :std/os/process :std/io)
++                 `(begin
++                    (def child (start-process! ,gxi ',sleeper gxexec: ,(eq? then 'job)))
++                    (displayln (Process-pid child))
++                    (force-output)
++                    ,(if (eq? then 'end) '(##exit-abruptly 3) '(thread-sleep! 60)))))
++      (with-child (child (start-process! gxi (parent 'wait) gxexec: #t))
++        (let (pid (string->number (string-trim-eol (read-line-from (child.stdout)))))
++          (check (process-gone? pid) => #f)
++          (child.signal SIGTERM)
++          (check-exit child signal SIGTERM)
++          (await-process-gone pid)))
++      (with-child (child (start-process! gxi (parent 'end) gxexec: #t))
++        (let (pid (string->number (string-trim-eol (read-line-from (child.stdout)))))
++          (check-exit child code 3)
++          (await-process-gone pid)))
++      ;; the owner of a job is killed on its own
++      (with-child (child (start-process! gxi (parent 'job)))
++        (let (pid (string->number (string-trim-eol (read-line-from (child.stdout)))))
++          (check (process-gone? pid) => #f)
++          (child.signal SIGKILL)
++          (await-process-gone pid)))
++      ;; and without a job the grandchild goes on
++      (with-child (child (start-process! gxi (parent 'wait)))
++        (let (pid (string->number (string-trim-eol (read-line-from (child.stdout)))))
++          (child.signal SIGKILL)
++          (check-exit child signal SIGKILL)
++          (check (process-gone? pid) => #f)
++          (kill pid SIGKILL)
++          (await-process-gone pid))))
++
++    (test-case "a terminal"
++      (with-child (child (start-process! gxi
++                           (program '(import :std/os/pty)
++                                    '(begin
++                                       (let-values (((rows columns) (terminal-size 1)))
++                                         (displayln "size " rows " " columns))
++                                       (force-output)
++                                       (read-line)
++                                       (let-values (((rows columns) (terminal-size 1)))
++                                         (displayln "now " rows " " columns " end"))
++                                       (force-output)))
++                           terminal: #t rows: 30 columns: 100))
++        (check (child.terminal?) => #t)
++        (check (child.stderr) => #f)
++        (using ((output (child.stdout) : Reader) (input (child.stdin) : Writer))
++          (def buffer (make-u8vector 1000))
++          (def (read-until text)
++            (let loop ((seen ""))
++              (if (string-contains (plain-text seen) text)
++                #t
++                (let (n (output.read buffer))
++                  (if (fxzero? n) seen
++                    (loop (string-append seen (utf8->string buffer 0 n))))))))
++          (check (read-until "size 30 100") => #t)
++          (child.resize 40 90)
++          (input.write (string->utf8 "next\r"))
++          (check (read-until "now 40 90") => #t)
++          ;; the end of the child is the end of the output
++          (read-all-from-reader output))
++        (check-exit child code 0)))
++
++    (test-case "many at once"
++      (for-each thread-join!/error
++        (map (lambda (index)
++               (spawn-thread
++                (lambda ()
++                  (with-child (child (start-process! gxi (program `(begin (display ,index) (exit ,index)))))
++                    (check (process-output (child.stdout)) => (number->string index))
++                    (check-exit child code index)))))
++             '(0 1 2 3 4 5 6 7))))
++
++    (test-case "what isn't there raises an error"
++      (check-exception (open-pty) os-error?)
++      (check-exception (kill -1 SIGTERM) os-error?)
++      (check-exception (add-signal-handler! SIGCHLD void) ContractViolation?))))
+diff --git a/src/std/os/process-windows.h b/src/std/os/process-windows.h
+new file mode 100644
+index 000000000..a466cc430
+--- /dev/null
++++ b/src/std/os/process-windows.h
+@@ -0,0 +1,600 @@
++/* Copyright Gerbil contributors. Pipes and native process launch on Windows.
++   The module that includes this has (C-windows-errors) first. */
++#include <io.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <string.h>
++#include <stdlib.h>
++#include <wchar.h>
++
++#ifndef EXTENDED_STARTUPINFO_PRESENT
++#define EXTENDED_STARTUPINFO_PRESENT 0x00080000
++#endif
++/* ProcThreadAttributeValue (ProcThreadAttribute..., FALSE, TRUE, FALSE) */
++#define GERBIL_ATTRIBUTE_HANDLE_LIST   0x00020002
++#define GERBIL_ATTRIBUTE_JOB_LIST      0x0002000D
++#define GERBIL_ATTRIBUTE_PSEUDOCONSOLE 0x00020016
++#define GERBIL_CONTROL_C_EXIT 0xC000013A
++#define GERBIL_UNSAFE_BATCH_ARGUMENT (-10000)
++
++struct process_fds { int fd[5], child[5], rows, columns; };
++
++static int gerbil_spawn_errno (DWORD code)
++{
++  switch (code)
++    {
++    case ERROR_BAD_EXE_FORMAT:
++    case ERROR_INVALID_EXE_SIGNATURE:
++    case ERROR_EXE_MACHINE_TYPE_MISMATCH: return ENOEXEC;
++    case 740 /* ERROR_ELEVATION_REQUIRED */: return EACCES;
++    case ERROR_FILENAME_EXCED_RANGE: return E2BIG; /* the command line */
++    default: return gerbil_errno (code);
++    }
++}
++
++/* fd[0] is for reading and fd[1] for writing; a child doesn't inherit them. */
++static int gerbil_process_pipe (int fd[2])
++{
++  HANDLE r, w;
++  if (!CreatePipe (&r, &w, NULL, 65536))
++    return -gerbil_errno (GetLastError ());
++  fd[0] = _open_osfhandle ((intptr_t)r, _O_BINARY | _O_NOINHERIT);
++  if (fd[0] < 0)
++    {
++      int error = errno;
++      CloseHandle (r); CloseHandle (w);
++      return -error;
++    }
++  fd[1] = _open_osfhandle ((intptr_t)w, _O_BINARY | _O_NOINHERIT);
++  if (fd[1] < 0)
++    {
++      int error = errno;
++      _close (fd[0]); CloseHandle (w);
++      fd[0] = -1;
++      return -error;
++    }
++  return 0;
++}
++
++/* The command of the owner, for the monitor of other systems, isn't used here. */
++static int gerbil_prepare_process (struct process_fds *result, int monitored, int terminal,
++                                   int merged, int pipe_stdin, int rows, int columns)
++{
++  int channels[5][2], error = 0;
++  (void)monitored;
++  for (int i = 0; i < 5; ++i)
++    result->fd[i] = result->child[i] = channels[i][0] = channels[i][1] = -1;
++  result->rows = rows;
++  result->columns = columns;
++  if (!terminal && !pipe_stdin)
++    {
++      HANDLE h = (HANDLE)_get_osfhandle (0), copy;
++      if (h == INVALID_HANDLE_VALUE || h == (HANDLE)(intptr_t)-2)
++        return -EBADF;
++      if (!DuplicateHandle (GetCurrentProcess (), h, GetCurrentProcess (), &copy,
++                            0, FALSE, DUPLICATE_SAME_ACCESS))
++        return -gerbil_errno (GetLastError ());
++      channels[2][0] = _open_osfhandle ((intptr_t)copy, _O_BINARY | _O_NOINHERIT);
++      if (channels[2][0] < 0)
++        {
++          error = -errno;
++          CloseHandle (copy);
++          return error;
++        }
++    }
++  /* 1: events; 2: stdin; 3: stdout; 4: stderr. */
++  for (int i = 1; i < (terminal || merged ? 4 : 5) && !error; ++i)
++    if (i != 2 || terminal || pipe_stdin)
++      error = gerbil_process_pipe (channels[i]);
++  if (!error)
++    {
++      int parent[5] = {-1, channels[1][0], channels[2][1], channels[3][0], channels[4][0]};
++      int child[5] = {channels[2][0], channels[3][1], channels[4][1], -1, channels[1][1]};
++      DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT; /* only for the end of the parent */
++      for (int i = 1; i < 5 && !error; ++i)
++        if (parent[i] >= 0
++            && !SetNamedPipeHandleState ((HANDLE)_get_osfhandle (parent[i]), &mode, NULL, NULL))
++          error = -gerbil_errno (GetLastError ());
++      if (!error)
++        {
++          memcpy (result->fd, parent, sizeof parent);
++          memcpy (result->child, child, sizeof child);
++          return 0;
++        }
++    }
++  for (int i = 0; i < 5; ++i)
++    for (int j = 0; j < 2; ++j)
++      if (channels[i][j] >= 0) _close (channels[i][j]);
++  return error;
++}
++
++static void gerbil_close_child_fds (struct process_fds *fds)
++{
++  for (int i = 0; i < 5; ++i)
++    if (fds->child[i] >= 0) { _close (fds->child[i]); fds->child[i] = -1; }
++}
++
++/* A string that grows; after an error it takes no more. */
++struct gerbil_wide_buffer { WCHAR *s; size_t length, size; int error; };
++
++static void gerbil_put (struct gerbil_wide_buffer *b, WCHAR c)
++{
++  if (b->error) return;
++  if (b->length == b->size)
++    {
++      size_t size = b->size ? 2 * b->size : 256;
++      WCHAR *s = realloc (b->s, size * sizeof *s);
++      if (!s) { b->error = ENOMEM; return; }
++      b->s = s;
++      b->size = size;
++    }
++  b->s[b->length++] = c;
++}
++
++static void gerbil_put_string (struct gerbil_wide_buffer *b, const WCHAR *s)
++{
++  while (*s) gerbil_put (b, *s++);
++}
++
++static WCHAR *gerbil_wide (const char *s, int *error)
++{
++  int n = MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0);
++  WCHAR *w;
++  if (n == 0) { *error = gerbil_errno (GetLastError ()); return NULL; }
++  w = malloc (n * sizeof *w);
++  if (!w) { *error = ENOMEM; return NULL; }
++  MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, n);
++  return w;
++}
++
++/* An argument, as the C runtime and CommandLineToArgvW read it: a backslash is only special
++   before a quote. More is quoted than needed for them, as some programs have other rules:
++   those of Cygwin expand * and ? outside quotes, for example. */
++static void gerbil_put_argument (struct gerbil_wide_buffer *b, const WCHAR *arg, int always)
++{
++  size_t backslashes = 0;
++  int quote = always || !*arg;
++  for (const WCHAR *p = arg; *p && !quote; ++p)
++    quote = !((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9')
++              || wcschr (L"-_./\\:=,+@", *p));
++  if (!quote) { gerbil_put_string (b, arg); return; }
++  gerbil_put (b, '"');
++  for (; *arg; ++arg)
++    {
++      if (*arg == '\\') ++backslashes;
++      else
++        {
++          if (*arg == '"')
++            for (size_t i = 0; i <= backslashes; ++i) gerbil_put (b, '\\');
++          backslashes = 0;
++        }
++      gerbil_put (b, *arg);
++    }
++  while (backslashes--) gerbil_put (b, '\\');
++  gerbil_put (b, '"');
++}
++
++/* cmd.exe reads the command line of a batch file once more, and has no safe way to write
++   some characters (CVE-2024-24576). */
++static int gerbil_safe_for_batch (const WCHAR *s)
++{
++  for (; *s; ++s)
++    if (*s == '"' || *s == '%' || *s == '\r' || *s == '\n') return 0;
++  return 1;
++}
++
++static int gerbil_batch_file (const WCHAR *path)
++{
++  size_t n = wcslen (path);
++  return n > 4 && (_wcsicmp (path + n - 4, L".bat") == 0 || _wcsicmp (path + n - 4, L".cmd") == 0);
++}
++
++static int gerbil_is_file (const WCHAR *path)
++{
++  DWORD attributes = GetFileAttributesW (path);
++  return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
++}
++
++/* The full name of the program: without the dots and spaces at the end that Windows ignores,
++   and with .exe if only that file is there. */
++static WCHAR *gerbil_program_path (const char *path, int *error)
++{
++  WCHAR *result = NULL, *wide = gerbil_wide (path, error);
++  DWORD n, attributes;
++  if (!wide) return NULL;
++  n = GetFullPathNameW (wide, 0, NULL, NULL);
++  if (n && (result = malloc ((n + 5) * sizeof *result)))
++    n = GetFullPathNameW (wide, n, result, NULL);
++  free (wide);
++  if (!n || !result)
++    {
++      *error = n ? ENOMEM : gerbil_errno (GetLastError ());
++      free (result);
++      return NULL;
++    }
++  if (gerbil_is_file (result)) return result;
++  attributes = GetFileAttributesW (result);
++  *error = attributes == INVALID_FILE_ATTRIBUTES ? gerbil_errno (GetLastError ()) : EACCES;
++  wcscat (result, L".exe");
++  if (gerbil_is_file (result)) return result;
++  free (result);
++  return NULL;
++}
++
++/* The command line. For a batch file, *program becomes cmd.exe. */
++static WCHAR *gerbil_command_line (WCHAR **program, char **argv, int *error)
++{
++  struct gerbil_wide_buffer b = {NULL, 0, 0, 0};
++  int batch = gerbil_batch_file (*program);
++  if (batch)
++    {
++      WCHAR *cmd = malloc ((MAX_PATH + 9) * sizeof *cmd);
++      UINT n = cmd ? GetSystemDirectoryW (cmd, MAX_PATH) : 0;
++      if (!gerbil_safe_for_batch (*program))
++        { free (cmd); *error = -GERBIL_UNSAFE_BATCH_ARGUMENT; return NULL; }
++      if (n == 0 || n > MAX_PATH) { free (cmd); *error = cmd ? ENOENT : ENOMEM; return NULL; }
++      wcscat (cmd, L"\\cmd.exe");
++      gerbil_put_string (&b, L"cmd.exe /d /e:ON /v:OFF /s /c \"");
++      gerbil_put_argument (&b, *program, 1);
++      free (*program);
++      *program = cmd;
++    }
++  for (int i = batch; argv[i]; ++i)
++    {
++      int bad;
++      WCHAR *arg = gerbil_wide (argv[i], error);
++      if (!arg) { free (b.s); return NULL; }
++      /* The name of the program ends at the next quote, whatever is before it. */
++      bad = batch ? !gerbil_safe_for_batch (arg) : i == 0 && wcschr (arg, '"') != NULL;
++      if (bad)
++        {
++          *error = batch ? -GERBIL_UNSAFE_BATCH_ARGUMENT : EINVAL;
++          free (arg); free (b.s);
++          return NULL;
++        }
++      if (i) gerbil_put (&b, ' ');
++      if (i || batch) gerbil_put_argument (&b, arg, batch);
++      else { gerbil_put (&b, '"'); gerbil_put_string (&b, arg); gerbil_put (&b, '"'); }
++      free (arg);
++    }
++  if (batch) gerbil_put (&b, '"');
++  gerbil_put (&b, 0);
++  if (b.error) { *error = b.error; free (b.s); return NULL; }
++  return b.s;
++}
++
++static size_t gerbil_name_length (const WCHAR *entry)
++{
++  const WCHAR *end = *entry ? wcschr (entry + 1, '=') : NULL; /* =C: is a name too */
++  return end ? (size_t)(end - entry) : wcslen (entry);
++}
++
++static int gerbil_compare_entries (const void *a, const void *b)
++{
++  const WCHAR *x = *(WCHAR* const*)a, *y = *(WCHAR* const*)b;
++  return CompareStringOrdinal (x, (int)gerbil_name_length (x), y, (int)gerbil_name_length (y), TRUE)
++         - CSTR_EQUAL;
++}
++
++/* The environment, in the order Windows wants. Many programs, and the random numbers and
++   sockets of Windows, don't work without SystemRoot, so it is there in any case. */
++static WCHAR *gerbil_environment (char **env, int *error)
++{
++  struct gerbil_wide_buffer b = {NULL, 0, 0, 0};
++  size_t count = 0, n = 0;
++  int root = 0;
++  WCHAR **entries, value[MAX_PATH + 12] = L"SystemRoot=";
++  while (env[count]) ++count;
++  entries = calloc (count + 1, sizeof *entries);
++  if (!entries) { *error = ENOMEM; return NULL; }
++  for (; n < count; ++n)
++    {
++      entries[n] = gerbil_wide (env[n], error);
++      if (!entries[n]) goto done;
++      if (_wcsnicmp (entries[n], L"SystemRoot=", 11) == 0) root = 1;
++    }
++  if (!root)
++    {
++      DWORD length = GetEnvironmentVariableW (L"SystemRoot", value + 11, MAX_PATH);
++      if (length > 0 && length < MAX_PATH)
++        {
++          entries[n] = _wcsdup (value);
++          if (!entries[n]) { *error = ENOMEM; goto done; }
++          ++n;
++        }
++    }
++  qsort (entries, n, sizeof *entries, gerbil_compare_entries);
++  for (size_t i = 0; i < n; ++i)
++    if (*entries[i])
++      {
++        gerbil_put_string (&b, entries[i]);
++        gerbil_put (&b, 0);
++      }
++  if (b.length == 0) gerbil_put (&b, 0);
++  gerbil_put (&b, 0);
++  if (b.error) { *error = b.error; free (b.s); b.s = NULL; }
++done:
++  while (n > 0) free (entries[--n]);
++  free (entries);
++  return b.s;
++}
++
++/* Pseudoconsoles are there since Windows 10 1809. */
++typedef HRESULT (WINAPI *gerbil_create_console_fn) (COORD, HANDLE, HANDLE, DWORD, void **);
++typedef HRESULT (WINAPI *gerbil_resize_console_fn) (void *, COORD);
++typedef void (WINAPI *gerbil_close_console_fn) (void *);
++
++static void *gerbil_kernel_function (const char *name)
++{
++  return (void*)GetProcAddress (GetModuleHandleW (L"kernel32.dll"), name);
++}
++
++/* A child. The owner has one reference, and the wait for its end has another. */
++typedef struct gerbil_process
++{
++  CRITICAL_SECTION lock;
++  int refs;
++  HANDLE process, job, wait, events;
++  void *console;
++  DWORD pid;
++  int signo;  /* what ended it, when this program did */
++} gerbil_process;
++
++static gerbil_process *gerbil_make_process (void)
++{
++  gerbil_process *p = calloc (1, sizeof *p);
++  if (p) { InitializeCriticalSection (&p->lock); p->refs = 1; }
++  return p;
++}
++
++/* Called with the lock, which it leaves. */
++static void gerbil_process_unref (gerbil_process *p)
++{
++  int refs = --p->refs;
++  LeaveCriticalSection (&p->lock);
++  if (refs > 0) return;
++  if (p->process) CloseHandle (p->process);
++  if (p->job) CloseHandle (p->job);
++  if (p->events) CloseHandle (p->events);
++  DeleteCriticalSection (&p->lock);
++  free (p);
++}
++
++static void gerbil_close_console (gerbil_process *p)
++{
++  void *console;
++  EnterCriticalSection (&p->lock);
++  console = p->console;
++  p->console = NULL;
++  LeaveCriticalSection (&p->lock);
++  /* it can wait until the output is read or the pipe is closed */
++  if (console) ((gerbil_close_console_fn)gerbil_kernel_function ("ClosePseudoConsole")) (console);
++}
++
++static ___SCMOBJ gerbil_process_release (void *ptr)
++{
++  gerbil_process *p = ptr;
++  gerbil_close_console (p);
++  EnterCriticalSection (&p->lock);
++  if (p->job) { CloseHandle (p->job); p->job = NULL; } /* ends what is left in it */
++  gerbil_process_unref (p);
++  return ___FIX (___NO_ERR);
++}
++
++/* This runs in a thread of Windows when the child has ended. The rest of its job is ended
++   too. Then the events pipe gets the exit code (7), or a negative signal number (2). */
++static VOID CALLBACK gerbil_process_ended (PVOID context, BOOLEAN timeout)
++{
++  gerbil_process *p = context;
++  int32_t event[2];
++  DWORD code = 0, n;
++  (void)timeout;
++  EnterCriticalSection (&p->lock);
++  GetExitCodeProcess (p->process, &code);
++  event[0] = 7;
++  event[1] = (int32_t)code;
++  if (p->signo && code == (DWORD)(128 + p->signo)) { event[0] = 2; event[1] = -p->signo; }
++  else if (code == GERBIL_CONTROL_C_EXIT) { event[0] = 2; event[1] = -SIGINT; }
++  if (p->job) TerminateJobObject (p->job, 128 + 9);
++  for (int i = 0; p->job && i < 5000; ++i)
++    {
++      JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info;
++      if (!QueryInformationJobObject (p->job, JobObjectBasicAccountingInformation,
++                                      &info, sizeof info, NULL)
++          || info.ActiveProcesses == 0)
++        break;
++      LeaveCriticalSection (&p->lock);
++      Sleep (1);
++      EnterCriticalSection (&p->lock);
++    }
++  WriteFile (p->events, event, sizeof event, &n, NULL); /* the pipe is empty: no wait */
++  CloseHandle (p->events);
++  p->events = NULL;
++  LeaveCriticalSection (&p->lock);
++  gerbil_close_console (p); /* gives the reader of the terminal its end of file */
++  EnterCriticalSection (&p->lock);
++  UnregisterWait (p->wait);
++  gerbil_process_unref (p);
++}
++
++static int gerbil_open_console (gerbil_process *p, struct process_fds *fds)
++{
++  gerbil_create_console_fn create =
++    (gerbil_create_console_fn)gerbil_kernel_function ("CreatePseudoConsole");
++  COORD size;
++  HRESULT result;
++  if (!create) return -ENOSYS;
++  if (fds->rows > 32767 || fds->columns > 32767) return -EINVAL;
++  size.X = fds->columns;
++  size.Y = fds->rows;
++  result = create (size, (HANDLE)_get_osfhandle (fds->child[0]),
++                   (HANDLE)_get_osfhandle (fds->child[1]), 0, &p->console);
++  if (SUCCEEDED (result)) return 0;
++  p->console = NULL;
++  return -gerbil_errno (HRESULT_CODE (result));
++}
++
++static int gerbil_open_job (gerbil_process *p)
++{
++  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
++  ZeroMemory (&limits, sizeof limits);
++  /* Windows closes the job when this program ends, whatever ended it. */
++  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
++  p->job = CreateJobObjectW (NULL, NULL);
++  if (!p->job
++      || !SetInformationJobObject (p->job, JobObjectExtendedLimitInformation,
++                                   &limits, sizeof limits))
++    return -gerbil_errno (GetLastError ());
++  return 0;
++}
++
++static int gerbil_spawn (gerbil_process *p, struct process_fds *fds, const char *path,
++                         char **argv, char **env, const char *directory,
++                         int terminal, int monitored)
++{
++  int error = 0, count = 0, attributes = 0;
++  WCHAR *program = NULL, *line = NULL, *environment = NULL, *cwd = NULL;
++  HANDLE std[3] = {NULL, NULL, NULL}, inherited[3], me = GetCurrentProcess ();
++  LPPROC_THREAD_ATTRIBUTE_LIST list = NULL;
++  SIZE_T size = 0;
++  STARTUPINFOEXW si;
++  PROCESS_INFORMATION pi;
++  DWORD attribute, flags = CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
++  /* an error of Windows ends the function through the label "failed" */
++#define GERBIL_TRY(expr) do { if (!(expr)) goto failed; } while (0)
++
++  cwd = gerbil_wide (directory, &error);
++  if (!cwd) goto done;
++  attribute = GetFileAttributesW (cwd);
++  GERBIL_TRY (attribute != INVALID_FILE_ATTRIBUTES);
++  if (!(attribute & FILE_ATTRIBUTE_DIRECTORY)) { error = ENOTDIR; goto done; }
++  if (!(program = gerbil_program_path (path, &error))
++      || !(line = gerbil_command_line (&program, argv, &error))
++      || !(environment = gerbil_environment (env, &error)))
++    goto done;
++  error = terminal ? -gerbil_open_console (p, fds) : 0;
++  if (!error && monitored) error = -gerbil_open_job (p);
++  if (error) goto done;
++
++  ZeroMemory (&si, sizeof si);
++  si.StartupInfo.cb = sizeof si;
++  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES; /* also for a terminal, or it gets ours */
++  InitializeProcThreadAttributeList (NULL, 2, 0, &size);
++  list = malloc (size);
++  if (!list) { error = ENOMEM; goto done; }
++  GERBIL_TRY (InitializeProcThreadAttributeList (list, 2, 0, &size));
++  attributes = 1;
++  if (terminal)
++    GERBIL_TRY (UpdateProcThreadAttribute (list, 0, GERBIL_ATTRIBUTE_PSEUDOCONSOLE,
++                                           p->console, sizeof p->console, NULL, NULL));
++  else
++    {
++      /* The child gets copies of these handles, and no other. */
++      for (int i = 0; i < 3; ++i)
++        {
++          int fd = fds->child[i];
++          if (fd < 0) { std[i] = std[1]; continue; } /* stderr goes to stdout */
++          GERBIL_TRY (DuplicateHandle (me, (HANDLE)_get_osfhandle (fd), me, &std[i],
++                                       0, TRUE, DUPLICATE_SAME_ACCESS));
++          inherited[count++] = std[i];
++        }
++      si.StartupInfo.hStdInput = std[0];
++      si.StartupInfo.hStdOutput = std[1];
++      si.StartupInfo.hStdError = std[2];
++      GERBIL_TRY (UpdateProcThreadAttribute (list, 0, GERBIL_ATTRIBUTE_HANDLE_LIST, inherited,
++                                             count * sizeof *inherited, NULL, NULL));
++      if (GetConsoleCP () == 0) flags |= CREATE_NO_WINDOW; /* no console to share */
++    }
++  if (monitored)
++    {
++      flags |= CREATE_NEW_PROCESS_GROUP; /* for Ctrl-Break */
++      GERBIL_TRY (UpdateProcThreadAttribute (list, 0, GERBIL_ATTRIBUTE_JOB_LIST, &p->job,
++                                             sizeof p->job, NULL, NULL));
++    }
++  si.lpAttributeList = list;
++  /* Events before the start: nothing may fail afterwards. */
++  GERBIL_TRY (DuplicateHandle (me, (HANDLE)_get_osfhandle (fds->child[4]), me, &p->events,
++                               0, FALSE, DUPLICATE_SAME_ACCESS));
++  if (!CreateProcessW (program, line, NULL, NULL, !terminal, flags | CREATE_SUSPENDED,
++                       environment, cwd, &si.StartupInfo, &pi))
++    goto failed;
++  p->process = pi.hProcess;
++  p->pid = pi.dwProcessId;
++  EnterCriticalSection (&p->lock);
++  if (RegisterWaitForSingleObject (&p->wait, p->process, gerbil_process_ended, p, INFINITE,
++                                   WT_EXECUTEONLYONCE | WT_EXECUTELONGFUNCTION))
++    {
++      ++p->refs;
++      ResumeThread (pi.hThread);
++    }
++  else
++    {
++      error = gerbil_errno (GetLastError ());
++      TerminateProcess (p->process, 128 + 9);
++    }
++  LeaveCriticalSection (&p->lock);
++  CloseHandle (pi.hThread);
++  goto done;
++failed:
++  error = gerbil_spawn_errno (GetLastError ());
++done:
++#undef GERBIL_TRY
++  while (count > 0) CloseHandle (inherited[--count]);
++  if (attributes) DeleteProcThreadAttributeList (list);
++  free (list);
++  free (program); free (line); free (environment); free (cwd);
++  return -error;
++}
++
++/* SIGTERM and SIGKILL end the process, or the job, at once. SIGINT and SIGBREAK are a
++   Ctrl-Break for the group of a monitored process, if it has the same console. */
++static int gerbil_process_signal (gerbil_process *p, int signo, int group)
++{
++  int error = 0, previous;
++  EnterCriticalSection (&p->lock);
++  if (WaitForSingleObject (p->process, 0) != WAIT_OBJECT_0)
++    switch (signo)
++      {
++      case 9:
++      case SIGTERM:
++        previous = p->signo;
++        p->signo = signo;
++        if (!(group && p->job ? TerminateJobObject (p->job, 128 + signo)
++                              : TerminateProcess (p->process, 128 + signo)))
++          {
++            DWORD code = GetLastError ();
++            p->signo = previous;
++            if (code != ERROR_ACCESS_DENIED) /* it is ending already */
++              error = gerbil_errno (code);
++          }
++        break;
++      case SIGINT:
++      case SIGBREAK:
++        if (!p->job) error = EINVAL;
++        else if (!GenerateConsoleCtrlEvent (CTRL_BREAK_EVENT, p->pid))
++          error = gerbil_errno (GetLastError ());
++        break;
++      default:
++        error = EINVAL;
++      }
++  LeaveCriticalSection (&p->lock);
++  return -error;
++}
++
++static int gerbil_process_resize (gerbil_process *p, int rows, int columns)
++{
++  int error = 0;
++  COORD size;
++  if (rows > 32767 || columns > 32767) return -EINVAL;
++  size.X = columns;
++  size.Y = rows;
++  EnterCriticalSection (&p->lock);
++  if (p->console)
++    {
++      HRESULT result = ((gerbil_resize_console_fn)gerbil_kernel_function ("ResizePseudoConsole"))
++                         (p->console, size);
++      if (FAILED (result)) error = gerbil_errno (HRESULT_CODE (result));
++    }
++  LeaveCriticalSection (&p->lock);
++  return -error;
++}
+diff --git a/src/std/os/process-windows.ss b/src/std/os/process-windows.ss
+new file mode 100644
+index 000000000..2e0a40881
+--- /dev/null
++++ b/src/std/os/process-windows.ss
+@@ -0,0 +1,117 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Internal native process launch boundary for Windows, in place of ./process-native
++(import :std/error
++        :std/ffi
++        ./error
++        ./device
++        ./file)
++(export (except-out #t ffi-make-process ffi-spawn))
++
++(C-ffi-macrology)
++(C-windows-errors)
++(C-include "<signal.h>")
++(C-include-file "process-windows.h")
++(def-C-struct process_fds)
++(def-C-type/pointer gerbil_process release: "gerbil_process_release")
++
++;; Start the child. Its end goes to the events pipe, see process-windows.h.
++;; There is no monitor program: a monitored child is in a job object of its own.
++(def (native-spawn! (fds         : process_fds)
++                    (path        : :string)
++                    (argv        : List)
++                    (environment : List)
++                    (directory   : :string)
++                    (terminal?   : :boolean)
++                    (monitored?  : :boolean))
++  => :foreign
++  (let* ((child (check-pointer start-process! (ffi-make-process)))
++         (result (ffi-spawn child (raw-c-struct-body fds) path argv environment directory
++                            terminal? monitored?)))
++    (cond
++     ((fxzero? result) child)
++     ((fx= result -10000)
++      (raise-bad-argument start-process!
++        "arguments that are safe for a batch file, without double quotes, % and line ends" path))
++     (else
++      (let (errno (fx- result))
++        (raise-os-error start-process! errno path: path))))))
++
++;; A signature that the caller shares with ./process-native, for the program that isn't here.
++(def (native-spawn-monitor! (fds    : process_fds)
++                            (helper : :string)
++                            (argv   : List))
++  => :void
++  (raise-context-error start-process! "Windows has no monitor program" helper))
++
++;; fd has 5 slots: 0 isn't used, then events, stdin, stdout and stderr (process-windows.h).
++;; Transfer each descriptor once; a failed device wrapper still closes its fd.
++(def (native-process-take-device! (fds       : process_fds)
++                                  (index     :~ (in-range? 0 5) :- :fixnum)
++                                  (direction : :fixnum))
++  => (Maybe FileDevice)
++  (let (fd (native-process-take-fd! fds index))
++    (and (fx>= fd 0)
++         (FileDevice
++          (with-error (__close-fd fd)
++            (__open-raw-device 'process fd direction))
++          fd direction "process"))))
++
++(def (native-process-discard! (fds : process_fds))
++  => :void
++  (native-process-close-child-fds! fds)
++  (let loop ((index 0))
++    (when (fx< index 5)
++      (let (fd (native-process-take-fd! fds index))
++        (when (fx>= fd 0) (__close-fd fd)))
++      (loop (fx1+ index)))))
++
++(def-C (native-process-take-fd! (fds :- process_fds) (index :- :fixnum))
++  => :fixnum
++  "({ int fd = ___arg1->fd[___arg2]; ___arg1->fd[___arg2] = -1; fd; })")
++
++(def-C (native-process-prepare! (fds       :- process_fds)
++                                (monitored :- :fixnum)
++                                (terminal  :- :fixnum)
++                                (merged    :- :fixnum)
++                                (pipe-in   :- :fixnum)
++                                (rows      :- :fixnum)
++                                (columns   :- :fixnum))
++  => :fixnum
++  "gerbil_prepare_process(___arg1, ___arg2, ___arg3, ___arg4, ___arg5, ___arg6, ___arg7)")
++
++(def-C (native-process-close-child-fds! (fds :- process_fds))
++  => :void
++  "gerbil_close_child_fds(___arg1)")
++
++(def-C-lambda ffi-make-process () gerbil_process*
++  "___return (gerbil_make_process ());")
++
++(def-C-lambda (ffi-spawn (child     : gerbil_process*)
++                         (fds       : scheme-object)
++                         (path      : nonnull-UTF-8-string)
++                         (argv      : nonnull-UTF-8-string-list)
++                         (env       : nonnull-UTF-8-string-list)
++                         (directory : nonnull-UTF-8-string)
++                         (terminal  : bool)
++                         (monitored : bool))
++  => int
++  "___return (gerbil_spawn (___arg1, ___U8VECTOR_AS (struct process_fds*, ___arg2),
++                            ___arg3, ___arg4, ___arg5, ___arg6, ___arg7, ___arg8));")
++
++(def-C-lambda (native-child-pid (child : gerbil_process*))
++  => int
++  "___return (___arg1->pid);")
++
++;; The result is 0 or a negative errno. A child that has ended isn't an error.
++(def-C-lambda (native-child-signal (child : gerbil_process*)
++                                   (signo : int)
++                                   (group : bool))
++  => int
++  "___return (gerbil_process_signal (___arg1, ___arg2, ___arg3));")
++
++(def-C-lambda (native-child-resize (child   : gerbil_process*)
++                                   (rows    : int)
++                                   (columns : int))
++  => int
++  "___return (gerbil_process_resize (___arg1, ___arg2, ___arg3));")
 diff --git a/src/std/os/process.ss b/src/std/os/process.ss
-index 6d3ac740d..5830e85eb 100644
+index 6d3ac740d..9992a4fd3 100644
 --- a/src/std/os/process.ss
 +++ b/src/std/os/process.ss
-@@ -338,7 +338,10 @@
+@@ -11,8 +11,10 @@
+         ./file
+         ./error
+         ./signal
+-        ./pty
+-        ./process-native)
++        ./pty)
++(cond-expand
++  (windows (import ./process-windows))
++  (else (import ./process-native)))
+ (export (interface-out Process)
+         (struct-out ProcessExit)
+         start-process!
+@@ -145,15 +147,6 @@
+ ;; A Process can outlive both the thread group that starts it and the one that stops it.
+ (def process-thread-group (make-detached-thread-group 'native-process))
+ 
+-(def (direct-process-exit-thread (dev : :foreign))
+-  => ProcessExit
+-  (let (event (##make-io-condvar-for-event dev))
+-    (let loop ()
+-      (let (status (##os-device-process-status dev))
+-        (if status
+-          (process-exit (native-process-exit-value status))
+-          (begin (##wait-for-io! event #t) (loop)))))))
+-
+ (def (monitor-process-exit-thread (events : Reader)
+                           (buffer : :u8vector))
+   => ProcessExit
+@@ -161,10 +154,57 @@
+     (let-values (((kind value) (process-event events buffer)))
+       (case kind
+         ((2) (process-exit value))
++        ;; an exit code of Windows, which has 32 bits
++        ((7) (make-ProcessExit code: (if (fxnegative? value) (fx+ value 4294967296) value)))
+         ((3) (raise-os-error Process.wait value))
+         (else (raise-io-error Process.wait "invalid native monitor event" kind))))
+     (events.close)))
+ 
++;; What differs without a monitor program: how a child is started, observed and signaled.
++(cond-expand
++  (windows
++   (defrule (monitor-program? gxexec?) #f)
++
++   (defrule (spawn-child! fds path argv environment directory terminal? gxexec?)
++     (native-spawn! fds path argv environment directory terminal? gxexec?))
++
++   (defrule (child-signal! child signo group?)
++     (do-syscall (native-child-signal child signo group?)))
++
++   (def (observe-child! (self   : native-process)
++                        (buffer : :u8vector)
++                        (path   : :string))
++     => :void
++     (set! self.pid (native-child-pid self.child))
++     (set! self.observer (spawn-thread (cut monitor-process-exit-thread self.events buffer)
++                                       'process-exit process-thread-group))))
++  (else
++   (defrule (monitor-program? gxexec?) gxexec?)
++
++   (defrule (spawn-child! fds path argv environment directory terminal? gxexec?)
++     (native-raw-spawn! fds path argv environment directory terminal?))
++
++   (defrule (child-signal! child signo group?)
++     (do-syscall (##os-device-process-signal child signo)))
++
++   (def (direct-process-exit-thread (dev : :foreign))
++     => ProcessExit
++     (let (event (##make-io-condvar-for-event dev))
++       (let loop ()
++         (let (status (##os-device-process-status dev))
++           (if status
++             (process-exit (native-process-exit-value status))
++             (begin (##wait-for-io! event #t) (loop)))))))
++
++   (def (observe-child! (self   : native-process)
++                        (buffer : :u8vector)
++                        (path   : :string))
++     => :void
++     (check-process-exec! self.events buffer path)
++     (set! self.pid (##os-device-process-pid self.child))
++     (set! self.observer (spawn-thread (cut direct-process-exit-thread self.child)
++                                       'process-exit process-thread-group)))))
++
+ ;; Start an executable with argv including argv[0], like std/os/exec.
+ ;; Use gxexec for managed jobs: its monitor survives owner death, sends TERM/CONT
+ ;; to the payload group, escalates to KILL after grace, and cleans up remaining
+@@ -178,6 +218,7 @@
+ ;; passes create options to the Podman executable at path using the private setup
+ ;; pipe. Its monitor owns the container by ID until observed removal; pid is
+ ;; the local attach client. environment: configures the trusted Podman CLI.
++;; On Windows gxexec: #t needs no helper: the child is in a job object, and ends with it.
+ (def (start-process! (path : :string)
+                      (argv : (List :string))
+                      environment: (environment : (List :string) :=
+@@ -226,8 +267,8 @@
+       (unwind-protect!
+         (begin
+           (set! self.events (Reader (InputFileIO dev: (native-process-take-device! fds 1 DIRECTION-IN))))
+-          (when gxexec?
+-            (set! self.control (Writer (OutputFileIO dev: (native-process-take-device! fds 0 DIRECTION-OUT)))))
++          (alet (control (native-process-take-device! fds 0 DIRECTION-OUT))
++            (set! self.control (Writer (OutputFileIO dev: control))))
+           (alet (input (native-process-take-device! fds 2 DIRECTION-OUT))
+             (set! self.input (Writer (OutputFileIO dev: input))))
+           (let (output (native-process-take-device! fds 3 DIRECTION-IN))
+@@ -239,7 +280,7 @@
+             (set! self.errors (Reader (InputFileIO dev: errors))))
+           (let* ((cwd (path-expand directory))
+                  (executable (path-expand path cwd)))
+-            (if gxexec?
++            (if (monitor-program? gxexec?)
+               (let (monitor (path-expand helper))
+                 (native-spawn-monitor! fds monitor
+                   (append [monitor (cond (inspect "5") (create "4") (delegate? "3") (cgroup "2") (else "1"))
+@@ -251,14 +292,10 @@
+                             (else []))
+                           [executable]
+                           argv)))
+-              (set! self.child (native-raw-spawn! fds executable argv environment cwd terminal?))))
++              (set! self.child (spawn-child! fds executable argv environment cwd terminal? gxexec?))))
+           (native-process-close-child-fds! fds)
+           (if self.child
+-            (begin
+-              (check-process-exec! self.events buffer path)
+-              (set! self.pid (##os-device-process-pid self.child))
+-              (set! self.observer (spawn-thread (cut direct-process-exit-thread self.child)
+-                              'process-exit process-thread-group)))
++            (observe-child! self buffer path)
+             (begin
+               (process-send-environment! self.control environment buffer)
+               (when create
+@@ -294,6 +331,46 @@
+         (native-process-discard! fds)
+         (unless owned? (native-process-close self))))))
+ 
++(cond-expand
++  (windows
++   ;; Gambit has no port for a file descriptor here. The port is one end of a pipe in memory,
++   ;; and a thread copies between the other end and the pipe of the child.
++   (def (call-with-copying-port (io     : :t)
++                                (input? : :boolean)
++                                (proc   : :procedure))
++     => :t
++     (let-values (((port far) (open-u8vector-pipe [char-encoding: 'UTF-8] [char-encoding: 'UTF-8])))
++       (def buffer (make-u8vector 8192))
++       (def (copy-input)
++         (using (writer io : Writer)
++           (let loop ()
++             (let (n (read-subu8vector buffer 0 (u8vector-length buffer) far 1))
++               (when (fxpositive? n)
++                 (writer.write buffer 0 n)
++                 (loop))))))
++       (def (copy-output)
++         (using (reader io : Reader)
++           (unwind-protect!
++             (let loop ()
++               (let (n (reader.read buffer))
++                 (when (fxpositive? n)
++                   (write-subu8vector buffer 0 n far)
++                   (force-output far)
++                   (loop))))
++             (close-output-port far))))
++       (let (copier (spawn-thread (if input? copy-input copy-output)
++                                  'process-port process-thread-group))
++         (unwind-protect!
++           (begin0 (proc port)
++             (when input?
++               (close-output-port port)
++               (thread-join!/error copier)))
++           (Closer-close io)
++           (close-port port)
++           ;; what the child still writes isn't read, and proc's own error counts
++           (with-catch void (cut thread-join!/error copier)))))))
++  (else))
++
+ ;; Lend a Scheme port for one pipe of a non-terminal child. The Gambit
+ ;; predefined port borrows the fd; the Process owns and closes the device.
+ (def (call-with-process-port (child  : Process)
+@@ -309,10 +386,13 @@
+       (raise-bad-argument call-with-process-port "redirected pipe" stream))
+     (using (file (interface-instance-object io) : FileIO)
+       (do-check-device-open call-with-process-port file.dev
+-        (let (port (##open-predefined file.dev.dir [stream (child.pid)] file.dev.fd))
+-          (unwind-protect
+-            (proc port)
+-            (unwind-protect! (close-port port) (Closer-close io))))))))
++        (cond-expand
++          (windows (call-with-copying-port io (eq? stream 'stdin) proc))
++          (else
++           (let (port (##open-predefined file.dev.dir [stream (child.pid)] file.dev.fd))
++             (unwind-protect
++               (proc port)
++               (unwind-protect! (close-port port) (Closer-close io))))))))))
+ 
+ (def (native-process-signal! (self   : native-process)
+                              (signo  : :fixnum)
+@@ -322,7 +402,7 @@
+     (when self.closed?
+       (raise-io-closed Process.signal "process closed"))
+     (if self.child
+-      (do-syscall (##os-device-process-signal self.child signo))
++      (child-signal! self.child signo group?)
+       (begin
+         (u8vector-s32-native-set! self.command 0 (if group? 2 1))
+         (u8vector-s32-native-set! self.command 4 signo)
+@@ -337,18 +417,23 @@
+    ((and self.child (not self.stopper))
      (if self.observer
        (begin
-         (do-syscall (##os-device-process-signal self.child SIGTERM))
+-        (do-syscall (##os-device-process-signal self.child SIGTERM))
 -        (do-syscall (##os-device-process-signal self.child SIGCONT))
++        (child-signal! self.child SIGTERM #t)
 +        ;; Windows has no SIGCONT, and SIGTERM ends the process at once
 +        (cond-expand
 +          (windows (void))
-+          (else (do-syscall (##os-device-process-signal self.child SIGCONT))))
++          (else (child-signal! self.child SIGCONT #t)))
          (set! self.stopper
            (spawn-thread
             (lambda ()
+              (unless (thread-join!/error self.observer self.grace #f)
+-               (do-syscall (##os-device-process-signal self.child SIGKILL))))
++               (child-signal! self.child SIGKILL #t)))
+            'process-stop process-thread-group)))
+       ;; Construction failed after exec, before an observer could be started.
+       (begin
+-        (do-syscall (##os-device-process-signal self.child SIGKILL))
+-        (direct-process-exit-thread self.child)))))
++        (child-signal! self.child SIGKILL #t)
++        (cond-expand
++          (windows (void))
++          (else (direct-process-exit-thread self.child)))))))
+   (void))
+ 
+ (def (native-process-close (self : native-process))
+@@ -412,4 +497,8 @@
+        (unless self.master
+          (raise-contract-violation Process.resize "process has no terminal"))
+        (do-check-device-open Process.resize self.master
+-         (terminal-resize! self.master.fd rows columns))))))
++         (cond-expand
++           (windows
++            (do-syscall (native-child-resize self.child rows columns))
++            (void))
++           (else (terminal-resize! self.master.fd rows columns))))))))
+diff --git a/src/std/os/pty-native.h b/src/std/os/pty-native.h
+index 2e147a2d8..a1ce70ee1 100644
+--- a/src/std/os/pty-native.h
++++ b/src/std/os/pty-native.h
+@@ -1,6 +1,57 @@
+ /* Copyright Gerbil contributors. Shared POSIX terminal primitives. */
+ #ifndef GERBIL_PTY_NATIVE_H
+ #define GERBIL_PTY_NATIVE_H
++#ifdef _WIN32
++/* The includer has (C-windows-errors) first. The console of a process has a size and modes,
++   but no file descriptors for its other side: see process-windows.h for a child in one. */
++#include <io.h>
++struct pty_fds { int master, slave; };
++struct terminal_state { DWORD mode; };
++struct winsize { unsigned short ws_row, ws_col; };
++static int gerbil_open_pty(struct pty_fds *p, int rows, int columns) {
++  p->master = p->slave = -1;
++  return -ENOSYS;
++}
++static int gerbil_terminal_size(int fd, struct winsize *size) {
++  CONSOLE_SCREEN_BUFFER_INFO info;
++  HANDLE screen, h = (HANDLE)_get_osfhandle(fd);
++  DWORD mode;
++  if (!GetConsoleMode(h, &mode)) return -ENOTTY;
++  if (!GetConsoleScreenBufferInfo(h, &info)) { /* fd is for the input */
++    screen = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE,
++                         FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
++    if (screen == INVALID_HANDLE_VALUE) return -gerbil_errno(GetLastError());
++    int done = GetConsoleScreenBufferInfo(screen, &info);
++    int error = done ? 0 : gerbil_errno(GetLastError());
++    CloseHandle(screen);
++    if (error) return -error;
++  }
++  size->ws_row = info.srWindow.Bottom - info.srWindow.Top + 1;
++  size->ws_col = info.srWindow.Right - info.srWindow.Left + 1;
++  return 0;
++}
++static int gerbil_terminal_resize(int fd, int rows, int columns) {
++  return -ENOSYS; /* the window belongs to the user */
++}
++static int gerbil_terminal_save(int fd, struct terminal_state *saved) {
++  return GetConsoleMode((HANDLE)_get_osfhandle(fd), &saved->mode) ? 0 : -ENOTTY;
++}
++static int gerbil_terminal_restore(int fd, struct terminal_state *saved) {
++  return ___TRAP_WIN32(SetConsoleMode((HANDLE)_get_osfhandle(fd), saved->mode));
++}
++static int gerbil_terminal_raw(int fd, struct terminal_state *saved) {
++  HANDLE h = (HANDLE)_get_osfhandle(fd);
++  CONSOLE_SCREEN_BUFFER_INFO info;
++  DWORD mode = saved->mode;
++  if (GetConsoleScreenBufferInfo(h, &info))
++    mode |= ENABLE_PROCESSED_OUTPUT | 0x4 /* ENABLE_VIRTUAL_TERMINAL_PROCESSING */
++            | 0x8 /* DISABLE_NEWLINE_AUTO_RETURN */;
++  else
++    mode = (mode & ~(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT))
++           | 0x200 /* ENABLE_VIRTUAL_TERMINAL_INPUT */;
++  return ___TRAP_WIN32(SetConsoleMode(h, mode));
++}
++#else
+ #include <sys/types.h>
+ #include <sys/ioctl.h>
+ #include <termios.h>
+@@ -39,4 +90,16 @@ static int gerbil_terminal_resize(int fd, int rows, int columns) {
+   size.ws_row = rows; size.ws_col = columns;
+   return ioctl(fd, TIOCSWINSZ, &size) < 0 ? -errno : 0;
+ }
++static int gerbil_terminal_save(int fd, struct terminal_state *saved) {
++  return tcgetattr(fd, &saved->attributes) < 0 ? -errno : 0;
++}
++static int gerbil_terminal_restore(int fd, struct terminal_state *saved) {
++  return tcsetattr(fd, TCSANOW, &saved->attributes) < 0 ? -errno : 0;
++}
++static int gerbil_terminal_raw(int fd, struct terminal_state *saved) {
++  struct termios raw = saved->attributes;
++  cfmakeraw(&raw);
++  return tcsetattr(fd, TCSANOW, &raw) < 0 ? -errno : 0;
++}
++#endif
+ #endif
+diff --git a/src/std/os/pty.ss b/src/std/os/pty.ss
+index 1317b36ef..4c7e44dde 100644
+--- a/src/std/os/pty.ss
++++ b/src/std/os/pty.ss
+@@ -1,6 +1,7 @@
+ ;;; -*- Gerbil -*-
+ ;;; © Gerbil contributors
+-;;; POSIX pseudoterminals and terminal settings
++;;; POSIX pseudoterminals and terminal settings. On Windows there is only the size and the raw
++;;; mode of the console; a child can have a terminal of its own with ./process.
+ (import :std/error
+         :std/ffi
+         ./error
+@@ -13,6 +14,9 @@
+         call-with-terminal-raw-mode)
+ 
+ (C-ffi-macrology)
++(cond-expand
++  (windows (C-windows-errors))
++  (else))
+ (C-include-file "pty-native.h")
+ (def-C-struct pty_fds)
+ (def-C-struct terminal_state)
+@@ -82,12 +86,10 @@
+   "gerbil_terminal_resize(___arg1, ___arg2, ___arg3)")
+ (def-C (__terminal-save (fd :- :fixnum) (saved :- terminal_state))
+   => :fixnum
+-  "tcgetattr(___arg1, &___arg2->attributes) < 0 ? -errno : 0")
++  "gerbil_terminal_save(___arg1, ___arg2)")
+ (def-C (__terminal-restore (fd :- :fixnum) (saved :- terminal_state))
+   => :fixnum
+-  "tcsetattr(___arg1, TCSANOW, &___arg2->attributes) < 0 ? -errno : 0")
++  "gerbil_terminal_restore(___arg1, ___arg2)")
+ (def-C (__terminal-raw (fd :- :fixnum) (saved :- terminal_state))
+   => :fixnum
+-  "({ struct termios raw = ___arg2->attributes;
+-      cfmakeraw(&raw);
+-      tcsetattr(___arg1, TCSANOW, &raw) < 0 ? -errno : 0; })")
++  "gerbil_terminal_raw(___arg1, ___arg2)")
 diff --git a/src/std/os/shared-memory.md b/src/std/os/shared-memory.md
 index 44a312e8e..7adba6a79 100644
 --- a/src/std/os/shared-memory.md
@@ -5422,6 +6955,292 @@ index d9000a7b7..22f23631a 100644
  }
  
  static int64_t gerbil_shm_ref (int h, int64_t i)
+diff --git a/src/std/os/signal-handler.ss b/src/std/os/signal-handler.ss
+index 84a00b8ac..711aefe27 100644
+--- a/src/std/os/signal-handler.ss
++++ b/src/std/os/signal-handler.ss
+@@ -24,6 +24,9 @@
+     ((or linux bsd)
+      (unless (and (fx> signo 0) (fx< signo SIGMAX))
+        (raise-bad-argument where "signal number" signo)))
++    (windows
++     (unless (memv signo [SIGINT SIGBREAK SIGHUP SIGTERM])
++       (raise-bad-argument where "SIGINT, SIGBREAK, SIGHUP or SIGTERM" signo)))
+     (else)))
+ 
+ (def (add-signal-handler! (signo : :fixnum) (thunk : :procedure))
+@@ -478,6 +481,133 @@ END-C
+                              (previous :- ffi_bsd_signal_action))
+      "ffi_restore_bsd_signal(___arg1, ___arg2)"))
+ 
++  (windows
++   ;; The events of the console stand for signals: Ctrl-C for SIGINT, Ctrl-Break for SIGBREAK,
++   ;; the end of the console for SIGHUP, and a logoff or shutdown for SIGTERM. Windows calls
++   ;; the C function in a thread of its own; a pipe takes the signal number to a Scheme thread.
++   (defstruct signal-handler
++     ((handlers :- :vector)
++      (device   :- OSDevice)
++      (mx       :- :mutex))
++     final: #t constructor: :init!)
++
++   (defmethod {:init! signal-handler}
++     (lambda (self)
++       (let* ((read-fd (do-syscall (ffi-open-console-events)))
++              (raw (with-error (__close-fd read-fd)
++                     (__open-raw-device 'signal-handler read-fd DIRECTION-IN))))
++         (set! self.handlers (make-vector SIGMAX #f))
++         (set! self.device (OSDevice raw read-fd DIRECTION-IN))
++         (set! self.mx (make-mutex 'signal-handler))
++         (spawn/name 'signal-handler signal-handler-wait self))))
++
++   (def (signal-handler-wait (sh : signal-handler))
++     => :void
++     (try
++      (def buffer (make-u8vector 1))
++      (let loop ()
++        (let (count (device-read sh.device buffer 0 1))
++          (cond
++           ((fxnegative? count)
++            (device-wait-input! sh.device !NoTimeout))
++           ((fxzero? count)
++            (error "signal handler pipe closed"))
++           (else
++            (let (handler (do-with-lock sh.mx
++                            (vector-ref sh.handlers (u8vector-ref buffer 0))))
++              (when handler
++                (signal-handler-dispatch (:- handler :procedure)))))))
++        (loop))
++      (catch (e)
++        (log.error "error handling signals"
++                   exception: (exception->string e))
++        (raise e))))
++
++   (def (signal-handler-add! (sh    : signal-handler)
++                             (signo : :fixnum)
++                             (thunk : :procedure))
++     => :void
++     (do-with-lock sh.mx
++       (vector-set! sh.handlers signo thunk)
++       (ffi-handle-console-signal! signo #t)))
++
++   (def (signal-handler-remove! (sh : signal-handler) (signo : :fixnum))
++     => :void
++     (do-with-lock sh.mx
++       (ffi-handle-console-signal! signo #f)
++       (vector-set! sh.handlers signo #f)))
++
++   (C-ffi-macrology)
++   (C-windows-errors)
++   (C-include "<signal.h>"
++              "<io.h>"
++              "<fcntl.h>")
++   (C-declare #<<END-C
++static HANDLE gerbil_console_events;
++static volatile LONG gerbil_console_signals; /* a bit for each signal with a handler */
++
++static BOOL WINAPI gerbil_console_handler (DWORD event)
++{
++  unsigned char signo;
++  DWORD n;
++  switch (event)
++    {
++    case CTRL_C_EVENT:        signo = SIGINT; break;
++    case CTRL_BREAK_EVENT:    signo = SIGBREAK; break;
++    case CTRL_CLOSE_EVENT:    signo = 1; break;
++    case CTRL_LOGOFF_EVENT:
++    case CTRL_SHUTDOWN_EVENT: signo = SIGTERM; break;
++    default:                  return FALSE;
++    }
++  if (!(gerbil_console_signals & (1L << signo)))
++    return FALSE; /* for the handler before this one */
++  WriteFile (gerbil_console_events, &signo, 1, &n, NULL);
++  /* Windows ends the program when this returns, and in some seconds in any case. */
++  if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
++    Sleep (INFINITE);
++  return TRUE;
++}
++
++/* The result is the file descriptor to read from, or a negative errno. */
++static int gerbil_open_console_events (void)
++{
++  HANDLE r;
++  int fd;
++  if (!CreatePipe (&r, &gerbil_console_events, NULL, 0))
++    return -gerbil_errno (GetLastError ());
++  fd = _open_osfhandle ((intptr_t)r, _O_BINARY | _O_NOINHERIT);
++  if (fd < 0)
++    {
++      fd = -errno;
++      CloseHandle (r);
++      CloseHandle (gerbil_console_events);
++    }
++  return fd;
++}
++
++static void gerbil_handle_console_signal (int signo, int handled)
++{
++  if (handled)
++    {
++      /* The last function added is called first: Gambit adds its own when it opens the console. */
++      InterlockedOr (&gerbil_console_signals, 1L << signo);
++      SetConsoleCtrlHandler (gerbil_console_handler, FALSE);
++      SetConsoleCtrlHandler (gerbil_console_handler, TRUE);
++    }
++  else
++    InterlockedAnd (&gerbil_console_signals, ~(1L << signo));
++}
++END-C
++)
++
++   (def-C (ffi-open-console-events)
++     => :fixnum
++     "gerbil_open_console_events()")
++
++   (def-C-lambda (ffi-handle-console-signal! (signo : int) (handled : bool))
++     => void
++     "gerbil_handle_console_signal (___arg1, ___arg2);"))
++
+   (else
+    (def (make-signal-handler)
+      => :t
+diff --git a/src/std/os/signal.ss b/src/std/os/signal.ss
+index ee37da334..1abe3a9de 100644
+--- a/src/std/os/signal.ss
++++ b/src/std/os/signal.ss
+@@ -20,6 +20,8 @@
+    (export SIGEMT SIGINFO)))
+ 
+ (cond-expand
++  (windows
++   (export SIGBREAK))
+   (openbsd
+    (export SIGTHR))
+   (netbsd
+@@ -76,6 +78,108 @@
+            "<signal.h>"
+            "<errno.h>")
+ 
++(cond-expand
++  (windows
++   ;; The C library has six signals, and only inside a program. The other numbers are those of
++   ;; Cygwin. kill ends a process with SIGTERM or SIGKILL; its exit code is then 128 plus the
++   ;; number. SIGINT and SIGBREAK are a Ctrl-Break for a process group with the same console.
++   (C-windows-errors)
++   (C-declare #<<END-C
++#define SIGHUP    1
++#define SIGQUIT   3
++#define SIGTRAP   5
++#define SIGKILL   9
++#define SIGBUS    10
++#define SIGSYS    12
++#define SIGPIPE   13
++#define SIGALRM   14
++#define SIGURG    16
++#define SIGSTOP   17
++#define SIGTSTP   18
++#define SIGCONT   19
++#define SIGCHLD   20
++#define SIGTTIN   21
++#define SIGTTOU   22
++#define SIGIO     23
++#define SIGXCPU   24
++#define SIGXFSZ   25
++#define SIGVTALRM 26
++#define SIGPROF   27
++#define SIGWINCH  28
++#define SIGUSR1   30
++#define SIGUSR2   31
++#define SIG_BLOCK   0
++#define SIG_UNBLOCK 1
++#define SIG_SETMASK 2
++
++static ___GERBIL_UNUSED int gerbil_kill (int pid, int signo)
++{
++  int result = 0;
++  HANDLE process;
++  if (pid <= 0) { errno = ENOSYS; return -1; } /* no process groups */
++  process = OpenProcess (SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
++                         | (signo == SIGTERM || signo == SIGKILL ? PROCESS_TERMINATE : 0),
++                         FALSE, pid);
++  if (!process)
++    {
++      DWORD code = GetLastError ();
++      errno = code == ERROR_INVALID_PARAMETER ? ESRCH
++              : code == ERROR_ACCESS_DENIED ? EPERM : gerbil_errno (code);
++      return -1;
++    }
++  if (WaitForSingleObject (process, 0) == WAIT_OBJECT_0)
++    { errno = ESRCH; result = -1; }
++  else
++    switch (signo)
++      {
++      case 0:
++        break;
++      case SIGTERM:
++      case SIGKILL:
++        if (!TerminateProcess (process, 128 + signo))
++          {
++            /* access denied: it is ending already */
++            errno = GetLastError () == ERROR_ACCESS_DENIED ? ESRCH : gerbil_errno (GetLastError ());
++            result = -1;
++          }
++        break;
++      case SIGINT:
++      case SIGBREAK:
++        if (!GenerateConsoleCtrlEvent (CTRL_BREAK_EVENT, pid))
++          { errno = gerbil_errno (GetLastError ()); result = -1; }
++        break;
++      default:
++        errno = EINVAL;
++        result = -1;
++      }
++  CloseHandle (process);
++  return result;
++}
++#ifndef kill /* ./signal-test-support has its own */
++#define kill gerbil_kill
++#endif
++
++typedef unsigned long long gerbil_sigset;
++#define sigset_t gerbil_sigset
++static ___GERBIL_UNUSED int gerbil_sigbit (sigset_t *set, int signo, int op)
++{
++  sigset_t bit;
++  if (signo < 1 || signo > 63) { errno = EINVAL; return -1; }
++  bit = 1ULL << signo;
++  if (op == 2) return (*set & bit) != 0;
++  *set = op ? *set | bit : *set & ~bit;
++  return 0;
++}
++#define sigemptyset(set) (*(set) = 0, 0)
++#define sigfillset(set) (*(set) = ~0ULL, 0)
++#define sigaddset(set, signo) gerbil_sigbit (set, signo, 1)
++#define sigdelset(set, signo) gerbil_sigbit (set, signo, 0)
++#define sigismember(set, signo) gerbil_sigbit (set, signo, 2)
++#define sigprocmask(how, set, old) (errno = ENOSYS, -1)
++END-C
++))
++  (else))
++
+ (def-C-const*
+   SIGHUP
+   SIGINT
+@@ -127,6 +231,8 @@
+      NSIG)))
+ 
+ (cond-expand
++  (windows
++   (def-C-const SIGBREAK))
+   (openbsd
+    (def-C-const SIGTHR))
+   (netbsd
+@@ -169,4 +275,6 @@
+      (fx1+ SIGRTMAX))
+     (bsd
+      NSIG)
++    (windows
++     32)
+     (else #f)))
 diff --git a/src/std/os/sockaddr.ss b/src/std/os/sockaddr.ss
 index 9203d2389..404ec54bc 100644
 --- a/src/std/os/sockaddr.ss
@@ -5980,6 +7799,104 @@ index 000000000..373259b51
 +#define setsockopt(fd, level, name, value, len) gerbil_setsockopt (fd, level, name, value, len)
 +
 +#endif
+diff --git a/src/std/shell.ss b/src/std/shell.ss
+index c479b0cdf..b2b918107 100644
+--- a/src/std/shell.ss
++++ b/src/std/shell.ss
+@@ -3,6 +3,7 @@
+ (import (only-in :gerbil/runtime/thread spawn-thread)
+         :std/error
+         :std/io
++        (only-in :std/io/bio/types port-of-bytes?)
+         :std/list/list
+         :std/misc/process
+         :std/os/error
+@@ -71,6 +72,46 @@
+      (with-syntax (((command ...) (parse (syntax->list #'(word ...)) #t)))
+        #'(run-pipeline [command ...] status-only?)))))
+ 
++(cond-expand
++  (windows
++   ;; A name without one of these extensions gets them in turn, as cmd does.
++   (def program-extensions [".com" ".exe" ".bat" ".cmd"])
++
++   (def (program-names (name : :string))
++     => :list
++     (if (member (string-downcase (path-extension name)) program-extensions)
++       [name]
++       (map (cut string-append name <>) program-extensions)))
++
++   (def (program-path? (name : :string))
++     => :boolean
++     (and (ormap (cut string-index name <>) [#\\ #\/ #\:]) #t))
++
++   ;; The empty entries aren't the working directory here: Windows ignores them.
++   (def (program-paths (name : :string))
++     => :list
++     (paths-in (filter (lambda (dir) (not (string-empty? dir)))
++                       (string-split (getenv "PATH" "") #\;))
++               (program-names name)))
++
++   (def (paths-in (dirs :- :list) (names :- :list))
++     => :list
++     (foldr (lambda ((dir :- :string) paths)
++              (foldr (lambda ((name :- :string) paths)
++                       (cons (path-expand name (path-expand dir)) paths))
++                     paths names))
++            [] dirs)))
++  (else
++   (def (program-path? (name : :string))
++     => :boolean
++     (and (string-index name #\/) #t))
++
++   ;; string-split omits a final empty field. Terminate every PATH entry, including the last.
++   (def (program-paths (name : :string))
++     => :list
++     (map (lambda ((dir :- :string)) (path-expand name (path-expand dir)))
++          (string-split (string-append (getenv "PATH" "/bin:/usr/bin") ":") #\:)))))
++
+ ;; Resolve bare commands against PATH in the caller. Attempt the actual exec
+ ;; before accepting a candidate, including when an earlier entry is a directory.
+ (def (start-command (cmd      : shell-command)
+@@ -80,20 +121,18 @@
+     (def (start path)
+       => Process
+       (start-process! path cmd.argv stdin-redirection: pipe-in?))
+-    (if (string-index name #\/)
++    (if (program-path? name)
+       (start name)
+-      ;; string-split omits a final empty field. Terminate every PATH entry, including the last.
+-      (let loop ((dirs (string-split (string-append (getenv "PATH" "/bin:/usr/bin") ":") #\:)) (denied #f))
++      (let loop ((paths (program-paths name)) (denied #f))
+         => Process
+-        (if (null? dirs)
++        (if (null? paths)
+           (if denied (raise denied) (raise-os-error $ ENOENT name))
+-          (let (path (path-expand name (path-expand (car dirs))))
+-            (try (start path)
+-                 (catch (os-error? e)
+-                   (cond
+-                    ((fx= (OSError-errno e) EACCES) (loop (cdr dirs) e))
+-                    ((memv (OSError-errno e) [ENOENT ENOTDIR]) (loop (cdr dirs) denied))
+-                    (else (raise e)))))))))))
++          (try (start (car paths))
++               (catch (os-error? e)
++                 (cond
++                  ((fx= (OSError-errno e) EACCES) (loop (cdr paths) e))
++                  ((memv (OSError-errno e) [ENOENT ENOTDIR]) (loop (cdr paths) denied))
++                  (else (raise e))))))))))
+ 
+ ;; Close both pipe ends when downstream exits early so its upstream observes
+ ;; SIGPIPE. A command failure is reported from its wait status.
+@@ -146,7 +185,7 @@
+               (writer.write buffer 0 n)
+               (writer.flush)
+               ;; The textual adapter drains UTF-8 into the underlying character port.
+-              (unless (binary-port? port) (force-output port))
++              (unless (port-of-bytes? port) (force-output port))
+               (loop)))))))
+   (unwind-protect
+     (begin
 diff --git a/src/std/string/path.md b/src/std/string/path.md
 index ff28700fb..cc2b94fae 100644
 --- a/src/std/string/path.md
@@ -6087,7 +8004,7 @@ index fa07e7cad..71a071a6c 100644
       (inexact->exact (floor (time->seconds (current-time)))))
  
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index d792886b1..32b6fdda2 100644
+index d792886b1..a6b61ee2a 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
 @@ -1,6 +1,6 @@
@@ -6106,7 +8023,7 @@ index d792886b1..32b6fdda2 100644
 +(def tool-modules
 +  (cond-expand
 +    ;; the others need the processes of :std
-+    (windows '("env" "gxrun" "gxpkg/lock" "gxpkg" "gxdoc" "gxtags" "gxprof"
++    (windows '("env" "gxrun" "gxtest" "gxpkg/lock" "gxpkg" "gxdoc" "gxtags" "gxprof"
 +               "gxhttpd/opt" "gxhttpd/config" "gxhttpd/server" "gxhttpd"))
 +    (else all-tool-modules)))
 diff --git a/src/tools/gxpkg-test.ss b/src/tools/gxpkg-test.ss
@@ -6367,3 +8284,56 @@ index f65fa789a..1ab20482f 100644
        (manifest! "u@v2")
        (deps "install")
        (check (read-file-string (path-expand "gerbil.lock" project)) => lock)
+diff --git a/src/tools/gxtest-test.ss b/src/tools/gxtest-test.ss
+index 12759f6cd..a206d270c 100644
+--- a/src/tools/gxtest-test.ss
++++ b/src/tools/gxtest-test.ss
+@@ -129,8 +129,8 @@
+                 (test-suite "helper"
+                   (test-case "launch background writer"
+                     (open-process
+-                     [path: "/bin/sh"
+-                      arguments: ["-c" "sleep 3; echo leaked-helper-output"]
++                     [path: (path-expand "~~bin/gxi")
++                      arguments: ["-e" "(thread-sleep! 3)" "-e" "(displayln \"leaked-helper-output\")"]
+                       stdout-redirection: #f stderr-redirection: #f]))))))
+           (let-values (((status output) (run-cli directory ["--isolate" "-v" "0" "."])))
+             (check status => 0)
+@@ -190,10 +190,12 @@
+             (check status => 0)
+             (check output => line))
+           (let-values (((status output) (run '(kill (getpid) SIGKILL))))
++            ;; killing a process isn't a signal on Windows, but an exit code
++            (def ending (cond-expand (windows "exit status 137") (else "signal 9")))
+             (def summary
+-              (string-append "ERROR MODULE bytes-test.ss signal 9\n"
++              (string-append "ERROR MODULE bytes-test.ss " ending "\n"
+                              "FAILED MODULES (1):\n"
+-                             "  bytes-test.ss: signal 9\n"))
++                             "  bytes-test.ss: " ending "\n"))
+             (check status => (* 42 256))
+             (check output => (u8vector-append line (string->utf8 summary)))))))
+ 
+diff --git a/src/tools/gxtest.ss b/src/tools/gxtest.ss
+index f3e94ff40..b82fac9fc 100644
+--- a/src/tools/gxtest.ss
++++ b/src/tools/gxtest.ss
+@@ -72,7 +72,7 @@
+                         (global? : :boolean) (cores : :fixnum) (cgroup :? :string))
+   => :fixnum
+   (def files (collect-files args))
+-  (def program (path-expand "~~bin/gxtest"))
++  (def program (path-expand (cond-expand (windows "~~bin/gxtest.exe") (else "~~bin/gxtest"))))
+   (def options
+     [program "-v" (number->string verbosity)
+      (if global? ["-g"] []) ...
+@@ -173,7 +173,8 @@
+   (reverse!
+    (for/fold (result []) (arg args)
+      (cond
+-      ((string-suffix? "/..." arg)
++      ((or (string-suffix? "/..." arg)
++           (cond-expand (windows (string-suffix? "\\..." arg)) (else #f)))
+        (collect-files-r (substring arg 0 (- (string-length arg) 4)) result))
+       ((eq? (file-type arg) 'directory)
+        (for/fold (result result) (file (get-directory-files arg))
