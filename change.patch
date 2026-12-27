@@ -19,7 +19,7 @@ index 30cc465a..ddb81e89 100644
  
  #define ___CHAR_ENCODING_SUPPORTS_BMP(x) \
 diff --git a/lib/_kernel.scm b/lib/_kernel.scm
-index b6bba36b..7eec0afd 100644
+index b6bba36b..b22580e7 100644
 --- a/lib/_kernel.scm
 +++ b/lib/_kernel.scm
 @@ -2247,43 +2247,43 @@ end-of-code
@@ -39,8 +39,9 @@ index b6bba36b..7eec0afd 100644
  (define-prim ##get-gambitdir-map
    (c-lambda ()
 -            nonnull-UCS-2-string-list
-+            nonnull-UTF-16-string-list
-     "___return(___get_gambitdir_map ());"))
+-    "___return(___get_gambitdir_map ());"))
++            scheme-object
++    "___return(___os_path_list (___get_gambitdir_map ()));"))
  
  (define-prim ##set-gambitdir-map!
 -  (c-lambda (nonnull-UCS-2-string-list)
@@ -51,8 +52,9 @@ index b6bba36b..7eec0afd 100644
  (define-prim (##get-module-search-order)
    (or ((c-lambda ()
 -                 nonnull-UCS-2-string-list
-+                 nonnull-UTF-16-string-list
-         "___return(___get_module_search_order ());"))
+-        "___return(___get_module_search_order ());"))
++                 scheme-object
++        "___return(___os_path_list (___get_module_search_order ()));"))
        '()))
  
  (define-prim ##set-module-search-order!
@@ -64,8 +66,9 @@ index b6bba36b..7eec0afd 100644
  (define-prim (##get-module-whitelist)
    (or ((c-lambda ()
 -                 nonnull-UCS-2-string-list
-+                 nonnull-UTF-16-string-list
-         "___return(___get_module_whitelist ());"))
+-        "___return(___get_module_whitelist ());"))
++                 scheme-object
++        "___return(___os_path_list (___get_module_whitelist ()));"))
        '()))
  
  (define-prim ##set-module-whitelist!
@@ -263,7 +266,7 @@ index 84c66ecc..bf324959 100644
     ___CHAR_ENCODING_WCHAR, \
     ___CHAR_ENCODING_NATIVE)
 diff --git a/lib/os_files.c b/lib/os_files.c
-index 9ebefa3f..955d6a3f 100644
+index 9ebefa3f..38563322 100644
 --- a/lib/os_files.c
 +++ b/lib/os_files.c
 @@ -1052,11 +1052,12 @@ ___SCMOBJ ___os_path_tempdir ___PVOID
@@ -296,7 +299,42 @@ index 9ebefa3f..955d6a3f 100644
                != ___FIX(___NO_ERR))
              result = e;
            else
-@@ -1213,11 +1215,12 @@ ___SCMOBJ ___os_path_gambitdir ___PVOID
+@@ -1154,6 +1156,34 @@ ___SCMOBJ ___os_path_homedir ___PVOID
+ }
+ 
+ 
++/*
++ * Converts the paths from the options of the runtime system to a list of
++ * strings, or #f when paths is NULL.
++ */
++
++___SCMOBJ ___os_path_list
++   ___P((___UCS_2STRING *paths),
++        (paths)
++___UCS_2STRING *paths;)
++{
++  ___SCMOBJ e;
++  ___SCMOBJ result;
++
++  if ((e = ___NONNULLSTRINGLIST_to_SCMOBJ
++             (___PSTATE,
++              ___CAST_VOIDPTR(paths),
++              &result,
++              ___RETURN_POS,
++              ___CHAR_ENCODING_OS_UTF_16))
++      != ___FIX(___NO_ERR))
++    result = e;
++  else
++    ___release_scmobj (result);
++
++  return result;
++}
++
++
+ ___SCMOBJ ___os_path_gambitdir ___PVOID
+ {
+   ___SCMOBJ e;
+@@ -1213,11 +1243,12 @@ ___SCMOBJ ___os_path_gambitdir ___PVOID
  
    if (___GSTATE->setup_params.gambitdir != 0)
      {
@@ -311,6 +349,21 @@ index 9ebefa3f..955d6a3f 100644
            != ___FIX(___NO_ERR))
          result = e;
        else
+diff --git a/lib/os_files.h b/lib/os_files.h
+index 870dedc7..64712c59 100644
+--- a/lib/os_files.h
++++ b/lib/os_files.h
+@@ -270,6 +270,10 @@ extern ___SCMOBJ ___os_path_homedir ___PVOID;
+ 
+ extern ___SCMOBJ ___os_path_gambitdir ___PVOID;
+ 
++extern ___SCMOBJ ___os_path_list
++   ___P((___UCS_2STRING *paths),
++        ());
++
+ extern ___SCMOBJ ___os_path_gambitdir_map_lookup
+    ___P((___SCMOBJ dir),
+         ());
 diff --git a/lib/os_shell.c b/lib/os_shell.c
 index 0f1d82f8..ac64fd7b 100644
 --- a/lib/os_shell.c
@@ -416,10 +469,10 @@ index 0f1d82f8..ac64fd7b 100644
  
 diff --git a/tests/unit-tests/12-os/unicode_above_bmp.scm b/tests/unit-tests/12-os/unicode_above_bmp.scm
 new file mode 100644
-index 00000000..03cc3576
+index 00000000..92c58258
 --- /dev/null
 +++ b/tests/unit-tests/12-os/unicode_above_bmp.scm
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,156 @@
 +;;; Characters above #\uffff are one character in the arguments, the
 +;;; environment and the paths of all systems.
 +
@@ -557,8 +610,12 @@ index 00000000..03cc3576
 +   (if windows?
 +       (let* ((lone (string-append "a" (##string (##integer->char #xd83d)) "b"))
 +              (name (string-append "_lone" lone)))
-+         (test-equal (list (codes lone))
-+                     (car (run '("-:") (environment #f) (list lone))))
++         (let ((result
++                (run (list (string-append "-:~~above=/" lone "/,search=" lone))
++                     (environment #f)
++                     (list lone))))
++           (test-equal (list (codes lone)) (car result))
++           (test-equal #t (and (member (codes lone) (cadddr result)) #t)))
 +         (setenv "ABOVE_BMP" lone)
 +         (test-equal (codes lone) (codes (getenv "ABOVE_BMP" "")))
 +         (setenv "ABOVE_BMP")

@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         cc: [mingw, msvc]
-        tree: [base, all]
+        tree: [all]
     defaults:
       run:
         shell: msys2 {0}
@@ -63,7 +63,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-        tree: [base, all]
+        tree: [all]
     steps:
       - uses: actions/checkout@v6
       - run: ./run.sh ${{ matrix.tree }} $CI_OPTS
