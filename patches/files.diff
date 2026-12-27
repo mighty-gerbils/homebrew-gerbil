@@ -82,6 +82,20 @@ index f202c7928..d61ace8b8 100644
  
  (def (exec-child (body : :t))
    => :string
+diff --git a/src/std/os/exec.md b/src/std/os/exec.md
+index 0a6174472..1d532a305 100644
+--- a/src/std/os/exec.md
++++ b/src/std/os/exec.md
+@@ -14,6 +14,9 @@ know the executable path. To resume the caller after the command finishes,
+ (import :std/os/exec)
+ ```
+ 
++Windows can't replace the program of a process, so there `execv`, `execve` and `execvp` raise
++`OSError` with `ENOSYS`. Start a child, wait for it and exit with its code instead. `dup2` works.
++
+ ### Ownership
+ 
+ These are raw process operations. The caller must finish application cleanup
 diff --git a/src/std/os/exec.ss b/src/std/os/exec.ss
 index 8fc6cf108..32f1eaa5c 100644
 --- a/src/std/os/exec.ss
@@ -102,6 +116,16 @@ index 8fc6cf108..32f1eaa5c 100644
  ;; POSIX exec preserves interval timers but resets caught signal handlers.
  ;; Suspend Gambit's process heartbeat so it cannot kill the replacement with
  ;; SIGVTALRM (SIGALRM on platforms using a real-time heartbeat). On failure,
+diff --git a/src/std/os/pid.md b/src/std/os/pid.md
+index 9a67df977..f35483724 100644
+--- a/src/std/os/pid.md
++++ b/src/std/os/pid.md
+@@ -50,3 +50,5 @@ process see the same ID. The call cannot fail.
+ 
+ Return the parent process ID from the C `getppid` call. It can change if the
+ original parent exits and the process is reparented. The call cannot fail.
++On Windows it stays the number of the original parent, which another process can have by then,
++and it is 0 if Windows can't list the processes.
 diff --git a/src/std/os/pid.ss b/src/std/os/pid.ss
 index ab85cc059..b405717fd 100644
 --- a/src/std/os/pid.ss
@@ -135,6 +159,20 @@ index ab85cc059..b405717fd 100644
 +   (def-C-lambda getppid () int "gerbil_getppid"))
 +  (else
 +   (def-C-lambda getppid () int)))
+diff --git a/src/std/os/process-native.md b/src/std/os/process-native.md
+index 575e764bd..ba08c3865 100644
+--- a/src/std/os/process-native.md
++++ b/src/std/os/process-native.md
+@@ -11,6 +11,9 @@ input.
+ (import :std/os/process-native)
+ ```
+ 
++Windows has `:std/os/process-windows` in its place, with most of the same functions. It starts
++the child with `CreateProcessW`, and a thread of Windows writes the exit code to the events pipe.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/process-signal-test.ss b/src/std/os/process-signal-test.ss
 index 4dd0235ff..0fb5f47c8 100644
 --- a/src/std/os/process-signal-test.ss
@@ -165,10 +203,10 @@ index 08b977d9c..3fb422c87 100644
    => :string
 diff --git a/src/std/os/process-windows-test.ss b/src/std/os/process-windows-test.ss
 new file mode 100644
-index 000000000..50e2aa19b
+index 000000000..b5cdcdd88
 --- /dev/null
 +++ b/src/std/os/process-windows-test.ss
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,316 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; ./process on Windows. The children are Gerbil programs, as there is no /bin/sh.
@@ -331,7 +369,8 @@ index 000000000..50e2aa19b
 +       [0 17 143 -5]))
 +
 +    (test-case "getppid is this process"
-+      (with-child (child (start-process! gxi
++      ;; not gxi.exe: that is a small program that starts this one
++      (with-child (child (start-process! (path-expand "~~bin/gerbil.exe")
 +                           (program '(import :std/os/pid) '(write [(getpid) (getppid)]))))
 +        (check (call-with-input-string (process-output (child.stdout)) read)
 +               => [(child.pid) (getpid)])))
@@ -1213,6 +1252,44 @@ index 000000000..2e0a40881
 +                                   (columns : int))
 +  => int
 +  "___return (gerbil_process_resize (___arg1, ___arg2, ___arg3));")
+diff --git a/src/std/os/process.md b/src/std/os/process.md
+index cc986c0a8..020bf0264 100644
+--- a/src/std/os/process.md
++++ b/src/std/os/process.md
+@@ -38,6 +38,33 @@ absolute `executions/` directory for nested jobs. Other launches return
+ `#f` from this method. The outer monitor owns removal of the entire scope
+ on exit, including directories left behind by terminated nested monitors.
+ 
++### On Windows
++
++`start-process!` has the same interface there, with these differences:
++
++- `gxexec: #t` needs no helper and ignores `helper:`. The child gets a job object: all
++  processes in it end when the leader ends, when the job is signaled, or when the owner ends
++  in any way. In direct mode the descendants of the child go on, as elsewhere.
++- `path` finds `x.exe` for `x`. The directories of `PATH` aren't searched.
++- `SIGTERM` and `SIGKILL` both end the process at once, so there is no grace period and the
++  child can't clean up. Its exit code is 128 plus the signal number. `ProcessExit` has the
++  signal when it was sent through the `Process`, and otherwise the code. Exit codes have 32 bits.
++- `SIGINT` and `SIGBREAK` are a Ctrl-Break for a child with `gxexec: #t` that shares the
++  console of its parent. A Gerbil child gets it with a [handler](signal-handler.md) for
++  `SIGBREAK`. Other signals raise `OSError` with `EINVAL`.
++- The arguments are quoted by the rules of the C library. A program with other rules can read
++  them differently. A `.bat` or `.cmd` file runs in `cmd.exe`, and an argument for it with a
++  double quote, `%` or a line end is refused, as `cmd.exe` could run it as a command.
++- `gxi.exe`, `gxc.exe` and the other tools are small programs that start `gerbil.exe` and end
++  with it. The `pid` of such a child isn't what `getpid` gives in it.
++- The child inherits its three standard handles and no other. `SystemRoot` is added to
++  `environment:`, as many programs don't work without it.
++- `terminal: #t` needs Windows 10 1809. The output contains the sequences of Windows for the
++  state of the screen, which can come in the middle of the program's text.
++- `call-with-process-port` copies the data in a thread. The port accepts all that is written
++  to it, also when the child doesn't read, so a lot of data takes memory.
++- `cgroup:`, `delegate:` and `podman-create:` aren't there.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/process.ss b/src/std/os/process.ss
 index 5830e85eb..9992a4fd3 100644
 --- a/src/std/os/process.ss
@@ -1556,6 +1633,21 @@ index cbd766005..65049c209 100644
  
  (def pty-test
    (test-suite "POSIX terminals"
+diff --git a/src/std/os/pty.md b/src/std/os/pty.md
+index f93eb1c99..1c484d364 100644
+--- a/src/std/os/pty.md
++++ b/src/std/os/pty.md
+@@ -12,6 +12,10 @@ what you see through a pipe.
+ (import :std/os/pty)
+ ```
+ 
++On Windows `terminal-size` and `call-with-terminal-raw-mode` work for the console. `open-pty`
++and `terminal-resize!` raise `OSError` with `ENOSYS`: start a child with `terminal: #t` and use
++the `resize` method of its [Process](process.md).
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/pty.ss b/src/std/os/pty.ss
 index 1317b36ef..4c7e44dde 100644
 --- a/src/std/os/pty.ss
@@ -1595,6 +1687,24 @@ index 1317b36ef..4c7e44dde 100644
 -      cfmakeraw(&raw);
 -      tcsetattr(___arg1, TCSANOW, &raw) < 0 ? -errno : 0; })")
 +  "gerbil_terminal_raw(___arg1, ___arg2)")
+diff --git a/src/std/os/signal-handler.md b/src/std/os/signal-handler.md
+index 1306cad6b..f582003be 100644
+--- a/src/std/os/signal-handler.md
++++ b/src/std/os/signal-handler.md
+@@ -24,6 +24,13 @@ process leaves just one handler.
+ 
+ Use this pattern when the application owns the signal. Removing the handler does not reinstall a previously registered Gerbil thunk.
+ 
++### On Windows
++
++The events of the console stand for signals: Ctrl-C for `SIGINT`, Ctrl-Break for `SIGBREAK`
++(21), closing the console for `SIGHUP`, and a logoff or shutdown for `SIGTERM`. Other signal
++numbers raise an error. After the last two events Windows ends the program within some
++seconds, whatever the handler does.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/signal-handler.ss b/src/std/os/signal-handler.ss
 index 84a00b8ac..711aefe27 100644
 --- a/src/std/os/signal-handler.ss
@@ -1743,6 +1853,24 @@ index 84a00b8ac..711aefe27 100644
    (else
     (def (make-signal-handler)
       => :t
+diff --git a/src/std/os/signal.md b/src/std/os/signal.md
+index 284ffdf71..78afa4ca6 100644
+--- a/src/std/os/signal.md
++++ b/src/std/os/signal.md
+@@ -21,6 +21,13 @@ intended thread can collect the events.
+ (sigismember signals SIGTERM)   ; => 1
+ ```
+ 
++### On Windows
++
++`kill` can end a process with `SIGTERM` or `SIGKILL`, at once and with exit code 128 plus the
++signal number. Signal 0 only tests whether the process is there. `SIGINT` and `SIGBREAK` are a
++Ctrl-Break for a process group of the same console. Process groups (a pid of 0 or less) and
++`sigprocmask` raise `OSError` with `ENOSYS`, and other signals raise it with `EINVAL`.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/signal.ss b/src/std/os/signal.ss
 index ee37da334..1abe3a9de 100644
 --- a/src/std/os/signal.ss
@@ -1898,7 +2026,7 @@ index 1fac2dcf0..38476c436 100644
  (implement Stringer shell-label
 diff --git a/src/std/shell-windows-test.ss b/src/std/shell-windows-test.ss
 new file mode 100644
-index 000000000..e2c5be578
+index 000000000..1a0737ba3
 --- /dev/null
 +++ b/src/std/shell-windows-test.ss
 @@ -0,0 +1,64 @@
@@ -1950,14 +2078,14 @@ index 000000000..e2c5be578
 +        (check (get-output-string err) => "err")))
 +
 +    (test-case "PATH has ; between its entries, and names get an extension"
-+      (check ($ cmd /d /c "echo hello" :> read-line) => "hello\r")
-+      (check ($ cmd.exe /d /c "echo hello" :> read-line) => "hello\r")
++      (check ($ cmd /d /c "echo hello" :> read-line) => "hello")
++      (check ($ cmd.exe /d /c "echo hello" :> read-line) => "hello")
 +      (call-with-temporary-directory "shell path-"
 +        (lambda (dir)
 +          (write-file-string (path-expand "a script.cmd" dir) "@echo [%1]\r\n@exit /b 3\r\n")
 +          (call-with-path (string-append "C:\\no such directory;;" dir)
 +            (lambda ()
-+              (check ($! "a script" "x y" :> (lambda (port) (check (read-line port) => "[\"x y\"]\r"))) => 3)
++              (check ($! "a script" "x y" :> (lambda (port) (check (read-line port) => "[\"x y\"]"))) => 3)
 +              ;; an empty entry isn't the working directory
 +              (parameterize ((current-directory dir))
 +                (call-with-path ";C:\\no such directory;"
@@ -1966,6 +2094,22 @@ index 000000000..e2c5be578
 +                                     (lambda (e) (and (os-error? e) (eqv? (OSError-errno e) ENOENT)))))))))))
 +      (check-exception ($! no-such-gerbil-program) os-error?)
 +      (check-exception ($! "C:\\no\\such\\program") os-error?))))
+diff --git a/src/std/shell.md b/src/std/shell.md
+index a8ff0b864..e1ba4213b 100644
+--- a/src/std/shell.md
++++ b/src/std/shell.md
+@@ -72,6 +72,11 @@ can display a prompt before reading input. Bare executable names use
+ the caller's `PATH`. An empty component, including a trailing one, denotes the
+ working directory.
+ 
++On Windows the entries of `PATH` are separated by `;` and an empty one is ignored. A name
++without the extension `.com`, `.exe`, `.bat` or `.cmd` gets each of them in turn, and a name
++with `\`, `/` or `:` is a path. There is no SIGPIPE: a stage that fails because the next one
++has closed its input has the exit code it chooses, which counts as a failure.
++
+ Both forms are synchronous. When a handler raises, the pipeline requests
+ shutdown of its children and closes the pipe ends used for forwarding and
+ connecting stages. A descendant holding a pipe open cannot keep a forwarder
 diff --git a/src/std/shell.ss b/src/std/shell.ss
 index c479b0cdf..b2b918107 100644
 --- a/src/std/shell.ss
