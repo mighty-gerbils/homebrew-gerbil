@@ -1,21 +1,33 @@
-From 0d85b424c53923f6c9ebe1dd2d72510489a6e57d Mon Sep 17 00:00:00 2001
+From 3cf4a3ee8b8d2880f2ba4372f5cb0598ceabe943 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 18:09:49 -0700
-Subject: [PATCH 3/3] doc app: the search reads what was typed when it is typed
+Subject: [PATCH 3/3] doc app: the search box keeps what is typed
 
 find! often runs after the input event has been dispatched, and by then
 the event's target is the <gerbil-doc>, retargeted out of its shadow
 root: it read undefined, raised an error, and the results stayed those
 of an earlier query. A filter takes the value at once.
+
+The box no longer takes its value from query on each render: a render
+that ran behind the typing put an older query back and lost what had
+been typed since. Clearing the search clears the box itself.
 ---
- doc/app/src/app.ss | 21 ++++++++++++---------
- 1 file changed, 12 insertions(+), 9 deletions(-)
+ doc/app/src/app.ss | 22 +++++++++++++---------
+ 1 file changed, 13 insertions(+), 9 deletions(-)
 
 diff --git a/doc/app/src/app.ss b/doc/app/src/app.ss
-index 52735948e..a6f836cd3 100644
+index 52735948e..d664fdad0 100644
 --- a/doc/app/src/app.ss
 +++ b/doc/app/src/app.ss
-@@ -174,14 +174,16 @@
+@@ -157,6 +157,7 @@
+   (unless (equal? query "")
+     (set! query "")
+     (set! results [])
++    (js-put! (shadow-query "input[type=search]") 'value "")
+     (update!)))
+ 
+ ;;; Search
+@@ -174,14 +175,16 @@
          (set! results (search query))
          (update!)))))
  
@@ -40,12 +52,12 @@ index 52735948e..a6f836cd3 100644
  
  ;;; The REPL
  
-@@ -402,7 +404,8 @@
+@@ -402,7 +405,8 @@
       (nav class: "ml-4 hidden gap-4 text-sm md:flex"
        ,(render-header-links))
       (div class: "relative ml-auto w-full max-w-md"
 -      (input type: "search" placeholder: "Search  /" value: ,query on-input: ,find! on-focus: ,load-search!
-+      (input type: "search" placeholder: "Search  /" value: ,query
++      (input type: "search" placeholder: "Search  /"
 +             on-input: ,(on find! input-filter) on-focus: ,load-search!
               class: "w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-1 text-sm dark:border-slate-700 dark:bg-slate-900")
        ,(render-results))
