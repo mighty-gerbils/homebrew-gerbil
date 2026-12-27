@@ -27,3 +27,48 @@ jobs:
           pacboy: gcc:p
       - run: cd ctest && mv fcntl.h fcntl.h.inc && gcc -Wall -Wno-format-security -I. -o test.exe test.c -lws2_32 && ./test.exe
         timeout-minutes: 3
+
+  gerbil:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: git make diffutils
+          pacboy: gcc:p pkgconf:p openssl:p zlib:p sqlite3:p
+      - run: mkdir -p logs && ./fetch.sh > logs/fetch.log 2>&1 && git -C gerbil apply ../patches/files.diff
+      - id: built
+        uses: actions/cache/restore@v5
+        with:
+          path: files.tgz
+          key: files-${{ github.run_id }}
+          restore-keys: files-
+      - if: steps.built.outputs.cache-matched-key != ''
+        run: tar -C gerbil -xzf files.tgz && rm files.tgz
+      - if: steps.built.outputs.cache-matched-key == ''
+        uses: actions/download-artifact@v7
+        with:
+          name: core
+          run-id: 52057640514
+          github-token: ${{ github.token }}
+      - if: steps.built.outputs.cache-matched-key == ''
+        run: tar -C gerbil -xzf core.tgz
+      - run: ./files.sh 2>&1 | tee logs/files.log
+        timeout-minutes: 60
+      - run: tar -C gerbil -czf files.tgz build build-env.sh src/gerbil/runtime/version.ss
+      - uses: actions/cache/save@v5
+        with:
+          path: files.tgz
+          key: files-${{ github.run_id }}
+      - run: ./files-tests.sh 2>&1 | tee logs/tests.log
+        timeout-minutes: 20
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-files
+          path: logs
+          retention-days: 14

@@ -1,0 +1,6 @@
+(import "build-config" "make")
+(export build)
+(include "build-spec.ss")
+(def (build mods srcdir libdir)
+  (def spec (filter (lambda (i) (member (if (pair? i) (cadr i) i) mods)) (build-spec)))
+  (make spec srcdir: srcdir libdir: libdir debug: #t target: 'C))
