@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 10:55:56 -0700
+Date: Sun, 27 Dec 2026 11:05:18 -0700
 Subject: [PATCH] The std on Windows: files, sockets, SSL, actors
 
 ---
@@ -19,6 +19,7 @@ Subject: [PATCH] The std on Windows: files, sockets, SSL, actors
  src/std/ensemble/keystore.md                  |   3 +-
  src/std/ensemble/keystore/persistent-test.ss  |  39 +-
  src/std/ensemble/keystore/persistent.ss       |  43 +-
+ src/std/ensemble/network/listener-test.ss     |  18 +-
  src/std/ensemble/network/listener.ss          |   3 +-
  src/std/ensemble/server/config.ss             |  11 +-
  src/std/ensemble/server/deploy.ss             |   9 +-
@@ -43,6 +44,7 @@ Subject: [PATCH] The std on Windows: files, sockets, SSL, actors
  src/std/io/socket/socket-test.ss              |   5 +-
  src/std/io/tempfile.md                        |   3 +
  src/std/io/tempfile.ss                        |  10 +-
+ src/std/make.ss                               |  19 +-
  src/std/net/http/http-test.ss                 |  23 +-
  src/std/net/http/server.md                    |   8 +-
  src/std/net/http/server/file-test.ss          |   8 +-
@@ -100,7 +102,7 @@ Subject: [PATCH] The std on Windows: files, sockets, SSL, actors
  src/std/text/markup/md/defs.ss                | 180 +++++++++
  src/std/text/markup/sink.ss                   |   2 +-
  src/tools/build-spec.ss                       |   5 +-
- 96 files changed, 3819 insertions(+), 362 deletions(-)
+ 98 files changed, 3848 insertions(+), 370 deletions(-)
  create mode 100644 src/std/io/filename.ss
  create mode 100644 src/std/os/private-test.ss
  create mode 100644 src/std/os/private.md
@@ -1039,6 +1041,78 @@ index 802175d8c..8687a36de 100644
                        (unwind-protect!
                          (file-device-sync parent)
                          (device-close parent))))))
+diff --git a/src/std/ensemble/network/listener-test.ss b/src/std/ensemble/network/listener-test.ss
+index f9c3444db..5cb4444f3 100644
+--- a/src/std/ensemble/network/listener-test.ss
++++ b/src/std/ensemble/network/listener-test.ss
+@@ -7,6 +7,8 @@
+         (only-in :std/io/file open-file-writer/lock)
+         :std/net/address
+         (only-in :std/os/fcntl O_CREAT O_NOFOLLOW)
++        (only-in :std/os/private file-identity)
++        (only-in :std/os/socket socket-file?)
+         :std/sync/threads
+         :std/test
+         :std/time/timeout
+@@ -253,7 +255,7 @@
+                                : Listener)
+                 (check listener.address => (UnixAddress path))
+                 (let* ((lock-path (string-append path ".lock"))
+-                       (inode (file-info-inode (file-info lock-path #f))))
++                       (inode (file-identity lock-path)))
+                   (using (client (test-listener-client owner listener)
+                                  : StreamSocket)
+                     (let (accepted (test-listener-accepted owner listener))
+@@ -262,17 +264,17 @@
+                       (test-listener-notified owner listener 1)
+                       (check (file-exists? path #f) => #f)
+                       (test-listener-bytes accepted client)))
+-                  (check (file-info-inode (file-info lock-path #f)) => inode)
++                  (check (file-identity lock-path) => inode)
+                   (using (next (test-listener-open owner (UnixAddress path))
+                                : Listener)
+-                    (check (file-info-inode (file-info lock-path #f)) => inode)
++                    (check (file-identity lock-path) => inode)
+                     (using (client (test-listener-client owner next)
+                                    : StreamSocket)
+                       (test-listener-bytes client (test-listener-accepted owner next)))
+                     (test-listener-close next)
+                     (test-listener-notified owner next 2))
+                   (check (file-exists? path #f) => #f)
+-                  (check (file-info-inode (file-info lock-path #f)) => inode)
++                  (check (file-identity lock-path) => inode)
+                   (check (file-exists? (path-directory path)) => #t)))))))))
+ 
+     (test-case "Unix contention leaves the active listener usable"
+@@ -313,7 +315,7 @@
+                         (begin
+                           (socket.set-input-timeout! (IOTimeout 5))
+                           (check-exception (test-listener-open owner (UnixAddress path)) Timeout?)
+-                          (check (file-info-type (file-info path #f)) => 'socket)
++                          (check (socket-file? path) => #t)
+                           (using (client (stream-connect (UnixAddress path) (IOTimeout 5))
+                                          : StreamSocket)
+                             (unwind-protect
+@@ -330,7 +332,7 @@
+                   (lock.close)))
+               ;; Closing the raw socket and releasing its lock leaves an abandoned
+               ;; pathname. This simulates stale state, not a process-kill test.
+-              (check (file-info-type (file-info path #f)) => 'socket)
++              (check (socket-file? path) => #t)
+               (check owner.closed-count => 0)
+               (using (listener (test-listener-open owner (UnixAddress path))
+                                : Listener)
+@@ -366,7 +368,9 @@
+                        (check-exception (test-listener-open owner (UnixAddress path)) Timeout?)
+                        (check (call-with-input-file data read-line) => "keep"))
+                      (lock.close)))))))))
+-       '(regular directory symbolic-link)))
++       (cond-expand
++         (windows '(regular directory))  ; Gambit makes no links there
++         (else '(regular directory symbolic-link)))))
+ 
+     (test-case "unexpected Unix admission failure unlinks and releases lock for the next listener"
+       (call-with-temporary-directory "listener-"
 diff --git a/src/std/ensemble/network/listener.ss b/src/std/ensemble/network/listener.ss
 index e7324880c..10115aa7e 100644
 --- a/src/std/ensemble/network/listener.ss
@@ -1695,6 +1769,36 @@ index 2c0d4b96a..11f3ccc65 100644
  
  (def {R} (call-with-temporary-file-name (prefix : :string)
                                          (proc   : (Fn (:string) R))
+diff --git a/src/std/make.ss b/src/std/make.ss
+index 8dc88aecb..427e55e3d 100644
+--- a/src/std/make.ss
++++ b/src/std/make.ss
+@@ -666,7 +666,24 @@ TODO:
+         paths)
+       (map (lambda (key) (reverse! (hash-ref groups key)))
+         (reverse! order))))
+-   (else [paths])))
++   (else
++    (cond-expand
++      ;; a command line has at most 32767 characters there
++      (windows (split-paths paths 24000))
++      (else [paths])))))
++
++;; Lists of paths, in order, each of at most size characters with a space after each path.
++(def (split-paths (paths : List) (size : :fixnum))
++  => List
++  (let loop ((rest paths) (left size) (batch []) (batches []))
++    (match rest
++      ([path . more]
++       (let (need (+ (string-length path) 1))
++         (if (and (pair? batch) (> need left))
++           (loop rest size [] (cons (reverse! batch) batches))
++           (loop more (- left need) (cons path batch) batches))))
++      (else
++       (reverse! (if (pair? batch) (cons (reverse! batch) batches) batches))))))
+ 
+ (cond-expand
+   (windows
 diff --git a/src/std/net/http/http-test.ss b/src/std/net/http/http-test.ss
 index edb97a7e2..e7b6f81af 100644
 --- a/src/std/net/http/http-test.ss

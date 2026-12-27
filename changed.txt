@@ -8,6 +8,7 @@ std/ensemble/config.ss
 std/ensemble/keystore.md
 std/ensemble/keystore/persistent-test.ss
 std/ensemble/keystore/persistent.ss
+std/ensemble/network/listener-test.ss
 std/ensemble/network/listener.ss
 std/ensemble/server/config.ss
 std/ensemble/server/deploy.ss
@@ -19,6 +20,7 @@ std/ensemble/svc/sys/fs/service.ss
 std/ensemble/svc/sys/loader/files.ss
 std/ensemble/svc/sys/logger/files.ss
 std/io/filename.ss
+std/make.ss
 std/net/http/server/handlers/directory.ss
 std/net/http/server/mux/dynamic-test.ss
 std/net/http/server/mux/dynamic.ss
