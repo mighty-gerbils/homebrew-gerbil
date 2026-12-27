@@ -28,6 +28,7 @@ os/device
 os/sockaddr
 os/socket
 os/sockopt
+os/shared-memory
 net/address/types
 net/address/parser
 net/address/stringer
@@ -63,6 +64,7 @@ os/pid
 os/signal
 os/signal-test-support
 os/error-test-support
+os/signal-handler
 os/pty
 os/process-windows
 os/process
@@ -70,6 +72,9 @@ os/exec
 shell
 io/file
 io/tempfile
+log/rotate
+log/api
+log
 os/memory-native
 os/memory
 io/interface/base
@@ -125,6 +130,7 @@ format/api
 format
 time/time
 time/timeout
+time/precise
 sync/atom
 sync/channel
 sync/completion
@@ -167,6 +173,16 @@ source
 encoding/zlib
 net/uri
 net/http/client/util
+log/interface
+log/level
+log/proto
+log/macros
+log/console
+log/system
+log/user
+log/format
+log/default
+log/compress
 db/interface
 db/cache
 db/db

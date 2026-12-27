@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 13:26:52 -0700
+Date: Sun, 27 Dec 2026 13:48:33 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -62,7 +62,7 @@ Subject: [PATCH] The changes for Windows
  src/std/net/ssl/mutual-tls-test.ss            |  18 +-
  src/std/net/ssl/socket-test.ss                |  43 +-
  src/std/os.md                                 |   2 +
- src/std/os/descriptor-test.ss                 |  75 +++
+ src/std/os/descriptor-test.ss                 | 126 ++++
  src/std/os/device.md                          |   3 +
  src/std/os/device.ss                          | 133 ++++
  src/std/os/error-test-support.ss              |  61 ++
@@ -131,7 +131,7 @@ Subject: [PATCH] The changes for Windows
  src/tools/gxtags-test.ss                      |   6 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 127 files changed, 5716 insertions(+), 475 deletions(-)
+ 127 files changed, 5767 insertions(+), 475 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
@@ -3435,10 +3435,10 @@ index 79893f84f..62f5a39e2 100644
  | [`:std/os/memory`](os/memory.md) | Work with native memory. |
 diff --git a/src/std/os/descriptor-test.ss b/src/std/os/descriptor-test.ss
 new file mode 100644
-index 000000000..0fc93188f
+index 000000000..5d61f430c
 --- /dev/null
 +++ b/src/std/os/descriptor-test.ss
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,126 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; Operations on file descriptors that aren't open
@@ -3489,6 +3489,40 @@ index 000000000..0fc93188f
 +      (check (terminal-size fd) =>! bad-descriptor?)
 +      (check (__close-fd fd) =>! bad-descriptor?))))
 +
++(def program-source #<<END
++(import :std/os/error-test-support :std/os/device :std/os/error :std/os/fcntl :std/os/file
++        :std/os/flock :std/os/pty)
++(export main)
++
++(defrule (errno-of expr)
++  (try expr (catch (os-error? e) (OSError-errno e))))
++
++(def (main thread path)
++  (def thread? (equal? thread "thread"))
++  (install-invalid-parameter-handlers! thread?)
++  (let* ((buffer (make-u8vector 4 1))
++         (file (open-file-device path (fxior O_RDWR O_CREAT) #o600))
++         (fd (OSDevice-fd file))
++         (written (device-write file buffer 0 4))
++         (position (file-device-seek file 0 SEEK_SET))
++         (read (device-read file buffer 0 4))
++         (synced (file-device-sync file)))
++    (device-close file)
++    (let* ((closed (FileDevice #f fd DIRECTION-INOUT path))
++           (errors [(errno-of (device-write closed buffer 0 4))
++                    (errno-of (device-read closed buffer 0 4))
++                    (errno-of (file-device-seek closed 0 SEEK_SET))
++                    (errno-of (file-device-sync closed))
++                    (errno-of (flock closed LOCK_EX))
++                    (errno-of (fcntl-getfl fd))
++                    (errno-of (terminal-size fd))
++                    (errno-of (__close-fd fd))]))
++      (write [[written position read synced] errors (invalid-parameter-count)
++              (invalid-parameter-handlers-installed? thread?)]))))
++
++END
++)
++
 +(def descriptor-test
 +  (test-suite "file descriptors that aren't open"
 +    (test-case "each operation raises EBADF"
@@ -3504,6 +3538,23 @@ index 000000000..0fc93188f
 +             (check (invalid-parameter-handlers-installed? thread?) => #t))
 +           '(#f #t))
 +         (check (invalid-parameter-count) => 0))
++
++       ;; as a program that embeds Gerbil and has a handler of its own
++       (test-case "an executable that installs a handler after its start"
++         (call-with-temporary-directory "descriptor-"
++           (lambda (root)
++             (def source (path-expand "program.ss" root))
++             (def program (path-expand "program.exe" root))
++             (call-with-output-file source (cut write-string program-source <>))
++             (run-process [(path-expand "~~bin/gxc.exe") "-d" root "-exe" "-o" program source]
++                          stderr-redirection: #t)
++             (for-each
++               (lambda (thread)
++                 ;; the operations that work, the errors, the calls of the handler, and whether
++                 ;; it is installed
++                 (check (run-process [program thread (path-expand "file" root)])
++                        => (object->string [[4 0 4 0] (make-list 8 EBADF) 0 #t])))
++               '("process" "thread")))))
 +
 +       (test-case "loading the library doesn't change the handler of the program"
 +         (check (run-process
