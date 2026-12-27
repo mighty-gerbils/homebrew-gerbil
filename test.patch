@@ -1,0 +1,66 @@
+diff --git a/src/std/net/ssl/socket-test.ss b/src/std/net/ssl/socket-test.ss
+index d0309f3fa..b76cd125c 100644
+--- a/src/std/net/ssl/socket-test.ss
++++ b/src/std/net/ssl/socket-test.ss
+@@ -16,12 +16,14 @@
+                  SSL_connect
+                  SSL_read
+                  SSL_write
+-                 SSL_ERROR_WANT_READ)
++                 SSL_ERROR_WANT_READ
++                 SSL_ERROR_WANT_WRITE)
+         (only-in :std/net/ssl/socket ssl-socket)
+         :std/test
+         :std/time/timeout
+         (only-in "../../io/socket/stream-test.ss" check-stream-reader-minimum))
+ (export ssl-reader-test
++        ssl-moved-buffer-test
+         ssl-error-test)
+ 
+ ;; The native factory requires and verifies a certificate on both TLS peers.
+@@ -56,6 +58,45 @@
+                             host: "reader-server.test"))
+              chunks need eof?)))))))
+ 
++(def ssl-moved-buffer-test
++  (test-suite "TLS writes that wait"
++    (test-case "a write goes on with a buffer that has moved"
++      (call-with-reader-tls-context "reader-server.test"
++        (lambda (server-ctx)
++          (call-with-reader-tls-context "reader-client.test"
++            (lambda (client-ctx)
++              (using (listener (ssl-listen (string->address "inet4:127.0.0.1:0") server-ctx)
++                               :- ServerSocket)
++                (let ((client #f) (server #f) (worker #f))
++                  (unwind-protect
++                    (begin
++                      (listener.set-input-timeout! (timeout->deadline 5))
++                      (set! worker
++                        (spawn-thread (lambda () (set! server (listener.accept))) 'ssl-moved-peer))
++                      (set! client
++                        (ssl-connect (listener.address)
++                                     timeout: (timeout->deadline 5)
++                                     context: client-ctx
++                                     host: "reader-server.test"))
++                      (thread-join! worker 10)
++                      (let ((srv (interface-instance-object server) : ssl-socket)
++                            (data (make-u8vector 1000 7)))
++                        ;; The client reads nothing, so this fills the buffers of the system.
++                        (let loop ()
++                          (let (result (SSL_write srv.ssl data 0 1000 srv.diagnostic))
++                            (if (eqv? result 1000)
++                              (loop)
++                              (check result => SSL_ERROR_WANT_WRITE))))
++                        ;; A copy has another address, as after a collection.
++                        (check (SSL_write srv.ssl (u8vector-copy data) 0 1000 srv.diagnostic)
++                               => SSL_ERROR_WANT_WRITE)))
++                    (when client (Closer-close client))
++                    (listener.close)
++                    (when worker
++                      (unwind-protect
++                        (thread-join! worker 10)
++                        (when server (Closer-close server))))))))))))))
++
+ (def ssl-reader-test
+   (test-suite "mutual TLS socket Reader minimum input"
+     (test-case "tls short EOF"
