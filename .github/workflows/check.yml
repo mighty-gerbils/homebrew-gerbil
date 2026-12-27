@@ -9,8 +9,9 @@ defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  COMMIT: ceac6bd8a0488a895e86d08bcc76a6c1b1144fd4
+  COMMIT: b4d82ba8f3dacf615349c609f7aeb2d7e0e3d0c9
   GERBIL_BUILD_CORES: 3
+  LC_ALL: ${{ matrix.locale }}
 jobs:
   gxc:
     strategy:
@@ -18,8 +19,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            container: ubuntu:26.04
+            # orphans need an init that waits for them, and the tests of exec a UTF-8 locale
+            container: {image: "ubuntu:26.04", options: "--init"}
+            locale: C.UTF-8
           - os: macos-15
+            locale: en_US.UTF-8
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}

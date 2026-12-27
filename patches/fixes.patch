@@ -84,20 +84,24 @@ index 61b7c78c5..d1e91de1f 100755
           ;;
    esac
 diff --git a/src/gerbil/compiler/driver.md b/src/gerbil/compiler/driver.md
-index a38e94e68..8595a614b 100644
+index a38e94e68..f01847ab4 100644
 --- a/src/gerbil/compiler/driver.md
 +++ b/src/gerbil/compiler/driver.md
-@@ -34,6 +34,9 @@ when you want native compilation. Common options include `output-dir:`,
+@@ -34,6 +34,13 @@ when you want native compilation. Common options include `output-dir:`,
  target is `C` and optimization defaults to true. Use `portable-fixnums: #t`
  to use fixnum bounds common to 32-bit and 64-bit targets.
  
-+The expander remembers the modules it has imported, and those of `:std` are
-+different for each target. So use one process per target.
++Use one process per target. The expander remembers the modules it has
++imported, and the macros of a module have the same names for each target.
++So it is an error to compile or import a module for one target in a process
++that has already used it for another. This also goes for a module that the
++process imported before it compiled anything: that is native. The modules of
++`:gerbil` are the same for each target, and any process can use them.
 +
  ## Discover dependencies
  
  ```scheme
-@@ -77,7 +80,8 @@ when the module is compiled.
+@@ -77,7 +84,8 @@ when the module is compiled.
  `(compile-module-source srcpath [opts])` keeps the generated Scheme and
  collects the native jobs rather than running them. The returned packet
  contains data, so a separate worker can run the jobs. Keep the output
@@ -108,7 +112,7 @@ index a38e94e68..8595a614b 100644
  - `(execute-native-compile-job! job [run])` executes one job in its
    recorded directory. An optional runner receives the program and a
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index 911f51dec..4e346fc01 100644
+index 911f51dec..5c6e6cb58 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -15,13 +15,13 @@ namespace: gxc
@@ -127,7 +131,7 @@ index 911f51dec..4e346fc01 100644
  
  (def default-gerbil-gsc
    (path-expand "gsc" (path-expand "bin" (path-expand "~~"))))
-@@ -181,13 +181,106 @@ namespace: gxc
+@@ -181,13 +181,151 @@ namespace: gxc
       (ModuleDependencies id imports))
      (else (error "invalid module dependencies" datum))))
  
@@ -142,6 +146,7 @@ index 911f51dec..4e346fc01 100644
 +    (,(compilation-target? C)
 +     (with-driver-mutex
 +      (let (native (filter (lambda (dir) (not (member dir js-load-path))) (load-path)))
++        (note-module-targets! target)
 +        (if (eq? target 'js)
 +          (begin
 +            (unless js-gambit-macros?
@@ -155,6 +160,46 @@ index 911f51dec..4e346fc01 100644
 +            (set! js-load-path [])
 +            (set-load-path! native))))))
 +    (else (void))))
++
++;; The expander remembers the modules it has imported, and the code of their macros has the same
++;; names for every target. So a process can't use a module for two targets: that is an error, and
++;; not a program with the code of the other target. When the target changes, this remembers the
++;; target of the modules so far; those from before the first compilation are native.
++(def library-target 'C)
++(def module-targets (make-hash-table-eq)) ; by id
++(def (note-module-targets! target)
++  (unless (eq? target library-target)
++    (hash-for-each
++      (lambda (_ ctx)
++        (when (and (module-context? ctx) (not (hash-get module-targets (expander-context-id ctx))))
++          (hash-put! module-targets (expander-context-id ctx) library-target)))
++      __module-registry)
++    (set! library-target target)))
++
++(def (check-module-target! ctx target)
++  (when (module-context? ctx)
++    (alet (other (hash-get module-targets (expander-context-id ctx)))
++      (unless (or (eq? other target) (same-for-targets? ctx))
++        (raise-compile-error
++         "This process has already used the module for another target; use one process per target"
++         (expander-context-id ctx) other target)))
++    ;; the expander imports a prelude without the importer
++    (alet* ((prelude (core-context-prelude ctx))
++            (path (and (prelude-context? prelude) (prelude-context-path prelude)))
++            (prelude-ctx (hash-get __module-registry path)))
++      (unless (eq? prelude-ctx ctx)
++        (check-module-target! prelude-ctx target)))))
++
++;; A module of this Gerbil that isn't in lib/js, such as those of :gerbil
++(def (same-for-targets? ctx)
++  (let ((libdir (path-expand "lib/" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
++        (source (module-source-path ctx)))
++    (and source (file-exists? libdir)
++         (let (libdir (path-normalize libdir))
++           (and (string-prefix? libdir source)
++                (let (name (substring source (string-length libdir) (string-length source)))
++                  (not (or (string-prefix? "js/" name)
++                           (file-exists? (path-expand name (path-expand "js" libdir)))))))))))
 +
 +;; (js-directory . native-directory) ...
 +(def (js-library-directories)
@@ -188,7 +233,11 @@ index 911f51dec..4e346fc01 100644
 +;; the native one with what it imports, as the version for js can import other modules. A
 +;; module can have code for js and none for C.
 +(def (target-module-importer target)
-+  (def import (current-expander-module-import))
++  (def import-any (current-expander-module-import))
++  (def (import path reload?)
++    (let (ctx (import-any path reload?))
++      (check-module-target! ctx target)
++      ctx))
 +  (def js-libdir
 +    (path-expand "lib/js/" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
 +  (cond-expand
@@ -210,7 +259,7 @@ index 911f51dec..4e346fc01 100644
 +                          (force e))))))))
 +             ctx)))
 +       import))
-+    (else import)))
++    (else import-any)))
 +
 +(def js-native-modules (make-hash-table-eq weak-keys: #t))
 +
@@ -234,7 +283,7 @@ index 911f51dec..4e346fc01 100644
                    (current-portable-fixnums? (option-portable-fixnums? opts))
                    (current-expander-compiling? #t))
       (let (checked (make-hash-table-eq))
-@@ -359,6 +452,7 @@ namespace: gxc
+@@ -359,6 +497,7 @@ namespace: gxc
           (debug       (pgetq debug: opts))
           (parallel?   (pgetq parallel: opts)))
  
@@ -242,7 +291,7 @@ index 911f51dec..4e346fc01 100644
      (when outdir
        (with-driver-mutex (create-directory* outdir)))
      (when optimize
-@@ -382,6 +476,7 @@ namespace: gxc
+@@ -382,6 +521,7 @@ namespace: gxc
                     (current-compile-identifiers (make-bound-identifier-table))
                     (current-compile-parallel parallel?)
                     (current-compilation-target target)
@@ -250,7 +299,7 @@ index 911f51dec..4e346fc01 100644
                     (current-portable-fixnums? (option-portable-fixnums? opts))
                     (current-expander-compiling? #t))
        (verbose "compile " srcpath)
-@@ -401,11 +496,13 @@ namespace: gxc
+@@ -401,11 +541,13 @@ namespace: gxc
           (verbosity   (pgetq verbose: opts))
           (debug       (pgetq debug: opts))
           (parallel?   (pgetq parallel: opts)))
@@ -264,7 +313,7 @@ index 911f51dec..4e346fc01 100644
                     (current-portable-fixnums? (option-portable-fixnums? opts))
                     (current-compile-fixnum-bounds (target-fixnum-bounds target opts))
                     (current-compile-gsc-options gsc-options)
-@@ -430,6 +527,54 @@ namespace: gxc
+@@ -430,6 +572,54 @@ namespace: gxc
      (compile-executable-module/full-program-optimization ctx opts)
      (compile-executable-module/separate ctx opts)))
  
@@ -319,7 +368,7 @@ index 911f51dec..4e346fc01 100644
  (def (module-build-options (modules : List))
    ;; The first datum in a .ldd is the linker argument list. A second,
    ;; optional string holds the module's -cc-options for whole-program builds.
-@@ -544,8 +689,10 @@ namespace: gxc
+@@ -544,8 +734,10 @@ namespace: gxc
    (def (replace-extension path ext)
      (string-append (path-strip-extension path) ext))
  
@@ -331,7 +380,7 @@ index 911f51dec..4e346fc01 100644
  
    (def (replace-extension-with-object path)
      (replace-extension path compiler-obj-suffix))
-@@ -553,7 +700,7 @@ namespace: gxc
+@@ -553,7 +745,7 @@ namespace: gxc
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm?        (current-compile-keep-scm))
             (gerbil-home      (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
@@ -340,7 +389,7 @@ index 911f51dec..4e346fc01 100644
             (gerbil-staticdir (path-expand "static" gerbil-libdir))
             (modules          (resolve-link-modules ctx gerbil-libdir #t))
             (link-modules     (filter-map cdr modules))
-@@ -561,8 +708,10 @@ namespace: gxc
+@@ -561,8 +753,10 @@ namespace: gxc
             (output-scm       (path-expand output-scm))
             (output-c         (replace-extension-with-c output-scm))
             (output-o         (replace-extension-with-object output-scm))
@@ -352,7 +401,7 @@ index 911f51dec..4e346fc01 100644
             (gsc-link-opts    (gsc-link-options))
             (gambit-sharp     (path-expand "lib/_gambit#.scm" gerbil-home))
             (include-gambit-sharp (include-source gambit-sharp))
-@@ -572,7 +721,10 @@ namespace: gxc
+@@ -572,7 +766,10 @@ namespace: gxc
                (if (gerbil-runtime-smp?)
                  (cons* "-e" "(define-cond-expand-feature|enable-smp|)" base)
                  base)))
@@ -364,7 +413,7 @@ index 911f51dec..4e346fc01 100644
             (gsc-cc-opts      (gsc-cc-options static: #f))
             (gsc-static-opts  (gsc-static-include-options gerbil-staticdir))
             (output-ld-opts   (gcc-ld-options))
-@@ -613,42 +765,52 @@ namespace: gxc
+@@ -613,42 +810,53 @@ namespace: gxc
                            ["-obj" "-o" output cc ... gsc-cc-opts ... gsc-static-opts ... input]))
                        (cond
                         ;; Reuse depends on freshness, independently of who owns the ID.
@@ -428,12 +477,13 @@ index 911f51dec..4e346fc01 100644
 -                      (for-each delete-file [output-c output_-c output-o output_-o])
 -                      (delete-exe-stub-files output-scm keep-scm? []))
 +                      (delete-exe-stub-files output-scm keep-scm?
-+                                             [output-c output_-c output-o output_-o
-+                                              settings-scm settings-js]))
++                                             (if js?
++                                               [output-c output_-c settings-scm settings-js]
++                                               [output-c output_-c output-o output_-o])))
                      (when (and private (file-exists? private))
                        (delete-directory* private))))))
            (if (current-compile-parallel)
-@@ -686,6 +848,9 @@ namespace: gxc
+@@ -686,6 +894,9 @@ namespace: gxc
      (let ((mod-main (find-runtime-symbol ctx 'main))
            (reset-decl (reset-declare))
            (user-decl (user-declare)))
@@ -443,7 +493,7 @@ index 911f51dec..4e346fc01 100644
        (for-each
          (lambda (dep)
            (write '(##namespace ("")))
-@@ -731,15 +896,16 @@ namespace: gxc
+@@ -731,15 +942,16 @@ namespace: gxc
  
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm? (current-compile-keep-scm))
@@ -463,7 +513,7 @@ index 911f51dec..4e346fc01 100644
             (output-o_ (string-append output-base (string-append "_" compiler-obj-suffix)))
             (gsc-link-opts (gsc-link-options))
             (gsc-cc-opts (gsc-cc-options static: #t))
-@@ -752,7 +918,9 @@ namespace: gxc
+@@ -752,7 +964,9 @@ namespace: gxc
                 "-e" include-gambit-sharp]
                ["-e" include-gambit-sharp]))
             (gsc-link-opts
@@ -474,7 +524,7 @@ index 911f51dec..4e346fc01 100644
             (rpath
              (gerbil-rpath gerbil-libdir)))
        (with-driver-mutex (create-directory* (path-directory output-bin)))
-@@ -763,15 +931,17 @@ namespace: gxc
+@@ -763,17 +977,21 @@ namespace: gxc
                (lambda ()
                  (invoke (gerbil-gsc)
                          ["-link" "-o" output-c_ gsc-link-opts ... output-scm])
@@ -499,9 +549,14 @@ index 911f51dec..4e346fc01 100644
 +                             (if (gerbil-enable-shared?) [rpath] []) ...
 +                             "-L" gerbil-libdir "-lgambit" ld ...])))
                  (delete-exe-stub-files output-scm keep-scm?
-                                        [output-c output-c_ output-o output-o_])))
+-                                       [output-c output-c_ output-o output-o_])))
++                                       (if js?
++                                         [output-c output-c_]
++                                         [output-c output-c_ output-o output-o_]))))
            (if (current-compile-parallel)
-@@ -809,7 +979,7 @@ namespace: gxc
+             (add-compile-job! compile-it)
+             (compile-it))))))
+@@ -809,7 +1027,7 @@ namespace: gxc
              ;; this might have changed if we programmatically set it
              ;; can happen in tests
              (if user-libpath
@@ -510,7 +565,7 @@ index 911f51dec..4e346fc01 100644
                  (if (member user-libpath dirs)
                    dirs
                    (cons user-libpath dirs)))
-@@ -826,7 +996,17 @@ namespace: gxc
+@@ -826,7 +1044,17 @@ namespace: gxc
  ;; builtin IDs of empty re-exports, but omit them from the native inputs.
  (def (resolve-link-modules ctx libdir separate?)
    (def staticdir (path-expand "static" libdir))
@@ -529,7 +584,7 @@ index 911f51dec..4e346fc01 100644
    (def seen (make-hash-table))
    (def result [])
  
-@@ -869,7 +1049,12 @@ namespace: gxc
+@@ -869,7 +1097,12 @@ namespace: gxc
            (when (equal? (path-extension path) ".ssi")
              (let* ((owner (module-file-id (expander-context-id mod)))
                     (ssi (string-append (module-id->path-string owner) ".ssi")))
@@ -543,7 +598,7 @@ index 911f51dec..4e346fc01 100644
        (unless (hash-get seen id)
          (hash-put! seen id #t)
          (let* ((scm (resolve id))
-@@ -1119,7 +1304,10 @@ namespace: gxc
+@@ -1119,7 +1352,10 @@ namespace: gxc
            (extended-bindings)
            ,@(if inline? '((inlining-limit 200)) '())))
        (pretty-print code)))
@@ -555,7 +610,7 @@ index 911f51dec..4e346fc01 100644
      (let (job (make-native-compile-job path phi?))
        (cond
         ((current-compile-native-job-collector) => (cut <> job))
-@@ -1136,7 +1324,8 @@ namespace: gxc
+@@ -1136,7 +1372,8 @@ namespace: gxc
        ([opt . rest]
         (lp rest (cons opt opts)))
        (else
@@ -565,7 +620,7 @@ index 911f51dec..4e346fc01 100644
           ["-debug-source" "-track-scheme" (reverse opts) ...]
           (reverse opts))))))
  
-@@ -1278,7 +1467,9 @@ namespace: gxc
+@@ -1278,7 +1515,9 @@ namespace: gxc
    (cond
     ((pgetq output-file: opts))
     (else
@@ -823,14 +878,99 @@ index 157658f14..76852098d 100644
  (def (module-file name) (string-append "std/" name ".ss"))
  
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index 4e897f7a9..0f80a207c 100644
+index 4e897f7a9..c851b8b45 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
-@@ -242,51 +242,55 @@
+@@ -242,51 +242,111 @@
                  (else #f))))
            (def (first-form path)
              (call-with-input-file path read))
--          (for-each
++          (let* ((target 'C)
++                 (outdir (path-expand "C" dir))
++                 (result
++                  (parameterize ((current-expander-context (make-top-context)))
++                    (compile-module-source src
++                      [output-dir: outdir
++                       target: target
++                       optimize: #t
++                       gsc-options: ["-e" "(include \"~~lib/_gambit#.scm\")"]])))
++                 (jobs (source-build-native-jobs result))
++                 (find-job
++                  (lambda (suffix)
++                    (find (lambda (job)
++                            (match job
++                              (['gsc 1 path _ _ _] (string-suffix? suffix path))
++                              (else #f)))
++                          jobs)))
++                 (job-path (lambda (job) (caddr job)))
++                 (job-opts (lambda (job) (list-ref job 5)))
++                 (runtime-job (find-job "sample~0.scm"))
++                 (loader-job  (find-job "sample.scm"))
++                 (meta-job    (find-job "sample~1.scm"))
++                 (types-job   (find-job "sample~0~types.scm"))
++                 (target-str  (symbol->string target)))
++            (check runtime-job ? pair?)
++            (check loader-job ? pair?)
++            (check meta-job ? pair?)
++            (check types-job ? pair?)
++            ;; Only numbered syntax sections enable inlining-limit.
++            (check (and (member '(inlining-limit 200) (first-form (job-path runtime-job))) #t) => #f)
++            (check (and (member '(inlining-limit 200) (first-form (job-path loader-job))) #t) => #f)
++            (check (and (member '(inlining-limit 200) (first-form (job-path meta-job))) #t) => #t)
++            (check (and (member '(inlining-limit 200) (first-form (job-path types-job))) #t) => #f)
++            ;; Runtime and syntax sections keep user gsc options (e.g. _gambit#.scm).
++            (check (has-flag? (job-opts runtime-job) "-target" target-str) => #t)
++            (check (and (member "-e" (job-opts runtime-job)) #t) => #t)
++            (check (has-flag? (job-opts meta-job) "-target" target-str) => #t)
++            (check (and (member "-e" (job-opts meta-job)) #t) => #t)
++            ;; Type sections drop user -e options while preserving -target.
++            (check (has-flag? (job-opts types-job) "-target" target-str) => #t)
++            (check (and (member "-e" (job-opts types-job)) #t) => #f)
++            ;; Loader stubs keep upstream behavior (no user options).
++            (check (and (member "-e" (job-opts loader-job)) #t) => #f))
++          ;; The code of a module for js stays Scheme, also that of its macros. It is another
++          ;; module, as a process can't use one for two targets.
++          (def js-src (path-expand "sample-js.ss" dir))
++          (copy-file src js-src)
++          (check (source-build-native-jobs
++                  (parameterize ((current-expander-context (make-top-context)))
++                    (compile-module-source js-src
++                      [output-dir: (path-expand "js" dir) target: 'js optimize: #t])))
++                 => []))))
++    (test-case "a process can't use a module for two targets"
++      (call-with-temporary-directory "gxc-two-targets"
++        (lambda (dir)
++          (def (write-source! name . forms)
++            (call-with-output-file (path-expand (string-append name ".ss") dir)
++              (lambda (port)
++                (display "package: twotargets\n" port)
++                (for-each (lambda (form) (write form port) (newline port)) forms))))
++          (def (compile! name target)
++            (parameterize ((current-expander-context (make-top-context)))
++              (compile-module (path-expand (string-append name ".ss") dir)
++                [output-dir: (path-expand (symbol->string target) dir)
++                 target: target invoke-gsc: #f optimize: #t])))
++          (def (code name target)
++            (call-with-input-file
++                (path-expand (string-append "twotargets/" name "~0.scm")
++                             (path-expand (symbol->string target) dir))
++              (cut read-line <> #f)))
++          (def (refused? name)
++            (lambda (exn)
++              (let (message (call-with-output-string (cut display-exception exn <>)))
++                (and (string-contains message "for another target")
++                     (string-contains message (string-append "twotargets/" name "\n"))))))
++          (def forms
++            '((export where show)
++              (cond-expand
++                (,(compilation-target? js)
++                 (def where "for js")
++                 (defrules show () ((_) "macro for js")))
++                (else
++                 (def where "for C")
++                 (defrules show () ((_) "macro for C"))))))
++          (for-each (lambda (name) (apply write-source! name forms)) '("lib-c" "lib-js"))
+           (for-each
 -            (lambda (target)
 -              (let* ((outdir (path-expand (symbol->string target) dir))
 -                     (result
@@ -875,60 +1015,30 @@ index 4e897f7a9..0f80a207c 100644
 -                ;; Loader stubs keep upstream behavior (no user options).
 -                (check (and (member "-e" (job-opts loader-job)) #t) => #f)))
 -            '(C js)))))))
-+          (let* ((target 'C)
-+                 (outdir (path-expand "C" dir))
-+                 (result
-+                  (parameterize ((current-expander-context (make-top-context)))
-+                    (compile-module-source src
-+                      [output-dir: outdir
-+                       target: target
-+                       optimize: #t
-+                       gsc-options: ["-e" "(include \"~~lib/_gambit#.scm\")"]])))
-+                 (jobs (source-build-native-jobs result))
-+                 (find-job
-+                  (lambda (suffix)
-+                    (find (lambda (job)
-+                            (match job
-+                              (['gsc 1 path _ _ _] (string-suffix? suffix path))
-+                              (else #f)))
-+                          jobs)))
-+                 (job-path (lambda (job) (caddr job)))
-+                 (job-opts (lambda (job) (list-ref job 5)))
-+                 (runtime-job (find-job "sample~0.scm"))
-+                 (loader-job  (find-job "sample.scm"))
-+                 (meta-job    (find-job "sample~1.scm"))
-+                 (types-job   (find-job "sample~0~types.scm"))
-+                 (target-str  (symbol->string target)))
-+            (check runtime-job ? pair?)
-+            (check loader-job ? pair?)
-+            (check meta-job ? pair?)
-+            (check types-job ? pair?)
-+            ;; Only numbered syntax sections enable inlining-limit.
-+            (check (and (member '(inlining-limit 200) (first-form (job-path runtime-job))) #t) => #f)
-+            (check (and (member '(inlining-limit 200) (first-form (job-path loader-job))) #t) => #f)
-+            (check (and (member '(inlining-limit 200) (first-form (job-path meta-job))) #t) => #t)
-+            (check (and (member '(inlining-limit 200) (first-form (job-path types-job))) #t) => #f)
-+            ;; Runtime and syntax sections keep user gsc options (e.g. _gambit#.scm).
-+            (check (has-flag? (job-opts runtime-job) "-target" target-str) => #t)
-+            (check (and (member "-e" (job-opts runtime-job)) #t) => #t)
-+            (check (has-flag? (job-opts meta-job) "-target" target-str) => #t)
-+            (check (and (member "-e" (job-opts meta-job)) #t) => #t)
-+            ;; Type sections drop user -e options while preserving -target.
-+            (check (has-flag? (job-opts types-job) "-target" target-str) => #t)
-+            (check (and (member "-e" (job-opts types-job)) #t) => #f)
-+            ;; Loader stubs keep upstream behavior (no user options).
-+            (check (and (member "-e" (job-opts loader-job)) #t) => #f))
-+          ;; The code of a module for js stays Scheme, also that of its macros.
-+          (check (source-build-native-jobs
-+                  (parameterize ((current-expander-context (make-top-context)))
-+                    (compile-module-source src
-+                      [output-dir: (path-expand "js" dir) target: 'js optimize: #t])))
-+                 => []))))))
++            (lambda (user)
++              (with ([name . lib] user)
++                (write-source! name `(import ,lib) '(export shown) '(def shown [where (show)]))))
++            '(("user-c" . "lib-c") ("user-c2" . "lib-c") ("stale-js" . "lib-c")
++              ("user-js" . "lib-js") ("stale-c" . "lib-js")))
++          (compile! "lib-c" 'C)
++          (compile! "user-c" 'C)
++          (check (code "user-c" 'C) ? (cut string-contains <> "macro for C"))
++          ;; other modules can be for another target
++          (compile! "lib-js" 'js)
++          (compile! "user-js" 'js)
++          (check (code "user-js" 'js) ? (cut string-contains <> "macro for js"))
++          ;; but not the same one, or a module that imports it
++          (check-exception (compile! "lib-c" 'js) (refused? "lib-c"))
++          (check-exception (compile! "stale-js" 'js) (refused? "lib-c"))
++          ;; and back
++          (compile! "user-c2" 'C)
++          (check (code "user-c2" 'C) ? (cut string-contains <> "macro for C"))
++          (check-exception (compile! "stale-c" 'C) (refused? "lib-js")))))))
  
  (def (must-compile-and-execute path (dependencies []) (inspect-source #f))
    (let ((output-dir (make-temporary-file-name "compiler.out"))
 diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
-index bb137d6a4..5c3604f61 100644
+index bb137d6a4..677d90c8d 100644
 --- a/src/gerbil/test/gxc-test.ss
 +++ b/src/gerbil/test/gxc-test.ss
 @@ -35,6 +35,12 @@
@@ -944,22 +1054,51 @@ index bb137d6a4..5c3604f61 100644
  (def (compile-module source . opts)
    (displayln "compile " source)
    (invoke "gxc" ["-O" opts ... source]))
-@@ -49,8 +55,8 @@
+@@ -49,8 +55,25 @@
      (filter (lambda (file) (string-prefix? stub file))
              (directory-files (path-directory (path-expand bin))))))
  
 -(def (execute bin)
 -  (let* ((proc (open-input-process [path: bin stderr-redirection: #f]))
++;; Files next to a program with the names of the intermediate files for another target. The
++;; compiler didn't make them, so they have to stay.
++(def (check-exe-keeps-files bin suffixes compile)
++  (let (files (map (lambda (suffix) (string-append bin "__exe" suffix)) suffixes))
++    (for-each
++      (lambda (file) (call-with-output-file [path: file truncate: #t] (cut display "mine" <>)))
++      files)
++    (compile)
++    (check (list-sort string<? (exe-leftovers bin))
++           => (list-sort string<? (map path-strip-directory files)))
++    (for-each
++      (lambda (file)
++        (when (file-exists? file)
++          (check (call-with-input-file file read-line) => "mine")
++          (delete-file file)))
++      files)))
++
 +(def (execute bin . args)
 +  (let* ((proc (open-input-process [path: bin arguments: args stderr-redirection: #f]))
           (result (read-line proc)))
      (unless (zero? (process-status proc))
        (error "execution failed"))
-@@ -920,7 +926,169 @@
+@@ -920,7 +943,188 @@
                [[] ["-full-program-optimization"]]))
            (setenv "GERBIL_PATH" gerbil-path))))
  
 -    (unless (member "--enable-shared" (string-split (configure-command-string) #\'))
++    (test-case "an executable leaves the files of other targets alone"
++      (call-with-test-compiler "gxc-exe-files"
++        (lambda (dir write-source! compile!)
++          (write-source! "hello.ss" '((export main) (def (main . args) (displayln "hello"))))
++          (for-each
++            (lambda (flags)
++              (let (bin (path-expand "hello" dir))
++                (check-exe-keeps-files bin [".js" "_.js" "_settings.scm" "_settings.js"]
++                  (lambda () (apply compile! "hello.ss" #t "-exe" "-o" bin flags)))
++                (check (execute bin) => "hello")))
++            [[] ["-full-program-optimization"]]))))
++
 +    (test-case "library module for target js"
 +      (call-with-test-compiler "gxc-js-module"
 +        (lambda (dir write-source! compile!)
@@ -1004,6 +1143,13 @@ index bb137d6a4..5c3604f61 100644
 +                  (check (execute bin "a" "b c") => "(\"a\" \"b c\") 42")))
 +              [[] ["-prelude" "(declare (safe)) ; comment" "-prelude" "(declare (block)) ; comment"]
 +               ["-full-program-optimization"]])
++            (for-each
++              (lambda (flags)
++                (let (bin (path-expand "files.js" dir))
++                  (check-exe-keeps-files bin [".c" "_.c" ".o" "_.o"]
++                    (lambda () (apply compile! "hello.ss" #t "-target" "js" "-exe" "-o" bin flags)))
++                  (check (execute bin "a") => "(\"a\") 42")))
++              [[] ["-full-program-optimization"]])
 +            ;; -g keeps the Scheme code, and the program prints nothing more
 +            (let (bin (path-expand "debug.js" dir))
 +              (compile! "hello.ss" #t "-target" "js" "-exe" "-g" "-o" bin)
@@ -1126,7 +1272,7 @@ index bb137d6a4..5c3604f61 100644
        (test-case "static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".static-bin"))
            (check (compile-exe program-source-file bin "-static") => 0)
-@@ -932,7 +1100,7 @@
+@@ -932,7 +1136,7 @@
          (check (exe-leftovers bin) => [])
          (check (execute bin) => (string-append "hello " (gerbil-system-version-string)))))
  
@@ -1135,7 +1281,7 @@ index bb137d6a4..5c3604f61 100644
        (test-case "optimized static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".opt-static-bin"))
            (check (compile-exe program-source-file bin "-static" "-full-program-optimization") => 0)
-@@ -948,7 +1116,7 @@
+@@ -948,7 +1152,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
@@ -1144,7 +1290,7 @@ index bb137d6a4..5c3604f61 100644
        (test-case "build static executable"
          (when (file-exists? gerbil-path)
            (delete-file-or-directory gerbil-path #t))
-@@ -965,7 +1133,7 @@
+@@ -965,7 +1169,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
