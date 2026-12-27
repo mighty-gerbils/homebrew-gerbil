@@ -5,9 +5,6 @@ export HERE=$(cygpath -m "$PWD")
 export SRC=$HERE/gerbil/src OUT=$PWD/logs/tests
 export GERBIL_BUILD_PREFIX=$HERE/gerbil/build
 export PATH=$PWD/gerbil/build/bin:$PATH
-[ -s /ucrt64/etc/ssl/cert.pem ] || cp /usr/ssl/cert.pem /ucrt64/etc/ssl/cert.pem
+export SSL_CERT_FILE=$(cygpath -m /usr/ssl/cert.pem)
 mkdir -p "$OUT"
-tr -d '\r' < tests-net.txt | while read t; do ./test1.sh $t; done | tee logs/tests.txt
-for t in $(grep -v '^ok' logs/tests.txt | cut -d' ' -f2); do
-  echo "=========== $t"; f=$OUT/${t//\//_}.log; grep -a -v '^ *$' "$f" | cut -c1-300 | head -c 9000; echo; echo ...; tail -c 1500 "$f"
-done
+tr -d '\r' < tests-net.txt | xargs -P "$(nproc)" -I{} ./test1.sh {} | tee logs/tests.txt

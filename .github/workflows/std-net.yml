@@ -1,4 +1,4 @@
-# The sockets of Gerbil's std on Windows, on the core of an earlier run. The changes are for
+# The actors and the ensemble of Gerbil's std on Windows, on the std of an earlier run. The changes are for
 # https://git.cons.io/mighty-gerbils/gerbil; GitHub only runs the build and the tests.
 name: windows-std-net
 on:
@@ -14,11 +14,12 @@ defaults:
   run:
     shell: msys2 {0}
 env:
-  BASE_RUN: 52057640514
+  BASE_RUN: 52070326107
+  BASE_NAME: net
 jobs:
   net:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 100
     steps:
       - run: git config --global core.autocrlf false
         shell: bash
@@ -31,18 +32,14 @@ jobs:
       - run: mkdir -p logs && ./fetch.sh > logs/fetch.log 2>&1 || { tail -50 logs/fetch.log; exit 1; }
       - uses: actions/download-artifact@v7
         with:
-          name: core
+          name: ${{ env.BASE_NAME }}
           run-id: ${{ env.BASE_RUN }}
           github-token: ${{ github.token }}
-      - run: tar -C gerbil -xzf core.tgz && rm core.tgz
+      - run: tar -C gerbil -xzf *.tgz && rm *.tgz
       - run: ./net-build.sh 2>&1 | tee logs/build.log
-        timeout-minutes: 70
+        timeout-minutes: 60
       - run: ./net-tests.sh 2>&1 | tee logs/net-tests.log
-        timeout-minutes: 30
-      - run: ./console.sh 2>&1 | tee logs/console.log
-        timeout-minutes: 3
-      - run: ./demo.sh 2>&1 | tee logs/demo.log
-        timeout-minutes: 15
+        timeout-minutes: 40
       - run: tar -C gerbil -czf net.tgz build build-env.sh src/gerbil/runtime/version.ss
       - uses: actions/upload-artifact@v6
         with:
@@ -50,8 +47,6 @@ jobs:
           path: net.tgz
           retention-days: 5
           compression-level: 0
-      - run: ./gxhttpd.sh 2>&1 | tee logs/gxhttpd.log
-        timeout-minutes: 15
       - if: always()
         uses: actions/upload-artifact@v6
         with:

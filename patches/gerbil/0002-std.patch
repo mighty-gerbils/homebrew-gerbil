@@ -1,16 +1,34 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 23:41:06 -0700
-Subject: [PATCH] The std on Windows: files, sockets, SSL
+Date: Sun, 27 Dec 2026 10:55:56 -0700
+Subject: [PATCH] The std on Windows: files, sockets, SSL, actors
 
 ---
  src/build.sh                                  |   2 +-
- src/std/build-spec.ss                         |  34 +-
- src/std/build-windows.ss                      |  41 +-
+ src/std/build-spec.ss                         |  37 +-
+ src/std/build-windows.ss                      |  93 ++++-
  src/std/crypto/kdf.md                         |   6 +-
  src/std/crypto/kdf.ss                         |  39 +-
  src/std/crypto/libcrypto.ss                   | 179 ++++++---
  src/std/encoding/protobuf/protobuf-test.ss    |   3 +-
+ src/std/ensemble/agent/proto.ss               |  12 +-
+ src/std/ensemble/agent/server.ss              |   6 +-
+ src/std/ensemble/agent/stores.ss              |   3 +-
+ src/std/ensemble/client/config.ss             |   7 +-
+ src/std/ensemble/config.ss                    |   4 +-
+ src/std/ensemble/keystore.md                  |   3 +-
+ src/std/ensemble/keystore/persistent-test.ss  |  39 +-
+ src/std/ensemble/keystore/persistent.ss       |  43 +-
+ src/std/ensemble/network/listener.ss          |   3 +-
+ src/std/ensemble/server/config.ss             |  11 +-
+ src/std/ensemble/server/deploy.ss             |   9 +-
+ src/std/ensemble/server/release.ss            |   7 +-
+ src/std/ensemble/svc/sys/exec/bootstrap.ss    |   5 +-
+ src/std/ensemble/svc/sys/exec/owner.ss        |   3 +-
+ src/std/ensemble/svc/sys/fs/files.ss          |   2 +
+ src/std/ensemble/svc/sys/fs/service.ss        |   3 +-
+ src/std/ensemble/svc/sys/loader/files.ss      |   7 +-
+ src/std/ensemble/svc/sys/logger/files.ss      |  13 +-
  src/std/interactive-test.ss                   |   4 +-
  src/std/io.md                                 |   4 +-
  src/std/io/api.ss                             |  24 +-
@@ -19,54 +37,81 @@ Subject: [PATCH] The std on Windows: files, sockets, SSL
  src/std/io/bio/port.ss                        |   7 +-
  src/std/io/bio/types.md                       |  10 +
  src/std/io/bio/types.ss                       |   8 +
+ src/std/io/filename.ss                        |  45 +++
  src/std/io/interface.ss                       |  12 +-
  src/std/io/socket/api.ss                      |  11 +-
  src/std/io/socket/socket-test.ss              |   5 +-
  src/std/io/tempfile.md                        |   3 +
  src/std/io/tempfile.ss                        |  10 +-
- src/std/net/http/common/filename.ss           |  45 +++
  src/std/net/http/http-test.ss                 |  23 +-
  src/std/net/http/server.md                    |   8 +-
  src/std/net/http/server/file-test.ss          |   8 +-
  src/std/net/http/server/handlers/directory.ss |   2 +
- src/std/net/http/server/mux/dynamic-test.ss   |   8 +-
+ src/std/net/http/server/mux/dynamic-test.ss   |  41 +-
  src/std/net/http/server/mux/dynamic.ss        |   5 +-
  src/std/net/http/server/proxy-tls-test.ss     |   7 +-
  src/std/net/ssl.md                            |   8 +
  src/std/net/ssl/authority-test.ss             |  16 +-
  src/std/net/ssl/authority.md                  |   2 +
- src/std/net/ssl/authority.ss                  | 139 ++++++-
+ src/std/net/ssl/authority.ss                  |  97 ++++-
  src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
- src/std/net/ssl/libssl.ss                     |  44 ++-
+ src/std/net/ssl/libssl.ss                     |  44 +-
  src/std/net/ssl/mutual-tls-test.ss            |  18 +-
+ src/std/os.md                                 |   1 +
  src/std/os/device.md                          |   3 +
  src/std/os/device.ss                          | 139 +++++++
  src/std/os/error.md                           |   3 +
- src/std/os/error.ss                           | 125 +++++++
+ src/std/os/error.ss                           | 125 ++++++
  src/std/os/fcntl.md                           |   4 +
  src/std/os/fcntl.ss                           | 118 +++++-
- src/std/os/file.md                            |   8 +
- src/std/os/file.ss                            | 264 ++++++++++++-
+ src/std/os/file.md                            |   9 +
+ src/std/os/file.ss                            | 271 ++++++++++++-
  src/std/os/flock.md                           |   4 +
  src/std/os/flock.ss                           |  50 ++-
  src/std/os/hostname.md                        |   2 +-
  src/std/os/hostname.ss                        |  34 +-
  src/std/os/pipe.md                            |   2 +
  src/std/os/pipe.ss                            |  13 +-
+ src/std/os/private-test.ss                    | 129 ++++++
+ src/std/os/private.md                         |  81 ++++
+ src/std/os/private.ss                         | 323 +++++++++++++++
  src/std/os/shared-memory.md                   |   7 +-
  src/std/os/shared-memory.ss                   |  75 +++-
  src/std/os/sockaddr.ss                        |  25 +-
- src/std/os/socket.md                          |   6 +
- src/std/os/socket.ss                          |  36 +-
+ src/std/os/socket.md                          |  17 +
+ src/std/os/socket.ss                          |  50 ++-
  src/std/os/sockopt.md                         |   6 +
  src/std/os/sockopt.ss                         |  33 +-
- src/std/os/winsock.h                          | 353 ++++++++++++++++++
+ src/std/os/winsock.h                          | 376 ++++++++++++++++++
+ src/std/text/markup.md                        |   2 +
+ src/std/text/markup/base/document.md          |  50 +++
+ src/std/text/markup/base/document.ss          |  52 ++-
+ src/std/text/markup/djot-test.ss              |  34 ++
+ src/std/text/markup/djot/block.ss             | 193 +++++----
+ src/std/text/markup/highlight-test.ss         |  54 +++
+ src/std/text/markup/highlight.md              |  81 ++++
+ src/std/text/markup/highlight.ss              | 372 +++++++++++++++++
+ src/std/text/markup/md-test.ss                |  13 +
+ src/std/text/markup/md.md                     |  24 +-
+ src/std/text/markup/md.ss                     |  23 +-
+ src/std/text/markup/md/defs-test.ss           |  65 +++
+ src/std/text/markup/md/defs.md                | 149 +++++++
+ src/std/text/markup/md/defs.ss                | 180 +++++++++
  src/std/text/markup/sink.ss                   |   2 +-
  src/tools/build-spec.ss                       |   5 +-
- 60 files changed, 1856 insertions(+), 217 deletions(-)
- create mode 100644 src/std/net/http/common/filename.ss
+ 96 files changed, 3819 insertions(+), 362 deletions(-)
+ create mode 100644 src/std/io/filename.ss
+ create mode 100644 src/std/os/private-test.ss
+ create mode 100644 src/std/os/private.md
+ create mode 100644 src/std/os/private.ss
  create mode 100644 src/std/os/winsock.h
+ create mode 100644 src/std/text/markup/highlight-test.ss
+ create mode 100644 src/std/text/markup/highlight.md
+ create mode 100644 src/std/text/markup/highlight.ss
+ create mode 100644 src/std/text/markup/md/defs-test.ss
+ create mode 100644 src/std/text/markup/md/defs.md
+ create mode 100644 src/std/text/markup/md/defs.ss
 
 diff --git a/src/build.sh b/src/build.sh
 index b9d002aa0..df865541c 100755
@@ -82,7 +127,7 @@ index b9d002aa0..df865541c 100755
      done
      return
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 5282147d4..4913f6e46 100644
+index 5282147d4..2b5741fcb 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
 @@ -3,6 +3,12 @@
@@ -98,7 +143,7 @@ index 5282147d4..4913f6e46 100644
  (def (build-spec . _)
    `(;; v0.19 stdlib
      (gxc: "build-config" (extra-inputs: ("build-features.ss")))
-@@ -57,20 +63,20 @@
+@@ -57,20 +63,21 @@
      "ffi"
      "ffi-test-support"
      "os/error"
@@ -107,6 +152,7 @@ index 5282147d4..4913f6e46 100644
 -    "os/fcntl"
 -    "os/flock"
 +    (gxc: "os/device" ,@winsock-options ,@(include-gambit-sharp))
++    "os/private"
 +    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE" ,@winsock-options)
 +    (gxc: "os/fcntl" ,@winsock-options)
 +    (gxc: "os/flock" ,@winsock-options)
@@ -127,7 +173,7 @@ index 5282147d4..4913f6e46 100644
      (gxc: "os/memory-native" (extra-inputs: ("os/memory-native.h")))
      "os/memory"
      "os/pid"
-@@ -291,6 +297,12 @@
+@@ -291,6 +298,12 @@
                             (if (enable-shared?)
                               [(string-append "-L" (gerbil-libdir)) "-lgambit"]
                               []))))
@@ -140,7 +186,7 @@ index 5282147d4..4913f6e46 100644
        (else
         `(gxc: "net/ssl/libssl"
  	      "-ld-options" ,(ldflags "libssl" "-lssl"))))
-@@ -302,7 +314,10 @@
+@@ -302,7 +315,10 @@
      (gxc: "net/ssl/authority"
            "-cc-options" ,(cppflags "libssl" "")
            "-ld-options" ,(append-options (ldflags "libssl" "-lssl")
@@ -152,23 +198,35 @@ index 5282147d4..4913f6e46 100644
      "net/ssl/interface"
      "net/ssl/socket"
      "net/ssl/client"
-@@ -368,6 +383,7 @@
+@@ -368,6 +384,7 @@
  
      "net/uri"
      "net/url"
-+    "net/http/common/filename"
++    "io/filename"
      "net/http/common/ioutil"
      "net/http/common/chunked"
      "net/http/client/request"
+@@ -671,9 +688,11 @@
+     "text/markup/md/inline"
+     "text/markup/md/block"
+     "text/markup/md"
++    "text/markup/md/defs"
+     "text/markup/txi/ast"
+     "text/markup/txi/parse"
+     "text/markup/txi"
++    "text/markup/highlight"
+ 
+     "net/s3/interface"
+     "net/s3/sigv4"
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
-index 35f289666..38374d1ba 100644
+index 35f289666..bf26f1283 100644
 --- a/src/std/build-windows.ss
 +++ b/src/std/build-windows.ss
 @@ -1,6 +1,6 @@
  ;;; -*- Gerbil -*-
  ;;; The modules of build-spec.ss that work on Windows. The rest needs what :std doesn't have
 -;;; there yet: raw devices, sockets, signals and processes, or a module that uses them.
-+;;; there yet: sockets, signals and processes, or a module that uses them.
++;;; there yet: signals and processes, or a module that uses them.
  (def windows-modules
    '("build-config" "interactive/doc" "interactive" "dynamic" "error" "js" "interface"
      "instance" "deprecation" "debug/DBG" "debug/heap" "debug/memleak" "debug/threads"
@@ -183,7 +241,7 @@ index 35f289666..38374d1ba 100644
 +    "io/interface/socket" "io/socket/types" "io/socket/sockaddr" "io/socket/socket"
 +    "io/socket/basic" "io/socket/client" "io/socket/stream" "io/socket/server"
 +    "io/socket/datagram" "io/socket/api"
-+    "net/url" "net/http/common/filename" "net/http/common/ioutil" "net/http/common/chunked" "net/http/client/request"
++    "net/url" "io/filename" "net/http/common/ioutil" "net/http/common/chunked" "net/http/client/request"
 +    "net/http/client/methods" "net/http/client/api" "net/http/client" "net/request"
 +    "net/http/server/interface" "net/http/server/status"
 +    "net/http/server/handlers/empty" "net/http/server/handlers/file"
@@ -196,7 +254,7 @@ index 35f289666..38374d1ba 100644
 +    "net/smtp/interface" "net/smtp/session" "net/smtp/client" "net/smtp/connection"
 +    "net/smtp/auth" "net/smtp/api" "net/smtp" "net/repl" "net/s3/client" "net/s3"
 +    "net/waf/operator" "net/waf/rule" "net/waf/url" "net/waf"
-+    "os/fcntl" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
++    "os/fcntl" "os/private" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
 +    "log/rotate" "log/api" "log" "db/connpool" "db"
 +    "encoding/protobuf/google/protobuf/any" "encoding/protobuf/google/protobuf/descriptor"
 +    "encoding/protobuf/google/protobuf/duration" "encoding/protobuf/google/protobuf/empty"
@@ -205,7 +263,7 @@ index 35f289666..38374d1ba 100644
      "os/memory-native" "os/memory" "io/interface/base" "io/interface/bio" "io/interface/msg"
      "io/interface" "io/bio/types" "io/bio/buffer" "io/bio/macros" "io/bio/cache"
      "io/bio/input" "io/bio/output" "io/bio/reader" "io/bio/writer" "io/bio/delimited"
-@@ -61,7 +87,18 @@
+@@ -61,7 +87,70 @@
      "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md"
      "text/markup/txi/ast" "text/markup/txi/parse" "text/markup/txi" "net/s3/interface"
      "net/s3/response" "text/markup/tal/reader" "text/markup/tal/compiler"
@@ -220,8 +278,60 @@ index 35f289666..38374d1ba 100644
 +    "ensemble/ucan/interface" "ensemble/ucan/did" "ensemble/ucan/util" "ensemble/ucan/signing"
 +    "ensemble/ucan/cap" "ensemble/ucan/ext" "ensemble/ucan/db" "ensemble/ucan/context"
 +    "ensemble/keystore/interface" "ensemble/keystore/crypto" "ensemble/keystore/store"
-+    "ensemble/keystore/memory"
-+    "net/http/server/encoding"))
++    "ensemble/keystore/memory" "ensemble/keystore/persistent" "ensemble/keystore/api" "ensemble/keystore"
++    "net/http/server/encoding"
++    ;; actors, and the ensemble
++    "actor" "actor/api" "actor/host" "actor/interaction" "actor/message" "actor/proto"
++    "actor/serde" "actor/state" "db/postgresql" "db/postgresql-driver" "ensemble/address"
++    "ensemble/agent" "ensemble/agent/proto" "ensemble/agent/server" "ensemble/agent/stores"
++    "ensemble/auth" "ensemble/client" "ensemble/client/config" "ensemble/client/interface"
++    "ensemble/client/repl/logs" "ensemble/client/repl/memory" "ensemble/client/util"
++    "ensemble/config" "ensemble/host" "ensemble/host/addrbook" "ensemble/host/addrbook/api"
++    "ensemble/host/addrbook/codec" "ensemble/host/addrbook/db"
++    "ensemble/host/addrbook/interface" "ensemble/host/api" "ensemble/host/auth"
++    "ensemble/host/base" "ensemble/host/codec" "ensemble/host/components"
++    "ensemble/host/config" "ensemble/host/host" "ensemble/host/input" "ensemble/host/interface"
++    "ensemble/host/network" "ensemble/host/output" "ensemble/host/proto"
++    "ensemble/host/publisher/interface" "ensemble/host/publisher/publisher"
++    "ensemble/host/resolver" "ensemble/host/resolver/api" "ensemble/host/resolver/interface"
++    "ensemble/host/resolver/proto" "ensemble/host/resolver/resolver"
++    "ensemble/host/resolver/test-support" "ensemble/host/resolver/util" "ensemble/host/sender"
++    "ensemble/host/supervisor/interface" "ensemble/host/supervisor/proto"
++    "ensemble/host/supervisor/supervisor" "ensemble/host/thread" "ensemble/host/util"
++    "ensemble/network" "ensemble/network/auth" "ensemble/network/capacity"
++    "ensemble/network/config" "ensemble/network/connection"
++    "ensemble/network/connection-renewal" "ensemble/network/connection-state"
++    "ensemble/network/connector" "ensemble/network/error" "ensemble/network/handshake"
++    "ensemble/network/interface" "ensemble/network/listener" "ensemble/network/log"
++    "ensemble/network/network" "ensemble/network/renewal" "ensemble/network/snapshot"
++    "ensemble/network/stream" "ensemble/network/thread" "ensemble/network/tls"
++    "ensemble/network/wire" "ensemble/server/capabilities" "ensemble/server/config"
++    "ensemble/server/definition" "ensemble/server/deploy" "ensemble/server/interface"
++    "ensemble/server/lang" "ensemble/server/release" "ensemble/server/server"
++    "ensemble/server/util" "ensemble/svc/proto/data" "ensemble/svc/proto/transfer"
++    "ensemble/svc/sys/cap" "ensemble/svc/sys/cap/client" "ensemble/svc/sys/cap/interface"
++    "ensemble/svc/sys/cap/proto" "ensemble/svc/sys/cap/service" "ensemble/svc/sys/control"
++    "ensemble/svc/sys/control/client" "ensemble/svc/sys/control/interface"
++    "ensemble/svc/sys/control/proto" "ensemble/svc/sys/control/service"
++    "ensemble/svc/sys/exec/output" "ensemble/svc/sys/fs" "ensemble/svc/sys/fs/client"
++    "ensemble/svc/sys/fs/files" "ensemble/svc/sys/fs/interface" "ensemble/svc/sys/fs/proto"
++    "ensemble/svc/sys/fs/service" "ensemble/svc/sys/inspect" "ensemble/svc/sys/inspect/client"
++    "ensemble/svc/sys/inspect/interface" "ensemble/svc/sys/inspect/proto"
++    "ensemble/svc/sys/inspect/service" "ensemble/svc/sys/inspect/snapshot"
++    "ensemble/svc/sys/loader" "ensemble/svc/sys/loader/client" "ensemble/svc/sys/loader/files"
++    "ensemble/svc/sys/loader/interface" "ensemble/svc/sys/loader/proto"
++    "ensemble/svc/sys/loader/runtime" "ensemble/svc/sys/loader/service"
++    "ensemble/svc/sys/logger" "ensemble/svc/sys/logger/client" "ensemble/svc/sys/logger/files"
++    "ensemble/svc/sys/logger/interface" "ensemble/svc/sys/logger/proto"
++    "ensemble/svc/sys/logger/search" "ensemble/svc/sys/logger/service"
++    "ensemble/svc/sys/logger/stream" "ensemble/svc/sys/repl" "ensemble/svc/sys/repl/client"
++    "ensemble/svc/sys/repl/code" "ensemble/svc/sys/repl/console" "ensemble/svc/sys/repl/eval"
++    "ensemble/svc/sys/repl/inspect" "ensemble/svc/sys/repl/interface"
++    "ensemble/svc/sys/repl/proto" "ensemble/svc/sys/repl/service"
++    "ensemble/svc/sys/repl/session" "ensemble/svc/sys/resolver"
++    "ensemble/svc/sys/resolver/client" "ensemble/svc/sys/resolver/interface"
++    "ensemble/svc/sys/resolver/proto" "ensemble/svc/sys/resolver/service" "ensemble/svc/util"
++    "text/markup/highlight" "text/markup/md/defs"))
  
  (def (windows-build-spec spec)
    (filter (lambda (item)
@@ -600,6 +710,661 @@ index 33437ed96..b700255f0 100644
                            args ...]
                           stderr-redirection: #t check-status: #f))
            (create-directory src)
+diff --git a/src/std/ensemble/agent/proto.ss b/src/std/ensemble/agent/proto.ss
+index 66d6b76ed..c33cdfcf7 100644
+--- a/src/std/ensemble/agent/proto.ss
++++ b/src/std/ensemble/agent/proto.ss
+@@ -4,6 +4,7 @@
+ (import :std/error
+         :std/io
+         :std/encoding/json
++        (only-in :std/os/private private-path?)
+         :std/vector/u8vector
+         (only-in :std/ensemble/keystore/crypto wipe-keystore-bytes!))
+ (export call-with-agent-frame
+@@ -12,15 +13,12 @@
+         write-agent-message
+         check-agent-directory!)
+ 
+-;; Check both ends, including explicit socket paths. POSIX user-name obtains
+-;; the account for the effective uid. The ancestors must be trusted.
++;; Check both ends, including explicit socket paths. The ancestors must be trusted.
+ (def (check-agent-directory! (path : :string))
+   => :void
+-  (let* ((dir (path-strip-trailing-directory-separator (path-directory (path-expand path))))
+-         (info (file-info dir #f)))
+-    (unless (and (eq? (file-info-type info) 'directory)
+-                 (= (file-info-owner info) (user-info-uid (user-info (user-name))))
+-                 (zero? (bitwise-and (file-info-mode info) #o077)))
++  (let (dir (path-strip-trailing-directory-separator (path-directory (path-expand path))))
++    (unless (and (private-path? dir)
++                 (eq? (file-type dir) 'directory))
+       (raise-io-error check-agent-directory! "agent requires a private socket directory" dir))))
+ 
+ (def frame-limit 131072)
+diff --git a/src/std/ensemble/agent/server.ss b/src/std/ensemble/agent/server.ss
+index ad9ce590a..71d55679d 100644
+--- a/src/std/ensemble/agent/server.ss
++++ b/src/std/ensemble/agent/server.ss
+@@ -2,6 +2,8 @@
+ ;;; © Gerbil contributors
+ ;;; The foreground agent owns a profile's capability context and approval UI.
+ (import :std/error
++        (only-in :std/os/socket socket-file?)
++        (only-in :std/os/private create-private-directory*)
+         :std/io
+         :std/os/fcntl
+         :std/net/address
+@@ -235,7 +237,7 @@
+   => :void
+   (def config (read-client-config profile))
+   (def cache (make-hash-table))
+-  (create-directory* (path-directory (path-expand path)) #o700)
++  (create-private-directory* (path-directory (path-expand path)))
+   (check-agent-directory! path)
+   (unless (file-exists? (client-capability-db-path profile))
+     (raise-context-error run-agent "missing profile capability database"))
+@@ -245,7 +247,7 @@
+     (unwind-protect!
+       (begin
+         (when (file-exists? path #f)
+-          (unless (eq? (file-info-type (file-info path #f)) 'socket)
++          (unless (socket-file? path)
+             (raise-io-error run-agent "expected an agent socket" path))
+           (delete-file path))
+         (using (listener (unix-listen (UnixAddress path)) : ServerSocket)
+diff --git a/src/std/ensemble/agent/stores.ss b/src/std/ensemble/agent/stores.ss
+index 05d551712..77af107ad 100644
+--- a/src/std/ensemble/agent/stores.ss
++++ b/src/std/ensemble/agent/stores.ss
+@@ -2,6 +2,7 @@
+ ;;; © Gerbil contributors
+ ;;; Route passphrases by profile-local name. Signing always uses the master.
+ (import :std/error
++        (only-in :std/os/private create-private-directory*)
+         :std/io/tempfile
+         (only-in :std/string/path path-enough)
+         :std/ensemble/config
+@@ -91,7 +92,7 @@
+     (unwind-protect!
+       (begin
+         (unless existing
+-          (create-directory* base #o700)
++          (create-private-directory* base)
+           (call-with-temporary-file-name (path-expand ".store-" base)
+             (lambda (tmp)
+               (Keystore-close (create-persistent-keystore tmp secret))
+diff --git a/src/std/ensemble/client/config.ss b/src/std/ensemble/client/config.ss
+index 40dc5c779..7ff98812e 100644
+--- a/src/std/ensemble/client/config.ss
++++ b/src/std/ensemble/client/config.ss
+@@ -2,6 +2,7 @@
+ ;;; © Gerbil contributors
+ ;;; Named persistent client profiles
+ (import :std/os/flock
++        (only-in :std/os/private create-private-directory create-private-directory*)
+         :std/serde/interface
+         :std/serde/deserialize
+         :std/actor/message
+@@ -54,11 +55,11 @@
+ (def (create-client-directory! (directory : :string))
+   => :void
+   (let (directory (path-strip-trailing-directory-separator (path-expand directory)))
+-    (create-directory* (path-directory directory) #o700)
+-    (create-directory [path: directory permissions: #o700])
++    (create-private-directory* (path-directory directory))
++    (create-private-directory directory)
+     (for-each
+      (lambda ((name :- :string))
+-       (create-directory [path: (path-expand name directory) permissions: #o700]))
++       (create-private-directory (path-expand name directory)))
+      '("cap" "addr"))))
+ 
+ (def (read-client-config (directory : :string))
+diff --git a/src/std/ensemble/config.ss b/src/std/ensemble/config.ss
+index 52a84928c..02f24cc66 100644
+--- a/src/std/ensemble/config.ss
++++ b/src/std/ensemble/config.ss
+@@ -7,6 +7,7 @@
+         :std/os/device
+         :std/os/file
+         :std/os/flock
++        (only-in :std/io/filename file-names?)
+         (only-in :std/net/address/parser dns-host-rx)
+         (only-in :std/string/path absolute-path? path-enough subpath)
+         (only-in :std/text/rx rx-match?))
+@@ -21,7 +22,8 @@
+ 
+ (def (ensemble-name? (name : :string))
+   => :boolean
+-  (rx-match? dns-host-rx name))
++  (and (rx-match? dns-host-rx name)
++       (file-names? name)))
+ 
+ (def (profile-directory (name :~ ensemble-name? :- :string)
+                         (base : :string := (path-expand "gerbil/ensemble"
+diff --git a/src/std/ensemble/keystore.md b/src/std/ensemble/keystore.md
+index 1aa7adcea..51cb012fc 100644
+--- a/src/std/ensemble/keystore.md
++++ b/src/std/ensemble/keystore.md
+@@ -54,7 +54,8 @@ It contains `keys` (the encrypted identity snapshot), individual `pass-<hex>`
+ credential records and `lock` (a stable advisory lock file), each owned by that user with mode `0600`. Regular files must have one
+ link. Unsafe file types, symlinks, ownership, or modes are rejected rather
+ than repaired. Parent directories must be trusted: path-replacement and
+-symlink races are outside the threat model.
++symlink races are outside the threat model. On Windows, where files have no such
++modes, they must be [private](../os/private.md) instead.
+ 
+ Readers acquire a shared lock; insertion and generation acquire an exclusive
+ lock. Each operation reads its selected snapshot or credential record while locked,
+diff --git a/src/std/ensemble/keystore/persistent-test.ss b/src/std/ensemble/keystore/persistent-test.ss
+index 2e1b62a9a..c1a23436a 100644
+--- a/src/std/ensemble/keystore/persistent-test.ss
++++ b/src/std/ensemble/keystore/persistent-test.ss
+@@ -16,6 +16,9 @@
+         :std/ensemble/ucan/did
+         :std/ensemble/keystore
+         ./crypto)
++(cond-expand
++  (windows (import :std/os/private))
++  (else))
+ (export persistent-test)
+ 
+ ;; Read a test-owned snapshot verbatim to detect unintended on-disk changes.
+@@ -30,10 +33,34 @@
+ 
+ ;; Use argv, not a shell, and never repair modes in the implementation under test.
+ (def (test-chmod (path : :string) (mode : :string)) => :string
+-  (run-process ["chmod" mode path]))
++  (cond-expand
++    (windows
++     ;; an access list instead of a mode: only whether others can read
++     (run-process
++       (if (member mode '("0700" "0600"))
++         ["icacls" path "/remove" "*S-1-1-0"]
++         ["icacls" path "/grant" "*S-1-1-0:R"])))
++    (else (run-process ["chmod" mode path]))))
+ 
+ (def (test-file-mode (path : :string)) => :fixnum
+-  (bitwise-and #o7777 (file-info-mode (file-info path))))
++  (cond-expand
++    (windows
++     (let ((directory? (eq? (file-type path) 'directory)) (private? (private-path? path)))
++       (if directory? (if private? #o700 #o755) (if private? #o600 #o644))))
++    (else (bitwise-and #o7777 (file-info-mode (file-info path))))))
++
++;; Windows lets everybody make a junction, or another name of a file, but not a symbolic link.
++(def (test-link (target : :string) (path : :string)) => :void
++  (cond-expand
++    (windows
++     (run-process ["cmd" "/c" "mklink" (if (eq? (file-type target) 'directory) "/J" "/H") path target])
++     (void))
++    (else (create-symbolic-link target path))))
++
++(def (test-delete-link (path : :string)) => :void
++  (cond-expand
++    (windows (delete-file-or-directory path))
++    (else (delete-file path))))
+ 
+ ;; Recognize expected storage failures, unwrapping Gambit runtime exceptions
+ ;; without treating unrelated programming errors as successful rejection tests.
+@@ -255,24 +282,24 @@
+                      [lock-path "0644" "0600"]])
+                   (unwind-protect
+                     (begin
+-                      (create-symbolic-link path alias)
++                      (test-link path alias)
+                       (test-reject-open alias pass)
+                       (check-exception
+                         (let (s (create-persistent-keystore alias pass))
+                           (unwind-protect (void) (Closer-close s)))
+                          test-storage-error?))
+-                    (when (file-exists? alias) (delete-file alias)))
++                    (when (file-exists? alias) (test-delete-link alias)))
+                   (for-each
+                     (lambda (target)
+                       (let (saved (string-append target ".saved"))
+                         (rename-file target saved)
+                         (unwind-protect
+                           (begin
+-                            (create-symbolic-link saved target)
++                            (test-link saved target)
+                             (test-reject-open path pass)
+                             (check (test-read-snapshot key-path) => good))
+                           (begin
+-                            (when (file-exists? target) (delete-file target))
++                            (when (file-exists? target) (test-delete-link target))
+                             (rename-file saved target)))))
+                     [key-path lock-path])
+                   (let (tampered (u8vector-copy good))
+diff --git a/src/std/ensemble/keystore/persistent.ss b/src/std/ensemble/keystore/persistent.ss
+index 802175d8c..8687a36de 100644
+--- a/src/std/ensemble/keystore/persistent.ss
++++ b/src/std/ensemble/keystore/persistent.ss
+@@ -14,11 +14,14 @@
+         ./interface
+         ./crypto
+         ./store)
++(cond-expand
++  (windows (import :std/os/private))
++  (else))
+ (export create-persistent-keystore
+         open-persistent-keystore)
+ 
+ ;; Persistent backend state. The lock device is stable across snapshot renames;
+-;; lock-info records its identity so replacing the sidecar is detected.
++;; lock-id records its identity so replacing the sidecar is detected.
+ (defstruct (persistent-keystore-impl keystore)
+   ((path :- :string)
+    (owner :- :t)
+@@ -26,7 +29,7 @@
+    (lock-path :- :string)
+    (directory :- :t)
+    (lock :- :t)
+-   (lock-info :- :t))
++   (lock-id :- :t))
+   final: #t transparent: #f)
+ 
+ ;; Path-based checks assume trusted ancestors and exclude symlink/replacement
+@@ -61,12 +64,21 @@
+   => :file-info
+   (let (info (file-info path #f))
+     (unless (and (eq? (file-info-type info) type)
+-                 (fx= (fxand (file-info-mode info) #o7777) mode)
+-                 (fx= (file-info-owner info) owner)
+-                 (or (eq? type 'directory) (fx= (file-info-number-of-links info) 1)))
++                 (cond-expand
++                   (windows (private-path? path))
++                   (else
++                    (and (fx= (fxand (file-info-mode info) #o7777) mode)
++                         (fx= (file-info-owner info) owner)
++                         (or (eq? type 'directory) (fx= (file-info-number-of-links info) 1))))))
+       (raise-io-error persistent-keystore "unsafe keystore file type, owner or permissions"))
+     info))
+ 
++;; Tell whether two checks of a path met the same file.
++(def (keystore-file-identity (path : :string) (info : :file-info)) => :t
++  (cond-expand
++    (windows (file-identity path))
++    (else [(file-info-device info) (file-info-inode info)])))
++
+ ;; Determine the owner assigned to files created by this process using an
+ ;; exclusively created temporary file, which the helper closes and deletes.
+ (def (keystore-current-owner) => :fixnum
+@@ -99,8 +111,7 @@
+       (begin
+         (keystore-check-path self.path 'directory #o700 self.owner)
+         (let (info (keystore-check-path self.lock-path 'regular #o600 self.owner))
+-          (unless (and (= (file-info-device info) (file-info-device self.lock-info))
+-                       (= (file-info-inode info) (file-info-inode self.lock-info)))
++          (unless (equal? (keystore-file-identity self.lock-path info) self.lock-id)
+             (raise-io-error persistent-keystore "keystore lock file replaced")))
+         (set! validated? #t))
+       (unless validated? (persistent-keystore-unlock! self)))))
+@@ -220,14 +231,18 @@
+       ;; keystore-init! must unwind its transaction lock before devices close.
+       (unwind-protect
+         (begin
+-          (when create? (create-directory [path: path permissions: #o700]))
++          (when create?
++            (cond-expand
++              (windows (create-private-directory path))
++              (else (create-directory [path: path permissions: #o700]))))
+           (keystore-check-path path 'directory #o700 owner)
+           (set! self.directory (open-file-device path (fxior O_RDONLY O_DIRECTORY O_NOFOLLOW) 0))
+           (unless create? (keystore-check-path lock-path 'regular #o600 owner))
+           (set! self.lock
+             (open-file-device lock-path
+               (fxior O_RDWR O_NOFOLLOW (if create? (fxior O_CREAT O_EXCL) 0)) #o600))
+-          (set! self.lock-info (keystore-check-path lock-path 'regular #o600 owner))
++          (set! self.lock-id
++            (keystore-file-identity lock-path (keystore-check-path lock-path 'regular #o600 owner)))
+           (persistent-keystore-lock! self create?)
+           (unwind-protect!
+             (if create?
+@@ -245,8 +260,14 @@
+                     (raise-io-error persistent-keystore
+                       "keystore created; parent directory fsync failed" e))
+                   (lambda ()
+-                    (let (parent (open-input-file/lock (path-directory path)
+-                                   flags: (fxior O_RDONLY O_DIRECTORY)))
++                    (let (parent (cond-expand
++                                   ;; a directory can't have a lock on Windows
++                                   (windows
++                                    (open-file-device (path-directory path)
++                                                      (fxior O_RDONLY O_DIRECTORY) 0))
++                                   (else
++                                    (open-input-file/lock (path-directory path)
++                                      flags: (fxior O_RDONLY O_DIRECTORY)))))
+                       (unwind-protect!
+                         (file-device-sync parent)
+                         (device-close parent))))))
+diff --git a/src/std/ensemble/network/listener.ss b/src/std/ensemble/network/listener.ss
+index e7324880c..10115aa7e 100644
+--- a/src/std/ensemble/network/listener.ss
++++ b/src/std/ensemble/network/listener.ss
+@@ -7,6 +7,7 @@
+         (only-in :std/io/file open-file-writer/lock)
+         :std/net/address
+         (only-in :std/os/fcntl O_CREAT O_NOFOLLOW)
++        (only-in :std/os/socket socket-file?)
+         :std/sync/threads
+         ./thread
+         ./log)
+@@ -88,7 +89,7 @@
+ (def (listener-remove-socket! (path : :string))
+   => :void
+   (when (file-exists? path #f)
+-    (unless (eq? (file-info-type (file-info path #f)) 'socket)
++    (unless (socket-file? path)
+       (raise-io-error listener-remove-socket! "Refusing to remove non-socket path" path))
+     (delete-file path)))
+ 
+diff --git a/src/std/ensemble/server/config.ss b/src/std/ensemble/server/config.ss
+index 4ed8f542c..63947b9ed 100644
+--- a/src/std/ensemble/server/config.ss
++++ b/src/std/ensemble/server/config.ss
+@@ -2,6 +2,8 @@
+ ;;; © Gerbil contributors
+ ;;; Server homes and format-readable configuration objects
+ (import :std/error
++        (only-in :std/os/private create-private-directory create-private-directory*)
++        (only-in :std/io/filename file-names?)
+         :std/os/flock
+         :std/serde/interface
+         :std/serde/deserialize
+@@ -53,6 +55,7 @@
+   => :boolean
+   (and (not (string-empty? (service-relative-name name)))
+        (not (string-suffix? "/" name))
++       (file-names? name)
+        (andmap (lambda (part) (not (member part '("" "." ".." "config"))))
+                (string-split (service-relative-name name) #\/))))
+ 
+@@ -111,11 +114,11 @@
+ (def (create-server-directory! (directory : :string))
+   => :void
+   (let (directory (path-strip-trailing-directory-separator (path-expand directory)))
+-    (create-directory* (path-directory directory) #o700)
+-    (create-directory [path: directory permissions: #o700])
++    (create-private-directory* (path-directory directory))
++    (create-private-directory directory)
+     (for-each
+      (lambda ((name :- :string))
+-       (create-directory [path: (path-expand name directory) permissions: #o700]))
++       (create-private-directory (path-expand name directory)))
+      '("svc" "cap" "addr" "share"))))
+ 
+ (def (read-server-config (directory : :string))
+@@ -168,7 +171,7 @@
+     (def (create! (name :~ name? :- :string)
+                   (base : :string := (current-server-directory)))
+       => :void
+-      (create-directory* (directory name base) #o700))
++      (create-private-directory* (directory name base)))
+     (def (read-config (name :~ name? :- :string)
+                       (base : :string := (current-server-directory)))
+       => :t
+diff --git a/src/std/ensemble/server/deploy.ss b/src/std/ensemble/server/deploy.ss
+index 6acef9034..b227db194 100644
+--- a/src/std/ensemble/server/deploy.ss
++++ b/src/std/ensemble/server/deploy.ss
+@@ -2,6 +2,7 @@
+ ;;; © Gerbil contributors
+ ;;; Local reconciliation of a declarative Server home.
+ (import :std/crypto/digest
++        (only-in :std/os/private create-private-directory*)
+         :std/encoding/hex
+         :std/error
+         :std/io
+@@ -262,7 +263,7 @@
+   (unless (file-exists? path) (write-config-bytes! home path bytes)))
+ 
+ (def (write-config-bytes! home path bytes)
+-  (create-directory* (path-directory path) #o700)
++  (create-private-directory* (path-directory path))
+   (call-with-temporary-file-name (path-expand ".deploy-" home)
+     (lambda (tmp)
+       (write-file-u8vector [path: tmp permissions: #o600] bytes)
+@@ -285,12 +286,12 @@
+   (if live? (install!) (with-home-lock home "server.lock" install!)))
+ 
+ (def (initialize! home (release : ServerRelease) operator secret)
+-  (create-directory* (path-directory home) #o700)
++  (create-private-directory* (path-directory home))
+   (call-with-temporary-file-name (path-expand ".provision-" (path-directory home))
+     (lambda (tmp)
+       (using (config (create-server! release.settings.name secret directory: tmp) : ServerConfig)
+         (call-with-server-capabilities tmp secret (lambda ((ctx : CapabilityContext)) (ctx.add-root! operator)))
+-        (create-directory* (path-expand "deploy/blobs" tmp) #o700)
++        (create-private-directory* (path-expand "deploy/blobs" tmp))
+         (let* ((bytes (read-file-u8vector (server-config-path tmp))) (digest (checksum bytes)))
+           (save-blob! tmp (blob-path tmp digest) bytes)
+           (write-config-object! tmp (state-path tmp)
+@@ -554,7 +555,7 @@
+                 (if (file-exists? root)
+                   (verify-server-release! root release)
+                   (begin
+-                    (create-directory* (path-directory root) #o700)
++                    (create-private-directory* (path-directory root))
+                     (publish-server-release! release sources root)))
+                 (cond
+                  (unchanged?
+diff --git a/src/std/ensemble/server/release.ss b/src/std/ensemble/server/release.ss
+index 59c2cf2a8..23b41f126 100644
+--- a/src/std/ensemble/server/release.ss
++++ b/src/std/ensemble/server/release.ss
+@@ -2,10 +2,12 @@
+ ;;; © Gerbil contributors
+ ;;; A complete target-native release and its runtime manifest.
+ (import :std/crypto/digest
++        (only-in :std/os/private create-private-directory create-private-directory*)
+         :std/encoding/hex
+         :std/error
+         :std/format
+         :std/io
++        (only-in :std/io/filename file-names?)
+         :std/iter
+         :std/serde/interface
+         :std/serde/deserialize
+@@ -33,6 +35,7 @@
+ (def (content-relative? (name : :string))
+   => :boolean
+   (and (not (string-empty? name))
++       (file-names? name)
+        (not (ormap (cut member <> '("" "." "..")) (string-split name #\/)))))
+ 
+ (def (content-digest? (digest : :string))
+@@ -120,7 +123,7 @@
+ (def (copy-release-file! (source : :string) (destination : :string) (digest : :string))
+   => :void
+   (let (parent (path-directory destination))
+-    (create-directory* parent #o700)
++    (create-private-directory* parent)
+     (call-with-temporary-file-name (path-expand ".deploy-" parent)
+       (lambda (tmp)
+         (call-with-file-reader source
+@@ -197,7 +200,7 @@
+   => :string
+   (call-with-temporary-file-name (path-expand ".bundle-" (path-directory destination))
+     (lambda (tmp)
+-      (create-directory [path: tmp permissions: #o700])
++      (create-private-directory tmp)
+       (for (item release.artifacts : ReleaseArtifact)
+         (copy-release-file! (hash-ref sources item.digest) (artifact-path tmp item) item.digest))
+       (for (item (or release.content []) : ReleaseFile)
+diff --git a/src/std/ensemble/svc/sys/exec/bootstrap.ss b/src/std/ensemble/svc/sys/exec/bootstrap.ss
+index 96e2c807d..a0d5d7557 100644
+--- a/src/std/ensemble/svc/sys/exec/bootstrap.ss
++++ b/src/std/ensemble/svc/sys/exec/bootstrap.ss
+@@ -1,6 +1,7 @@
+ ;;; -*- Gerbil -*-
+ ;;; Private rendezvous between the execution owner and each child incarnation.
+ (import :std/error
++        (only-in :std/os/private create-private-directory create-private-directory*)
+         :std/io
+         :std/format
+         :std/time/timeout
+@@ -47,7 +48,7 @@
+   (let* ((slot (path-expand program.name (path-expand "subservers" base)))
+          (home (path-expand "server" slot))
+          (directory (make-temporary-file-name "gx-")))
+-    (create-directory* slot #o700)
++    (create-private-directory* slot)
+     (using ((server (current-server) : Server)
+             (name (subpath? slot (server.directory)) : :string)
+             (secret (or (server.subserver-passphrase name (not (or program.provisioned (file-exists? home))))
+@@ -55,7 +56,7 @@
+                     : :u8vector))
+       (unwind-protect
+         (begin
+-          (create-directory [path: directory permissions: #o700])
++          (create-private-directory directory)
+           (unwind-protect
+             (let (path (path-expand "ready" directory))
+               (using (listener (unix-listen (UnixAddress path)) : ServerSocket)
+diff --git a/src/std/ensemble/svc/sys/exec/owner.ss b/src/std/ensemble/svc/sys/exec/owner.ss
+index 0381d4c2c..b7729bb47 100644
+--- a/src/std/ensemble/svc/sys/exec/owner.ss
++++ b/src/std/ensemble/svc/sys/exec/owner.ss
+@@ -2,6 +2,7 @@
+ ;;; © Gerbil contributors
+ ;;; A registered owner survives client detach and owns exactly one native process.
+ (import :std/actor
++        (only-in :std/os/private create-private-directory*)
+         :std/error
+         :std/interface
+         :std/io
+@@ -78,7 +79,7 @@
+       (raise-context-error Exec.execute "missing gxrun" runner))
+     (unless (file-exists? (path-expand (string-append program.name ".o1") lib))
+       (raise-context-error Exec.execute "missing deployed module" program.library program.name))
+-    (create-directory* home #o700)
++    (create-private-directory* home)
+     (using (copy (struct-copy params) : ExecParams)
+       (set! copy.program runner)
+       (set! copy.arguments ["--require-arch" program.arch
+diff --git a/src/std/ensemble/svc/sys/fs/files.ss b/src/std/ensemble/svc/sys/fs/files.ss
+index ea11189f8..abaa14de9 100644
+--- a/src/std/ensemble/svc/sys/fs/files.ss
++++ b/src/std/ensemble/svc/sys/fs/files.ss
+@@ -4,6 +4,7 @@
+ (import :std/error
+         :std/interface
+         :std/io
++        (only-in :std/io/filename file-names?)
+         :std/os/fcntl
+         :std/ensemble/server/config
+         :std/ensemble/svc/proto/data
+@@ -60,6 +61,7 @@
+     (for-each
+      (lambda (part)
+        (when (or (member part '("" "." ".."))
++                 (not (file-names? part))
+                  (string-prefix? fs-staging-prefix part))
+          (raise-bad-argument FS "relative file path" path)))
+      parts)
+diff --git a/src/std/ensemble/svc/sys/fs/service.ss b/src/std/ensemble/svc/sys/fs/service.ss
+index cd949b15e..0ee7c29c3 100644
+--- a/src/std/ensemble/svc/sys/fs/service.ss
++++ b/src/std/ensemble/svc/sys/fs/service.ss
+@@ -2,6 +2,7 @@
+ ;;; © Gerbil contributors
+ ;;; Filesystem control actor and owned transfers
+ (import :std/log
++        (only-in :std/os/private create-private-directory)
+         :std/actor
+         :std/error
+         :std/interface
+@@ -152,7 +153,7 @@
+   => :void
+   (let (file (fs-path (fs-find-root self.roots name) path write: #t))
+     (fs-check-reservations! self file)
+-    (create-directory [path: file permissions: #o700])
++    (create-private-directory file)
+     (log.debug "directory created" root: name path: path)))
+ 
+ (def (fs-delete (self      : fs-service)
+diff --git a/src/std/ensemble/svc/sys/loader/files.ss b/src/std/ensemble/svc/sys/loader/files.ss
+index 52cc822fe..6e0a5529f 100644
+--- a/src/std/ensemble/svc/sys/loader/files.ss
++++ b/src/std/ensemble/svc/sys/loader/files.ss
+@@ -2,9 +2,11 @@
+ ;;; © Gerbil contributors
+ ;;; Durable, immutable upload directories
+ (import :std/error
++        (only-in :std/os/private create-private-directory)
+         :std/format
+         :std/interface
+         :std/io
++        (only-in :std/io/filename file-names?)
+         :std/os/fcntl
+         :std/ensemble/svc/proto/data
+         ./interface)
+@@ -32,7 +34,8 @@
+   => :string
+   (when (or (string-empty? name)
+             (string-prefix? "." name)
+-            (string-index name #\/))
++            (string-index name #\/)
++            (not (file-names? name)))
+     (raise-bad-argument Loader "nonempty upload name without slash or leading dot" name))
+   (path-expand (string-append "./" name) directory))
+ 
+@@ -95,7 +98,7 @@
+               (string-empty? metadata.loader)
+               (string-empty? metadata.version))
+       (raise-contract-violation Loader.upload "module name, loader name and Gerbil version must be nonempty"))
+-    (create-directory [path: temporary permissions: #o700])
++    (create-private-directory temporary)
+     (let (owned? #f)
+       (unwind-protect!
+         (begin0
+diff --git a/src/std/ensemble/svc/sys/logger/files.ss b/src/std/ensemble/svc/sys/logger/files.ss
+index 5d6de3137..47d77902a 100644
+--- a/src/std/ensemble/svc/sys/logger/files.ss
++++ b/src/std/ensemble/svc/sys/logger/files.ss
+@@ -11,6 +11,7 @@
+         :std/sync/channel
+         (only-in :std/os/error OSError? OSError-errno ENOENT)
+         (only-in :std/os/fcntl O_NOFOLLOW O_NONBLOCK)
++        (only-in :std/os/private file-identity)
+         (only-in :std/os/file SEEK_SET SEEK_END SEEK_CUR)
+         (only-in :std/ensemble/host/util defdelegate)
+         (only-in ./interface LogFileConfig LogFile))
+@@ -190,17 +191,19 @@
+               (if (fx= left 1) (+ start i 1) (loop (fx1- i) (fx1- left))))
+              (else (loop (fx1- i) left)))))))))
+ 
++;; => the file's identity and its size, or #f
+ (def (active-info (path : :string))
+   (try (let (info (file-info path #f))
+          (unless (eq? (file-info-type info) 'regular)
+            (raise-io-error follow-log-file! "expected a regular log file" path))
+-         info)
++         (cons (file-identity path) (file-info-size info)))
+        (catch (e)
+-         (if (no-such-file-or-directory-exception? e) #f (raise e)))))
++         (if (or (no-such-file-or-directory-exception? e)
++                 (and (OSError? e) (fx= (OSError-errno e) ENOENT)))
++           #f (raise e)))))
+ 
+ (def (same-log-file? a b)
+-  (and a b (= (file-info-device a) (file-info-device b))
+-       (= (file-info-inode a) (file-info-inode b))))
++  (and a b (equal? (car a) (car b))))
+ 
+ ;; At rotation the old inode is still readable. Drain it once more after
+ ;; observing the replacement to include writes between the last EOF and rename.
+@@ -221,7 +224,7 @@
+             (cond
+              ((not next) (loop end))
+              ((same-log-file? info next)
+-              (loop (if (< (file-info-size next) end) (seeker.seek 0 SEEK_SET) end)))
++              (loop (if (< (cdr next) end) (seeker.seek 0 SEEK_SET) end)))
+              (else (io-copy! reader writer buf) (writer.flush)))))))))
+ 
+ (def (follow-log-file! (path   : :string)
 diff --git a/src/std/interactive-test.ss b/src/std/interactive-test.ss
 index 13e5ccc78..f3d1a6069 100644
 --- a/src/std/interactive-test.ss
@@ -784,6 +1549,57 @@ index a923a03ff..5ec658608 100644
 +       (cond-expand
 +         ((and ,(compilation-target? C) windows) (not (tty? port)))
 +         (else #t))))
+diff --git a/src/std/io/filename.ss b/src/std/io/filename.ss
+new file mode 100644
+index 000000000..aef2d0c29
+--- /dev/null
++++ b/src/std/io/filename.ss
+@@ -0,0 +1,45 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; The names of files in request paths
++(import :std/text/rx)
++(export file-names?
++        servlet-file?)
++
++(cond-expand
++  (windows
++   ;; the names of devices are in every directory, with any extension
++   (def device-rx
++     (compile-rx "^(con|prn|aux|nul|conin[$]|conout[$]|(com|lpt)[0-9¹²³]) *([.].*)?$" caseless: #t))
++
++   (def (special-char? (c : :char))
++     => :boolean
++     (or (char<? c #\space)
++         (and (memv c '(#\\ #\: #\* #\? #\" #\< #\> #\|)) #t)))
++
++   (def (file-name? (name : :string))
++     => :boolean
++     (or (string-empty? name)
++         (equal? name ".")
++         (not (or (string-index name special-char?)
++                  (memv (string-ref name (fx1- (string-length name))) '(#\. #\space))
++                  (rx-match? device-rx name)))))
++
++   ;; Whether each part of the path, between slashes, is the name of a file and nothing else.
++   ;; On Windows, \ is a separator too, : is for drives and streams, and dots and spaces at the
++   ;; end of a name are dropped, so that "a.ss." is a.ss. The caller checks for "..".
++   (def (file-names? (path : :string))
++     => :boolean
++     (andmap file-name? (string-split path #\/)))
++
++   ;; the names of files ignore case
++   (def (servlet-file? (path : :string))
++     => :boolean
++     (string-ci=? ".ss" (path-extension path))))
++  (else
++   (def (file-names? (path : :string))
++     => :boolean
++     #t)
++
++   (def (servlet-file? (path : :string))
++     => :boolean
++     (equal? ".ss" (path-extension path)))))
 diff --git a/src/std/io/interface.ss b/src/std/io/interface.ss
 index 19bd1e4b0..18ac99850 100644
 --- a/src/std/io/interface.ss
@@ -879,57 +1695,6 @@ index 2c0d4b96a..11f3ccc65 100644
  
  (def {R} (call-with-temporary-file-name (prefix : :string)
                                          (proc   : (Fn (:string) R))
-diff --git a/src/std/net/http/common/filename.ss b/src/std/net/http/common/filename.ss
-new file mode 100644
-index 000000000..aef2d0c29
---- /dev/null
-+++ b/src/std/net/http/common/filename.ss
-@@ -0,0 +1,45 @@
-+;;; -*- Gerbil -*-
-+;;; © Gerbil contributors
-+;;; The names of files in request paths
-+(import :std/text/rx)
-+(export file-names?
-+        servlet-file?)
-+
-+(cond-expand
-+  (windows
-+   ;; the names of devices are in every directory, with any extension
-+   (def device-rx
-+     (compile-rx "^(con|prn|aux|nul|conin[$]|conout[$]|(com|lpt)[0-9¹²³]) *([.].*)?$" caseless: #t))
-+
-+   (def (special-char? (c : :char))
-+     => :boolean
-+     (or (char<? c #\space)
-+         (and (memv c '(#\\ #\: #\* #\? #\" #\< #\> #\|)) #t)))
-+
-+   (def (file-name? (name : :string))
-+     => :boolean
-+     (or (string-empty? name)
-+         (equal? name ".")
-+         (not (or (string-index name special-char?)
-+                  (memv (string-ref name (fx1- (string-length name))) '(#\. #\space))
-+                  (rx-match? device-rx name)))))
-+
-+   ;; Whether each part of the path, between slashes, is the name of a file and nothing else.
-+   ;; On Windows, \ is a separator too, : is for drives and streams, and dots and spaces at the
-+   ;; end of a name are dropped, so that "a.ss." is a.ss. The caller checks for "..".
-+   (def (file-names? (path : :string))
-+     => :boolean
-+     (andmap file-name? (string-split path #\/)))
-+
-+   ;; the names of files ignore case
-+   (def (servlet-file? (path : :string))
-+     => :boolean
-+     (string-ci=? ".ss" (path-extension path))))
-+  (else
-+   (def (file-names? (path : :string))
-+     => :boolean
-+     #t)
-+
-+   (def (servlet-file? (path : :string))
-+     => :boolean
-+     (equal? ".ss" (path-extension path)))))
 diff --git a/src/std/net/http/http-test.ss b/src/std/net/http/http-test.ss
 index edb97a7e2..e7b6f81af 100644
 --- a/src/std/net/http/http-test.ss
@@ -1033,14 +1798,14 @@ index afba7e377..db720eea5 100644
                (write-page! page "release 3.1" 1700000000.25)
                (check (page-text) => "release 3.1")
 diff --git a/src/std/net/http/server/handlers/directory.ss b/src/std/net/http/server/handlers/directory.ss
-index 5d1a5f245..3f6937d36 100644
+index 5d1a5f245..2e83ee131 100644
 --- a/src/std/net/http/server/handlers/directory.ss
 +++ b/src/std/net/http/server/handlers/directory.ss
 @@ -4,6 +4,7 @@
  (import :std/error
          :std/interface
          :std/io
-+        ../../common/filename
++        :std/io/filename
          ../interface
          ../status
          ./empty
@@ -1053,7 +1818,7 @@ index 5d1a5f245..3f6937d36 100644
                                   (catch (e) #f)))))
              (if info
 diff --git a/src/std/net/http/server/mux/dynamic-test.ss b/src/std/net/http/server/mux/dynamic-test.ss
-index e0b2e6bde..d765cb4c6 100644
+index e0b2e6bde..df4c4698b 100644
 --- a/src/std/net/http/server/mux/dynamic-test.ss
 +++ b/src/std/net/http/server/mux/dynamic-test.ss
 @@ -16,6 +16,9 @@
@@ -1066,7 +1831,30 @@ index e0b2e6bde..d765cb4c6 100644
  (def servlet-source #<<GERBIL
  (import :std/net/http/server :std/net/http/server/mux/dynamic)
  (export handler-init! request-handler)
-@@ -114,7 +117,7 @@ GERBIL
+@@ -65,6 +68,22 @@ GERBIL
+       (utf8->string (client.Request-content req))]
+      (finally (client.Request-close req)))))
+ 
++;; the first line of the answer to a GET of target, sent as it is
++(def (raw-status target)
++  (let (sock (tcp-connect "inet4:127.0.0.1:20032"))
++    (try
++     (let ((out (open-buffered-writer (StreamSocket-writer sock)))
++           (in (open-buffered-reader (StreamSocket-reader sock))))
++       (using ((out out : BufferedWriter) (in in : BufferedReader))
++         (out.write-string-utf8 (string-append "GET " target " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
++         (out.flush)
++         (let loop ((bytes []))
++           (let (byte (in.read-u8))
++             (if (or (eof-object? byte) (eqv? byte 13))
++               (utf8->string (list->u8vector (reverse bytes)))
++               (loop (cons byte bytes)))))))
++     (finally (Socket-close sock)))))
++
+ (def dynamic-mux-test
+   (test-suite "dynamic HTTP mux"
+     (test-case "longest configured mount, including the root"
+@@ -114,7 +133,7 @@ GERBIL
        (call-with-temporary-directory "dynamic-mux-"
          (lambda (dir)
            (create-directory* (path-expand "v1/docs" dir))
@@ -1075,7 +1863,7 @@ index e0b2e6bde..d765cb4c6 100644
            (write-file-string (path-expand "index.html" dir) "root")
            (write-file-string (path-expand "v1/index.html" dir) "v1")
            (write-file-string (path-expand "v1/docs/index.html" dir) "docs")
-@@ -128,7 +131,8 @@ GERBIL
+@@ -128,10 +147,26 @@ GERBIL
                       => [301 "docs/?lang=en" ""])
                (check (get (string-append url "/v1/docs?lang=fr&v=%2F") #f)
                       => [301 "docs/?lang=fr&v=%2F" ""])
@@ -1085,15 +1873,34 @@ index e0b2e6bde..d765cb4c6 100644
                (check (get (string-append url "/v1") #t) => [200 #f "v1"])
                (check (get (string-append url "/v1/docs") #t) => [200 #f "docs"])
                (check (get (string-append url "/v1/") #f) => [200 #f "v1"])
+               (check (get (string-append url "/") #f) => [200 #f "root"])
+               (check (get (string-append url "/v1/app.js") #f) => [200 #f "app"])
+-              (check (get (string-append url "/v1/none") #f) => [404 #f ""]))))))))
++              (check (get (string-append url "/v1/none") #f) => [404 #f ""]))))))
++
++    (test-case "a request target is a name with /, on every system"
++      ;; as bytes on a socket, since a client may change them; on Windows each of these opens the file
++      (call-with-temporary-directory "dynamic-mux-"
++        (lambda (dir)
++          (create-directory* (path-expand "v1" dir))
++          (write-file-string (path-expand "v1/app.js" dir) "app")
++          (write-file-string (path-expand "v1/servlet.ss" dir) servlet-source)
++          (with-dynamic-server dir
++            (lambda (_)
++              (check (raw-status "/v1/app.js") => "HTTP/1.1 200 OK")
++              (for-each
++               (lambda (target) (check (raw-status target) => "HTTP/1.1 404 Not Found"))
++               ["/v1\\app.js" "/v1/app.js." "/v1/app.js::$DATA" "/v1\\servlet.ss" "/v1/servlet.ss."
++                "/v1/servlet.ss::$DATA" "/..\\v1\\servlet.ss"]))))))))
 diff --git a/src/std/net/http/server/mux/dynamic.ss b/src/std/net/http/server/mux/dynamic.ss
-index faaa08f7d..1a659249a 100644
+index faaa08f7d..ae18e8d2d 100644
 --- a/src/std/net/http/server/mux/dynamic.ss
 +++ b/src/std/net/http/server/mux/dynamic.ss
 @@ -5,6 +5,7 @@
          :std/dynamic
          :std/error
          :std/iter
-+        :std/net/http/common/filename
++        :std/io/filename
          :std/net/http/server
          :std/serde/deserialize
          :std/serde/interface)
@@ -1212,10 +2019,10 @@ index d63e899d5..358a01eff 100644
  procedure raises an `IOError` and removes any file it created.
  
 diff --git a/src/std/net/ssl/authority.ss b/src/std/net/ssl/authority.ss
-index 90cd097b7..00e4aad77 100644
+index 90cd097b7..e498336c3 100644
 --- a/src/std/net/ssl/authority.ss
 +++ b/src/std/net/ssl/authority.ss
-@@ -10,7 +10,15 @@
+@@ -10,7 +10,17 @@
          make-issuing-ssl-context)
  
  (C-ffi-macrology)
@@ -1223,16 +2030,18 @@ index 90cd097b7..00e4aad77 100644
 +;; windows.h has macros, such as X509_NAME, that the headers of OpenSSL remove if it is first
 +(cond-expand
 +  (windows
-+   (import (only-in :std/os/error C-windows-errors))
++   (import (only-in :std/os/error C-windows-errors)
++           (only-in :std/os/private C-windows-private))
 +   (C-windows-errors)
-+   (C-include "<ws2tcpip.h>" "<sddl.h>" "<io.h>"))
++   (C-windows-private)
++   (C-include "<ws2tcpip.h>" "<io.h>"))
 +  (else
 +   (C-include "<sys/socket.h>" "<netinet/in.h>" "<arpa/inet.h>")))
 +(C-include "<sys/types.h>" "<sys/stat.h>"
             "<ctype.h>" "<errno.h>" "<fcntl.h>" "<stdio.h>" "<stdlib.h>" "<string.h>" "<time.h>" "<unistd.h>"
             "<openssl/bio.h>" "<openssl/bn.h>" "<openssl/ec.h>" "<openssl/err.h>" "<openssl/evp.h>"
             "<openssl/pem.h>" "<openssl/rand.h>" "<openssl/ssl.h>" "<openssl/x509.h>" "<openssl/x509v3.h>")
-@@ -60,7 +68,7 @@ static int ffi_ca_extension(X509 *cert, X509 *issuer, int nid, const char *value
+@@ -60,7 +70,7 @@ static int ffi_ca_extension(X509 *cert, X509 *issuer, int nid, const char *value
  
  /* a certificate of version 3 for the key, with a serial number of 127 random bits, valid from an hour ago (clocks
     differ) for so many seconds from now */
@@ -1241,7 +2050,7 @@ index 90cd097b7..00e4aad77 100644
  {
   unsigned char bytes[16];
   BIGNUM *serial = NULL;
-@@ -72,7 +80,7 @@ static X509 *ffi_ca_blank(EVP_PKEY *key, long seconds)
+@@ -72,7 +82,7 @@ static X509 *ffi_ca_blank(EVP_PKEY *key, long seconds)
       && BN_to_ASN1_INTEGER(serial, X509_get_serialNumber(cert))
       && X509_set_version(cert, 2) == 1
       && X509_gmtime_adj(X509_getm_notBefore(cert), -3600)
@@ -1250,78 +2059,34 @@ index 90cd097b7..00e4aad77 100644
       && X509_set_pubkey(cert, key) == 1) {
    BN_free(serial);
    return cert;
-@@ -94,33 +102,132 @@ static const EVP_MD *ffi_ca_digest(EVP_PKEY *key)
+@@ -94,33 +104,88 @@ static const EVP_MD *ffi_ca_digest(EVP_PKEY *key)
   return EVP_sha256();
  }
  
 +#ifdef _WIN32
 +/* The functions that a key's file needs, for a path in UTF-8. They set errno. */
-+static wchar_t *ffi_ca_wide(const char *path)
-+{
-+ int len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-+ wchar_t *wide = len > 0 ? malloc(len * sizeof(wchar_t)) : NULL;
-+ if (len <= 0) {
-+  errno = EINVAL;
-+ } else if (!wide) {
-+  errno = ENOMEM;
-+ } else {
-+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, len);
-+ }
-+ return wide;
-+}
-+
 +static int ffi_ca_unlink(const char *path)
 +{
-+ wchar_t *wide = ffi_ca_wide(path);
++ wchar_t *wide = gerbil_wide_path(path);
 + int r = wide ? _wunlink(wide) : -1;
 + free(wide);
 + return r;
-+}
-+
-+/* The mode of a file has no permissions on Windows. This is 0600: full access for the user of the process, and for
-+   SYSTEM and the administrators, who can take it anyway, and nothing from the directory. NULL when it fails; the caller
-+   frees it with LocalFree. */
-+static PSECURITY_DESCRIPTOR ffi_ca_private(void)
-+{
-+ PSECURITY_DESCRIPTOR descriptor = NULL;
-+ HANDLE token = NULL;
-+ LPWSTR sid = NULL;
-+ wchar_t sddl[320];
-+ union { TOKEN_USER user; char bytes[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } info;
-+ DWORD size;
-+ if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)
-+     && GetTokenInformation(token, TokenUser, &info, sizeof info, &size)
-+     && ConvertSidToStringSidW(info.user.User.Sid, &sid)
-+     && wcslen(sid) < 200) {
-+  wcscpy(sddl, L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;");
-+  wcscat(sddl, sid);
-+  wcscat(sddl, L")");
-+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, NULL)) {
-+   descriptor = NULL;
-+  }
-+ }
-+ if (sid) {
-+  LocalFree(sid);
-+ }
-+ if (token) {
-+  CloseHandle(token);
-+ }
-+ return descriptor;
 +}
 +
 +/* like open with O_CREAT | O_EXCL. A mode without permissions for others makes the file private from the start. */
 +static int ffi_ca_create(const char *path, int mode)
 +{
 + SECURITY_ATTRIBUTES attributes = { sizeof attributes, NULL, FALSE };
-+ wchar_t *wide = ffi_ca_wide(path);
++ wchar_t *wide = gerbil_wide_path(path);
 + HANDLE file;
 + int fd;
 + if (!wide) {
 +  return -1;
 + }
-+ if (!(mode & 077) && !(attributes.lpSecurityDescriptor = ffi_ca_private())) {
++ if (!(mode & 077) && !(attributes.lpSecurityDescriptor = gerbil_private_descriptor(0))) {
++  int err = errno;
 +  free(wide);
-+  errno = EACCES;
++  errno = err;
 +  return -1;
 + }
 + file = CreateFileW(wide, GENERIC_WRITE, FILE_SHARE_READ, &attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -1389,7 +2154,7 @@ index 90cd097b7..00e4aad77 100644
    ffi_ca_fail("cannot write", path, err ? strerror(err) : ffi_ca_openssl_reason());
   }
   return ok;
-@@ -134,7 +241,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+@@ -134,7 +199,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
   int ok = 0;
   ERR_clear_error();
   key = EVP_EC_gen("P-384");
@@ -1398,7 +2163,7 @@ index 90cd097b7..00e4aad77 100644
   subject = X509_NAME_new();
   if (!cert || !subject
       || X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_UTF8, (const unsigned char *)name, -1, -1, 0) != 1
-@@ -149,7 +256,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+@@ -149,7 +214,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
   } else if (ffi_ca_write(key_path, 0600, key, NULL)) {
    ok = ffi_ca_write(cert_path, 0644, NULL, cert);
    if (!ok) {
@@ -1407,7 +2172,7 @@ index 90cd097b7..00e4aad77 100644
    }
   }
   X509_NAME_free(subject);
-@@ -162,7 +269,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+@@ -162,7 +227,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
     with the context and never written. The certificates issued are kept, the one used last first, and at most
     FFI_CA_KEPT of them: a client chooses the names, so their number has no other limit. */
  #define FFI_CA_KEPT 256
@@ -1416,7 +2181,7 @@ index 90cd097b7..00e4aad77 100644
  #define FFI_CA_NAME 254
  
  struct ffi_ca_issued {
-@@ -422,12 +529,16 @@ fail:
+@@ -422,12 +487,16 @@ fail:
  END-C
  )
  
@@ -1641,6 +2406,18 @@ index 1671972df..cf1923ff1 100644
             (server-outcome (thread-join! thread 5 'timeout)))
        (listener.close)
        [client-outcome server-outcome])))
+diff --git a/src/std/os.md b/src/std/os.md
+index 79893f84f..2ec4d9583 100644
+--- a/src/std/os.md
++++ b/src/std/os.md
+@@ -20,6 +20,7 @@ modules expose those operations individually.
+ | [`:std/os/pty`](os/pty.md) | Allocate a pseudoterminal. |
+ | [`:std/os/device`](os/device.md) | Read, write and close native devices. |
+ | [`:std/os/file`](os/file.md) | Open, seek and synchronize files. |
++| [`:std/os/private`](os/private.md) | Create and check files that only the user can access. |
+ | [`:std/os/fcntl`](os/fcntl.md) | Inspect or change descriptor flags. |
+ | [`:std/os/flock`](os/flock.md) | Coordinate access with file locks. |
+ | [`:std/os/memory`](os/memory.md) | Work with native memory. |
 diff --git a/src/std/os/device.md b/src/std/os/device.md
 index 7940f3067..e41046d15 100644
 --- a/src/std/os/device.md
@@ -2107,10 +2884,10 @@ index 101171919..b1fcc1753 100644
     (def-C-const*
       F_GETFL
 diff --git a/src/std/os/file.md b/src/std/os/file.md
-index 620b5291f..3a561fa43 100644
+index 620b5291f..898371c3d 100644
 --- a/src/std/os/file.md
 +++ b/src/std/os/file.md
-@@ -11,6 +11,14 @@ component will close the descriptor.
+@@ -11,6 +11,15 @@ component will close the descriptor.
  (import :std/os/file)
  ```
  
@@ -2118,7 +2895,8 @@ index 620b5291f..3a561fa43 100644
 +
 +- `X_OK` asks for a directory or a file named `.exe`, `.com`, `.bat` or `.cmd`.
 +- Other programs can delete and rename an open file, as on POSIX.
-+- A mode without the right to write makes a read-only file. Its other bits have no effect.
++- A mode without the right to write makes a read-only file. One with nothing for others, such as
++  `#o600`, makes a new file [private](private.md). Its other bits have no effect.
 +- `file-device-sync` needs a file open for writing, or a directory open with `O_DIRECTORY`.
 +- `same-file-mount?` compares volumes. `fchdir` raises `ENOSYS`.
 +
@@ -2126,10 +2904,20 @@ index 620b5291f..3a561fa43 100644
  
  | Binding | Purpose |
 diff --git a/src/std/os/file.ss b/src/std/os/file.ss
-index c41619e60..e7ba565ef 100644
+index c41619e60..d295cb977 100644
 --- a/src/std/os/file.ss
 +++ b/src/std/os/file.ss
-@@ -18,16 +18,17 @@
+@@ -4,7 +4,8 @@
+ (import :std/error
+         ./error
+         ./device
+-        ./fcntl)
++        ./fcntl
++        (only-in ./private C-windows-private))
+ (export #t)
+ 
+ (defstruct (FileDevice OSDevice)
+@@ -18,16 +19,17 @@
    => FileDevice
    (let* ((flags
            (cond-expand
@@ -2151,7 +2939,7 @@ index c41619e60..e7ba565ef 100644
           (dir (file-raw-device-direction flags))
           (raw
            (with-error (__close-fd fd)
-@@ -73,6 +74,261 @@
+@@ -73,6 +75,265 @@
        (raise-bad-argument file-raw-device-direction "direction control flags" flags)))))
  
  (cond-expand
@@ -2161,6 +2949,7 @@ index c41619e60..e7ba565ef 100644
 +   (C-windows-errors)
 +   (C-windows-devices)
 +   (C-windows-fcntl)
++   (C-windows-private)
 +   (C-declare #<<END-C
 +#include <stdlib.h>
 +#include <direct.h>
@@ -2170,18 +2959,6 @@ index c41619e60..e7ba565ef 100644
 +#define W_OK 2
 +#define R_OK 4
 +#endif
-+
-+/* the path in UTF-16, to free; or NULL, with errno set */
-+static wchar_t *gerbil_wide_path (const char *path)
-+{
-+  wchar_t *wide = NULL;
-+  int n = MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-+  if (n == 0)
-+    errno = gerbil_errno (GetLastError ());
-+  else if ((wide = malloc (n * sizeof (wchar_t))) != NULL)
-+    MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, n);
-+  return wide;
-+}
 +
 +/* the tag of a symbolic link or a junction, or 0 */
 +static DWORD gerbil_link_tag (HANDLE h)
@@ -2196,17 +2973,32 @@ index c41619e60..e7ba565ef 100644
 +
 +static HANDLE gerbil_create_file (const wchar_t *path, int flags, int mode, DWORD access, int follow)
 +{
++  HANDLE h;
 +  SECURITY_ATTRIBUTES security = { sizeof (security), NULL, !(flags & O_CLOEXEC) };
++  /* A mode with nothing for others makes a new file private from the start. */
++  if ((flags & O_CREAT) && !(mode & 077) &&
++      (security.lpSecurityDescriptor = gerbil_private_descriptor (0)) == NULL)
++    {
++      SetLastError (ERROR_ACCESS_DENIED);
++      return INVALID_HANDLE_VALUE;
++    }
 +  /* Others can delete and rename an open file, as on POSIX; _wopen doesn't allow it. */
-+  return CreateFileW (path, access,
-+                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-+                      &security,
-+                      !(flags & O_CREAT) ? OPEN_EXISTING : (flags & O_EXCL) ? CREATE_NEW : OPEN_ALWAYS,
-+                      ((flags & O_CREAT) && !(mode & 0200) ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL) |
-+                      FILE_FLAG_BACKUP_SEMANTICS | /* for directories */
-+                      (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT) |
-+                      ((flags & O_SYNC) ? FILE_FLAG_WRITE_THROUGH : 0),
-+                      NULL);
++  h = CreateFileW (path, access,
++                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                   &security,
++                   !(flags & O_CREAT) ? OPEN_EXISTING : (flags & O_EXCL) ? CREATE_NEW : OPEN_ALWAYS,
++                   ((flags & O_CREAT) && !(mode & 0200) ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL) |
++                   FILE_FLAG_BACKUP_SEMANTICS | /* for directories */
++                   (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT) |
++                   ((flags & O_SYNC) ? FILE_FLAG_WRITE_THROUGH : 0),
++                   NULL);
++  if (security.lpSecurityDescriptor)
++    {
++      DWORD code = GetLastError ();
++      LocalFree (security.lpSecurityDescriptor);
++      SetLastError (code);
++    }
++  return h;
 +}
 +
 +/* A negative errno if the open file isn't what the flags ask for. This truncates it, too. */
@@ -2625,6 +3417,557 @@ index 5139fd116..3db6ff971 100644
    (else
     (def-C-syscall (__pipe-syscall (fds :- pipe_fds))
       "pipe(___arg1->fd)")))
+diff --git a/src/std/os/private-test.ss b/src/std/os/private-test.ss
+new file mode 100644
+index 000000000..cdfea7a4d
+--- /dev/null
++++ b/src/std/os/private-test.ss
+@@ -0,0 +1,129 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Files and directories of one user
++(import :std/test
++        :std/io/file
++        :std/io/tempfile
++        :std/misc/process
++        :std/os/fcntl
++        :std/os/file
++        :std/os/device
++        :std/os/private)
++(export private-test)
++
++(def (create-file path mode)
++  (device-close (open-file-device path (fxior O_WRONLY O_CREAT O_EXCL) mode)))
++
++;; Let everybody read a file, or nobody else.
++(def (share path)
++  (cond-expand
++    (windows (run-process ["icacls" path "/grant" "*S-1-1-0:R"]))
++    (else (run-process ["chmod" "go+r" path]))))
++(def (unshare path)
++  (cond-expand
++    (windows (run-process ["icacls" path "/remove" "*S-1-1-0"]))
++    (else (run-process ["chmod" "go-r" path]))))
++
++(def private-test
++  (test-suite "private files and directories"
++    (test-case "directories"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def path (path-expand "Ζωή é" root))
++          (create-private-directory path)
++          (check (private-path? path) => #t)
++          (check (file-type path) => 'directory)
++          (check-exception (create-private-directory path) true)
++          (share path)
++          (check (private-path? path) => #f)
++          (unshare path)
++          (check (private-path? path) => #t)
++          (check-exception (private-path? (path-expand "missing" root)) true))))
++
++    (test-case "missing ancestors"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def path (path-expand "c" (path-expand "b" (path-expand "a" root))))
++          (create-private-directory* path)
++          (check (private-path? path) => #t)
++          (check (private-path? (path-expand "a" root)) => #t)
++          (create-private-directory* path)
++          (create-file (path-expand "file" root) #o600)
++          (check-exception (create-private-directory* (path-expand "x" (path-expand "file" root))) true))))
++
++    (test-case "files"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def path (path-expand "key" root))
++          (def other (path-expand "other" root))
++          (create-file path #o600)
++          (check (private-path? path) => #t)
++          (share path)
++          (check (private-path? path) => #f)
++          (unshare path)
++          (check (private-path? path) => #t)
++          ;; writing and renaming keep it private
++          (call-with-output-file [path: path truncate: #t] (cut display "x" <>))
++          (check (private-path? path) => #t)
++          (rename-file path other)
++          (check (private-path? other) => #t)
++          ;; a new file in a private directory, with the default mode of windows
++          (cond-expand
++            (windows
++             (def directory (path-expand "d" root))
++             (def inside (path-expand "inside" directory))
++             (create-private-directory directory)
++             (call-with-output-file inside (cut display "x" <>))
++             (check (private-path? inside) => #t))
++            (else)))))
++
++    (test-case "temporary files"
++      (call-with-temporary-file "private-"
++        (lambda (io)
++          (let (path (FileDevice-path (FileIO-dev io)))
++            (check (private-path? path) => #t)
++            path))))
++
++    (test-case "a hard link"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def path (path-expand "key" root))
++          (def name (path-expand "name" root))
++          (create-file path #o600)
++          (cond-expand
++            (windows (run-process ["cmd" "/c" "mklink" "/H" name path]))
++            (else (create-link path name)))
++          (check (private-path? path) => #f)
++          (check (file-identity path) => (file-identity name))
++          (delete-file name)
++          (check (private-path? path) => #t))))
++
++    (test-case "a link to a directory"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def path (path-expand "d" root))
++          (def link (path-expand "link" root))
++          (create-private-directory path)
++          (cond-expand
++            (windows (run-process ["cmd" "/c" "mklink" "/J" link path])) ; needs no rights
++            (else (create-symbolic-link path link)))
++          (check (private-path? link) => #f)
++          (check (equal? (file-identity path) (file-identity link)) => #f)
++          (cond-expand
++            (windows (delete-directory link))
++            (else (delete-file link)))
++          (check (file-exists? path) => #t))))
++
++    (test-case "identity"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def a (path-expand "a" root))
++          (def b (path-expand "b" root))
++          (create-file a #o600)
++          (create-file b #o600)
++          (def identity (file-identity a))
++          (check (file-identity a) => identity)
++          (check (equal? (file-identity b) identity) => #f)
++          (rename-file b a)
++          (check (equal? (file-identity a) identity) => #f)
++          (check (equal? (file-identity root) identity) => #f))))))
+diff --git a/src/std/os/private.md b/src/std/os/private.md
+new file mode 100644
+index 000000000..815cbe09b
+--- /dev/null
++++ b/src/std/os/private.md
+@@ -0,0 +1,81 @@
++# Private files and directories
++
++Keep keys, tokens and the sockets of a user's own services where no other user
++can read or replace them. This module creates directories for one user, and
++checks files and directories before a program trusts what is in them.
++
++A service that reads a token checks the file first, and refuses one that others
++can change.
++
++```scheme
++(import :std/os/private)
++```
++
++On most systems private means mode `0700` or `0600`. A mode has no such meaning
++on Windows: there it means an access list with only the user, `SYSTEM` and the
++administrators, who can take access anyway. A new file is private on Windows too
++when [`open-file-device`](file.md#open-file-device) or a writer of
++`:std/io` creates it with a mode that has nothing for others, such as `#o600`.
++The `permissions:` of `create-directory` and `call-with-output-file` have no effect there, but
++what a program creates in a private directory is private.
++
++## Exports
++
++| Binding | Purpose |
++| --- | --- |
++| [`create-private-directory`](#create-private-directory) | Create a directory for the user. |
++| [`create-private-directory*`](#create-private-directory-1) | Create a directory and its missing ancestors. |
++| [`private-path?`](#private-path) | Check that others have no access. |
++| [`file-identity`](#file-identity) | Tell whether two paths are the same file. |
++
++`C-windows-private` has C code for the other modules of the library on Windows.
++
++See also [Native files](file.md).
++
++## Reference
++
++### Procedures
++
++#### create-private-directory
++
++```scheme def
++(def (create-private-directory (path : :string))
++  => :void)
++```
++
++Create a directory that only the user can access. Raises an error if the path
++exists.
++
++#### create-private-directory*
++
++```scheme def
++(def (create-private-directory* (path : :string))
++  => :void)
++```
++
++Create a directory and its missing ancestors, all of them private. Directories
++that exist stay as they are: check them with `private-path?`.
++
++#### private-path?
++
++```scheme def
++(def (private-path? (path : :string))
++  => :boolean)
++```
++
++True if `path` is a file or a directory that belongs to the user, and others
++have no access to it. A symbolic link isn't private, and neither is a file with
++more than one hard link. Raises an error if there is nothing at `path`.
++
++The check doesn't look at the directories above. Somebody who can rename those can
++still replace the file.
++
++#### file-identity
++
++```scheme def
++(def (file-identity (path : :string))
++  => :t)
++```
++
++An object that is `equal?` for paths of the same file or directory, while it
++exists. Links aren't followed.
+diff --git a/src/std/os/private.ss b/src/std/os/private.ss
+new file mode 100644
+index 000000000..e09708de6
+--- /dev/null
++++ b/src/std/os/private.ss
+@@ -0,0 +1,323 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Files and directories that only the user can access
++(import ./error)
++(export private-path?
++        file-identity
++        create-private-directory
++        create-private-directory*
++        C-windows-private)
++
++;; Create a directory with nothing for other users. Raises an error if the path exists.
++(def (create-private-directory (path : :string))
++  => :void
++  (make-private-directory path))
++
++;; Create a directory and its missing ancestors, all of them private. An existing directory
++;; stays as it is.
++(def (create-private-directory* (path : :string))
++  => :void
++  (let loop ((path (path-strip-trailing-directory-separator (path-expand path))))
++    (unless (file-exists? path)
++      (let (parent (path-strip-trailing-directory-separator (path-directory path)))
++        (unless (string=? parent path)
++          (loop parent)))
++      (with-catch
++       (lambda (e)
++         ;; another process or thread can create it first
++         (unless (and (file-exists? path) (eq? (file-type path) 'directory))
++           (raise e)))
++       (cut make-private-directory path)))))
++
++(cond-expand
++  ((and ,(compilation-target? C) windows)
++   (import :std/ffi)
++
++   ;; For the C code of a module that has (C-ffi-macrology) and (C-windows-errors):
++   ;; - gerbil_wide_path(path) is a path of UTF-8 in UTF-16, to free, or NULL with errno set;
++   ;; - gerbil_private_descriptor(directory) is what mode 0600 or 0700 is on other systems: all
++   ;;   access for the user of the process, and for SYSTEM and the administrators, who can take
++   ;;   it anyway, and nothing from the directory above. What is created in a private directory
++   ;;   gets the same. Free it with LocalFree; it is NULL with errno set for an error.
++   (defrule (C-windows-private)
++     (C-declare #<<END-C
++#ifndef ___GERBIL_WINDOWS_PRIVATE
++#define ___GERBIL_WINDOWS_PRIVATE
++#include <stdlib.h>
++#include <wchar.h>
++#include <sddl.h>
++
++static ___GERBIL_UNUSED wchar_t *gerbil_wide_path (const char *path)
++{
++  wchar_t *wide = NULL;
++  int n = MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
++  if (n == 0)
++    errno = gerbil_errno (GetLastError ());
++  else if ((wide = malloc (n * sizeof (wchar_t))) != NULL)
++    MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, n);
++  return wide;
++}
++
++typedef union
++{
++  TOKEN_USER user;
++  char bytes[sizeof (TOKEN_USER) + SECURITY_MAX_SID_SIZE];
++} gerbil_user;
++
++/* the user of the process, or 0 with errno set */
++static ___GERBIL_UNUSED int gerbil_current_user (gerbil_user *user)
++{
++  HANDLE token;
++  DWORD size;
++  int ok = OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token);
++  if (ok)
++    {
++      ok = GetTokenInformation (token, TokenUser, user, sizeof (*user), &size);
++      if (!ok)
++        errno = gerbil_errno (GetLastError ());
++      CloseHandle (token);
++    }
++  else
++    errno = gerbil_errno (GetLastError ());
++  return ok;
++}
++
++static ___GERBIL_UNUSED PSECURITY_DESCRIPTOR gerbil_private_descriptor (int directory)
++{
++  PSECURITY_DESCRIPTOR descriptor = NULL;
++  gerbil_user user;
++  LPWSTR sid;
++  wchar_t text[320]; /* a SID in text has at most 184 characters */
++  const wchar_t *inherit = directory ? L"OICI" : L"";
++  if (!gerbil_current_user (&user))
++    return NULL;
++  if (!ConvertSidToStringSidW (user.user.User.Sid, &sid))
++    {
++      errno = gerbil_errno (GetLastError ());
++      return NULL;
++    }
++  if (_snwprintf (text, 319, L"D:P(A;%ls;FA;;;SY)(A;%ls;FA;;;BA)(A;%ls;FA;;;%ls)",
++                  inherit, inherit, inherit, sid) < 0)
++    errno = EINVAL;
++  else
++    {
++      text[319] = 0;
++      if (!ConvertStringSecurityDescriptorToSecurityDescriptorW (text, SDDL_REVISION_1,
++                                                                 &descriptor, NULL))
++        {
++          errno = gerbil_errno (GetLastError ());
++          descriptor = NULL;
++        }
++    }
++  LocalFree (sid);
++  return descriptor;
++}
++#endif
++END-C
++))
++
++   (C-ffi-macrology)
++   (C-windows-errors)
++   (C-windows-private)
++   (C-declare #<<END-C
++#include <aclapi.h>
++#include <string.h>
++
++/* the file or directory itself, and not what a link names */
++static HANDLE gerbil_open_path (const char *path, DWORD access)
++{
++  HANDLE h;
++  wchar_t *wide = gerbil_wide_path (path);
++  if (wide == NULL)
++    return INVALID_HANDLE_VALUE;
++  h = CreateFileW (wide, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++  if (h == INVALID_HANDLE_VALUE)
++    errno = gerbil_errno (GetLastError ());
++  free (wide);
++  return h;
++}
++
++static int gerbil_trusted_sid (PSID sid, PSID user)
++{
++  return EqualSid (sid, user) ||
++         IsWellKnownSid (sid, WinLocalSystemSid) ||
++         IsWellKnownSid (sid, WinBuiltinAdministratorsSid);
++}
++
++/* Whether the owner and all that the list allows are the user, SYSTEM or the administrators.
++   Without a list, everybody has access. */
++static int gerbil_private_acl (PSID owner, PACL acl, PSID user)
++{
++  DWORD i;
++  if (owner == NULL || acl == NULL || !gerbil_trusted_sid (owner, user))
++    return 0;
++  for (i=0; i<acl->AceCount; i++)
++    {
++      ACE_HEADER *ace;
++      if (!GetAce (acl, i, (LPVOID *)&ace))
++        return 0;
++      switch (ace->AceType)
++        {
++        case ACCESS_ALLOWED_ACE_TYPE:
++          if (!gerbil_trusted_sid ((PSID)&((ACCESS_ALLOWED_ACE *)ace)->SidStart, user))
++            return 0;
++          break;
++        case ACCESS_DENIED_ACE_TYPE:
++        case ACCESS_DENIED_OBJECT_ACE_TYPE:
++        case ACCESS_DENIED_CALLBACK_ACE_TYPE:
++        case ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE:
++          break;
++        default:
++          return 0;
++        }
++    }
++  return 1;
++}
++
++/* 1, 0 or a negative errno */
++static int gerbil_private_path (const char *path)
++{
++  BY_HANDLE_FILE_INFORMATION info;
++  PSECURITY_DESCRIPTOR descriptor;
++  PSID owner;
++  PACL acl;
++  gerbil_user user;
++  int result;
++  DWORD code;
++  HANDLE h;
++  if (!gerbil_current_user (&user))
++    return -errno;
++  h = gerbil_open_path (path, READ_CONTROL | FILE_READ_ATTRIBUTES);
++  if (h == INVALID_HANDLE_VALUE)
++    return -errno;
++  if (!GetFileInformationByHandle (h, &info))
++    result = -gerbil_errno (GetLastError ());
++  else if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
++           (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && info.nNumberOfLinks != 1))
++    result = 0;
++  else
++    {
++      code = GetSecurityInfo (h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
++                              &owner, NULL, &acl, NULL, &descriptor);
++      if (code != ERROR_SUCCESS)
++        result = -gerbil_errno (code);
++      else
++        {
++          result = gerbil_private_acl (owner, acl, user.user.User.Sid);
++          LocalFree (descriptor);
++        }
++    }
++  CloseHandle (h);
++  return result;
++}
++
++/* the volume and the number of the file on it, in 24 bytes */
++static int gerbil_file_identity (const char *path, void *identity)
++{
++  FILE_ID_INFO id;
++  BY_HANDLE_FILE_INFORMATION info;
++  int result = 0;
++  HANDLE h = gerbil_open_path (path, FILE_READ_ATTRIBUTES);
++  if (h == INVALID_HANDLE_VALUE)
++    return -errno;
++  memset (identity, 0, 24);
++  if (GetFileInformationByHandleEx (h, FileIdInfo, &id, sizeof (id)))
++    {
++      memcpy (identity, &id.VolumeSerialNumber, 8);
++      memcpy ((char *)identity + 8, &id.FileId, 16);
++    }
++  else if (GetFileInformationByHandle (h, &info)) /* a file system without them, such as FAT */
++    {
++      memcpy (identity, &info.dwVolumeSerialNumber, 4);
++      memcpy ((char *)identity + 8, &info.nFileIndexLow, 4);
++      memcpy ((char *)identity + 12, &info.nFileIndexHigh, 4);
++    }
++  else
++    result = -gerbil_errno (GetLastError ());
++  CloseHandle (h);
++  return result;
++}
++
++static int gerbil_create_private_directory (const char *path)
++{
++  int result;
++  SECURITY_ATTRIBUTES security = { sizeof (security), NULL, FALSE };
++  wchar_t *wide = gerbil_wide_path (path);
++  if (wide == NULL)
++    return -errno;
++  security.lpSecurityDescriptor = gerbil_private_descriptor (1);
++  if (security.lpSecurityDescriptor == NULL)
++    result = -errno;
++  else
++    {
++      result = ___TRAP_WIN32 (CreateDirectoryW (wide, &security));
++      LocalFree (security.lpSecurityDescriptor);
++    }
++  free (wide);
++  return result;
++}
++END-C
++)
++
++   (def-C-lambda (private-path-syscall (path : nonnull-UTF-8-string))
++     => int
++     "gerbil_private_path")
++
++   (def-C-lambda (file-identity-syscall (path : nonnull-UTF-8-string) (identity : scheme-object))
++     => int
++     "___result = gerbil_file_identity (___arg1, U8_DATA (___arg2));")
++
++   (def-C-lambda (private-directory-syscall (path : nonnull-UTF-8-string))
++     => int
++     "gerbil_create_private_directory")
++
++   (def (make-private-directory (path :- :string))
++     (do-syscall (private-directory-syscall (path-expand path)))
++     (void))
++
++   ;; Whether nobody but the user, SYSTEM and the administrators has access to a file or
++   ;; directory, and it belongs to one of them. A link isn't private, nor a file with
++   ;; another name.
++   (def (private-path? (path : :string))
++     => :boolean
++     (fx= 1 (do-syscall (private-path-syscall (path-expand path)))))
++
++   ;; What is equal? for the same file or directory. A link has its own.
++   (def (file-identity (path : :string))
++     => :t
++     (let (identity (make-u8vector 24))
++       (do-syscall (file-identity-syscall (path-expand path) identity))
++       identity)))
++  (else
++   (defrule (C-windows-private) (void))
++
++   (cond-expand
++     (,(compilation-target? C)
++      (import :std/ffi)
++      (C-ffi-macrology)
++      (C-include "<sys/types.h>"
++                 "<unistd.h>")
++      (def-C-lambda (effective-user)
++        => unsigned-int
++        "geteuid"))
++     (,(compilation-target? js)
++      (def (effective-user)
++        (##inline-host-expression "@host2scm@(process.geteuid())"))))
++
++   (def (make-private-directory (path :- :string))
++     (create-directory [path: path permissions: #o700]))
++
++   (def (private-path? (path : :string))
++     => :boolean
++     (let (info (file-info path #f))
++       (and (memq (file-info-type info) '(regular directory))
++            (or (eq? (file-info-type info) 'directory)
++                (= (file-info-number-of-links info) 1))
++            (= (file-info-owner info) (effective-user))
++            (fxzero? (fxand (file-info-mode info) #o077)))))
++
++   (def (file-identity (path : :string))
++     => :t
++     (let (info (file-info path #f))
++       [(file-info-device info) (file-info-inode info)]))))
 diff --git a/src/std/os/shared-memory.md b/src/std/os/shared-memory.md
 index 44a312e8e..7adba6a79 100644
 --- a/src/std/os/shared-memory.md
@@ -2812,7 +4155,7 @@ index 9203d2389..404ec54bc 100644
    => :fixnum
    "sizeof(((struct sockaddr_un *)0)->sun_path)")
 diff --git a/src/std/os/socket.md b/src/std/os/socket.md
-index 944a34dcd..3ca4bee54 100644
+index 944a34dcd..fc717d168 100644
 --- a/src/std/os/socket.md
 +++ b/src/std/os/socket.md
 @@ -27,6 +27,12 @@ within the buffer. A nonnegative count may be shorter than requested.
@@ -2828,8 +4171,33 @@ index 944a34dcd..3ca4bee54 100644
  ## Exports
  
  | Binding | Purpose |
+@@ -48,6 +54,7 @@ readiness before retrying. Other failures raise [OS errors](error.md).
+ | [`socket-device-send`](#socket-device-send) | Write bytes. |
+ | [`socket-device-sendto`](#socket-device-sendto) | Send a datagram. |
+ | [`socket-device-shutdown`](#socket-device-shutdown) | Shut down one or both directions. |
++| [`socket-file?`](#socket-file) | Recognize the file of a local socket. |
+ | [`socket-shutdown-direction`](#socket-shutdown-direction) | Translate a shutdown mode. |
+ 
+ ## Reference
+@@ -249,6 +256,16 @@ The last argument is the destination address.
+ 
+ Use `SHUT_RD`, `SHUT_WR` or `SHUT_RDWR`. Close the device when finished.
+ 
++#### socket-file?
++
++```scheme def
++(def (socket-file? (path : :string))
++  => :boolean)
++```
++
++Return true for the file of a local socket, also on Windows, where `file-info`
++doesn't tell. Symbolic links aren't followed. A missing file is an error.
++
+ #### socket-shutdown-direction
+ 
+ ```scheme def
 diff --git a/src/std/os/socket.ss b/src/std/os/socket.ss
-index dbe27990c..f94355f49 100644
+index dbe27990c..5b872e3c9 100644
 --- a/src/std/os/socket.ss
 +++ b/src/std/os/socket.ss
 @@ -38,11 +38,13 @@
@@ -2859,7 +4227,20 @@ index dbe27990c..f94355f49 100644
                (else
                 (let (fd (do-syscall (__accept sock.fd sa)
                                      EAGAIN EWOULDBLOCK))
-@@ -191,22 +196,31 @@
+@@ -187,32 +192,55 @@
+         (set! sock.local sa)
+         sa)))))
+ 
++;; Whether an existing path is a local socket. A link isn't followed.
++(def (socket-file? (path : :string))
++  => :boolean
++  (cond-expand
++    ((and ,(compilation-target? C) windows)
++     (fx= 1 (do-syscall (socket-file/c (path-expand path)))))
++    (else
++     (eq? (file-info-type (file-info path #f)) 'socket))))
++
+ (cond-expand
    (,(compilation-target? C)
  (import :std/ffi)
  (C-ffi-macrology)
@@ -2899,6 +4280,17 @@ index dbe27990c..f94355f49 100644
  #else
  #define GERBIL_SOCKADDR_LEN(sa, obj) ((socklen_t)___U8VECTORSIZE(obj))
  #endif
+ END-C
+ )
+ 
++(cond-expand
++  (windows
++   (def-C-lambda socket-file/c (nonnull-UTF-8-string) int "gerbil_is_socket_file"))
++  (else))
++
+ (def-C-syscall (__socket (domain :- :fixnum)
+                          (type   :- :fixnum)
+                          (proto  :- :fixnum))
 diff --git a/src/std/os/sockopt.md b/src/std/os/sockopt.md
 index af47b65f7..ab482a7c5 100644
 --- a/src/std/os/sockopt.md
@@ -2969,10 +4361,10 @@ index 4ec5c4c57..e412b138d 100644
     (def (__getsockopt fd level name value)
 diff --git a/src/std/os/winsock.h b/src/std/os/winsock.h
 new file mode 100644
-index 000000000..373259b51
+index 000000000..cd2cde444
 --- /dev/null
 +++ b/src/std/os/winsock.h
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,376 @@
 +/* The calls of POSIX sockets, on Windows. A module includes this after (C-windows-errors) and
 +   (C-windows-devices).
 +
@@ -3128,6 +4520,29 @@ index 000000000..373259b51
 +                               sizeof (wide) / sizeof (WCHAR) - 1);
 +  wide[n] = 0;
 +  return GetFileAttributesW (wide) != INVALID_FILE_ATTRIBUTES;
++}
++
++/* 1 if the path is a local socket, or a negative errno */
++static ___GERBIL_UNUSED int gerbil_is_socket_file (const char *path)
++{
++  FILE_ATTRIBUTE_TAG_INFO info;
++  int result;
++  HANDLE h;
++  int n = MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
++  WCHAR *wide = n ? malloc (n * sizeof (WCHAR)) : NULL;
++  if (wide == NULL)
++    return n ? -ENOMEM : -EINVAL;
++  MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, n);
++  h = CreateFileW (wide, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++  free (wide);
++  if (h == INVALID_HANDLE_VALUE)
++    return -gerbil_errno (GetLastError ());
++  result = GetFileInformationByHandleEx (h, FileAttributeTagInfo, &info, sizeof (info)) &&
++           (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
++           info.ReparseTag == 0x80000023; /* IO_REPARSE_TAG_AF_UNIX */
++  CloseHandle (h);
++  return result;
 +}
 +
 +static ___GERBIL_UNUSED int gerbil_connect (int fd, struct sockaddr *sa, int len)
@@ -3326,6 +4741,1522 @@ index 000000000..373259b51
 +#define setsockopt(fd, level, name, value, len) gerbil_setsockopt (fd, level, name, value, len)
 +
 +#endif
+diff --git a/src/std/text/markup.md b/src/std/text/markup.md
+index 4236181f9..bd4c2a2e8 100644
+--- a/src/std/text/markup.md
++++ b/src/std/text/markup.md
+@@ -23,6 +23,8 @@ paragraphs or headings can therefore work across languages.
+ `dialect: commonmark` or `dialect: gfm` to select other Markdown
+ conventions. The [Gambit Reference](../../gambit.md) uses the Texinfo
+ parser to turn sections of the host manual into reference pages.
++[Syntax highlighting](markup/highlight.md) gives the HTML of a code block, with
++its tokens in classes, for a page that doesn't run JavaScript.
+ 
+ ## Elements and attributes
+ 
+diff --git a/src/std/text/markup/base/document.md b/src/std/text/markup/base/document.md
+index 9d9ed3725..88b650717 100644
+--- a/src/std/text/markup/base/document.md
++++ b/src/std/text/markup/base/document.md
+@@ -18,7 +18,9 @@ regardless of their order in the source.
+ | --- | --- |
+ | [`check-document-nesting!`](#check-document-nesting) | Raise `MarkupResourceError` if the combined nesting exceeds the limit. |
+ | [`collect-definitions!`](#collect-definitions) | Collect reference and footnote definitions and remove them from visible content. |
++| [`document-headings`](#document-headings) | List the headings of a document with their levels, IDs and text. |
+ | [`finalize-headings!`](#finalize-headings) | Assign missing heading IDs and register implicit references. |
++| [`rewrite-destinations!`](#rewrite-destinations) | Replace the destination of each link, image and reference definition. |
+ | [`sectionize!`](#sectionize) | Group top-level headings and their following blocks into nested sections. |
+ 
+ See also [Markup: the base](../base.md).
+@@ -48,6 +50,31 @@ Check the combined nesting of block and inline containers and raise
+ Move reference and footnote definitions out of visible content into the document's
+ ordered lookup lists, including definitions nested in other blocks.
+ 
++#### document-headings
++
++```scheme def
++(def (document-headings (document : markup-document))
++  => List)
++```
++
++The headings of `document` in order, each as a list of its level, its ID and its
++text. A heading that `sectionize!` put in a section has the ID of the section, and
++a heading without an ID has `#f`. A site can make the table of contents of a page
++with these, and its title from the first.
++
++::: tip Examples:
++```scheme
++> (import :std/text/markup/md)
++> (document-headings (string->md "# Intro
++
++Text.
++
++## Use {#use}
++"))
++((1 "intro" "Intro") (2 "use" "Use"))
++```
++:::
++
+ #### finalize-headings!
+ 
+ ```scheme def
+@@ -60,6 +87,29 @@ ordered lookup lists, including definitions nested in other blocks.
+ Assign unique identifiers to headings that lack them and add implicit references
+ from heading text to those identifiers.
+ 
++#### rewrite-destinations!
++
++```scheme def
++(def (rewrite-destinations! (document : markup-document)
++                            (rewrite  : :procedure))
++  => :void)
++```
++
++Replace the destination of each link and image of `document` that has one, and of
++each of its reference definitions, with `(rewrite destination)`, a string. This
++includes those in footnotes, but not the implicit references to headings. A site
++can turn the links between its Markdown sources into links between its pages.
++
++::: tip Examples:
++```scheme
++> (import :std/text/markup/md)
++> (def doc (string->md "See [b](b.md) and [c].\n\n[c]: c.md\n"))
++> (rewrite-destinations! doc (lambda (url) (string-append (substring url 0 (- (string-length url) 3)) ".html")))
++> (md->html doc)
++"<p>See <a href=\"b.html\">b</a> and <a href=\"c.html\">c</a>.</p>\n"
++```
++:::
++
+ #### sectionize!
+ 
+ ```scheme def
+diff --git a/src/std/text/markup/base/document.ss b/src/std/text/markup/base/document.ss
+index e01239fa3..a3c0aff16 100644
+--- a/src/std/text/markup/base/document.ss
++++ b/src/std/text/markup/base/document.ss
+@@ -7,7 +7,9 @@
+ (export check-document-nesting!
+         collect-definitions!
+         finalize-headings!
+-        sectionize!)
++        sectionize!
++        document-headings
++        rewrite-destinations!)
+ 
+ ;;; Check combined block/inline nesting before recursive document finalization.
+ ;;; Text and other atomic nodes do not introduce another open container.
+@@ -191,3 +193,51 @@
+         (close!)
+         (close-sections)))
+     (set! document.children (reverse result))))
++
++;;; The id of a node: its own, or the one that a pass gave it.
++(def (node-id (node : markup-node)) => (Maybe :string)
++  (or (node-identifier node)
++      (let loop ((attributes node.auto-attributes)) => (Maybe :string)
++        (and (pair? attributes)
++             (let (attribute (:- (car attributes) markup-attribute))
++               (if (string=? (markup-attribute-name attribute) "id")
++                 (markup-attribute-value attribute) (loop (cdr attributes))))))))
++
++;;; The headings of a document in order, as (level id text): a heading in a section has
++;;; the id of the section, and id is #f for a heading without one.
++(def (document-headings (document : markup-document)) => List
++  (let (headings [])
++    (let visit ((node document) (section-id #f)) => :void
++      (if (markup-heading? node)
++        (using (node :- markup-heading)
++          (set! headings
++            (cons [node.level (or (node-id node) section-id) (inline-string-content node.children)]
++                  headings)))
++        (when (markup-container? node)
++          (let (id (and (markup-section? node) (node-id node)))
++            (for-each (lambda ((child : markup-node)) => :void (visit child id))
++                      (markup-container-children node))))))
++    (reverse headings)))
++
++;;; Replaces the destination of each link, image and reference definition of a document
++;;; that has one with what rewrite gives for it, a string. A site can make the links
++;;; between its source files links between its pages with this.
++(def (rewrite-destinations! (document : markup-document)
++                            (rewrite  : :procedure))
++  => :void
++  (def (visit (node : markup-node)) => :void
++    (cond
++     ((markup-link? node)
++      (using (node :- markup-link)
++        (when node.destination (set! node.destination (rewrite node.destination)))))
++     ((markup-image? node)
++      (using (node :- markup-image)
++        (when node.destination (set! node.destination (rewrite node.destination)))))
++     ((markup-reference? node)
++      (using (node :- markup-reference)
++        (set! node.destination (rewrite node.destination)))))
++    (when (markup-container? node)
++      (using (node :- markup-container) (for-each visit node.children))))
++  (visit document)
++  (for-each (lambda ((entry : :pair)) => :void (visit (cdr entry))) document.references)
++  (for-each (lambda ((entry : :pair)) => :void (visit (cdr entry))) document.footnotes))
+diff --git a/src/std/text/markup/djot-test.ss b/src/std/text/markup/djot-test.ss
+index 6ab8ed9bf..55e45d17d 100644
+--- a/src/std/text/markup/djot-test.ss
++++ b/src/std/text/markup/djot-test.ss
+@@ -821,6 +821,40 @@
+              =>! DjotResourceError?)
+       (check (djot-block-quote? (first-block (string-append (apply string-append (make-list 511 "> ")) "x"))) => #t))
+ 
++    (test-case "ordered marker matrix and rejected fence or reference lookalikes"
++      (for-each
++       (lambda ((example : List)) => :void
++         (let (node (first-block (car example)))
++           (check (djot-ordered-list? node) => #t)
++           (check [(djot-ordered-list-style node) (djot-ordered-list-start node)]
++                  => (cdr example))))
++       '(("1. a\n2. b" "1." 1)
++         ("1) a\n2) b" "1)" 1)
++         ("(1) a\n(2) b" "(1)" 1)
++         ("i. a\nii. b" "i." 1)
++         ("i) a\nj) b" "a)" 9)
++         ("(I) a\n(B) b" "(A)" 9)
++         ("I) a\nII) b" "I)" 1)
++         ("(iv) a\n(v) b" "(i)" 4)
++         ("(IV) a\n(V) b" "(I)" 4)
++         ("M. a" "I." 1000)
++         ("m) a" "i)" 1000)
++         ("a. a\nb. b" "a." 1)
++         ("A) a\nB) b" "A)" 1)
++         ("(z) a" "(a)" 26)
++         ("(Z) a" "(A)" 26)))
++      (for-each
++       (lambda ((line : :string)) => :void
++         (check (djot-paragraph? (first-block line)) => #t))
++       '("() a" "(1. a" "1( a" "Iv. a" "ab. a" "α. a"
++         "`` short" "~~ short" ":: short"
++         "``` bad info" "``` bad`tick" "::: bad:colon"))
++      (check (djot-code-block-language (first-block "```\ncode\n```")) => #f)
++      (check (markup-node-attributes (first-block ":::\ndiv\n:::")) => [])
++      (let (doc (string->djot "[r]: /ok\n  bad space"))
++        (check (djot-reference-destination (cdar (djot-document-references doc))) => "/ok")
++        (check (plain-inline-text (car (markup-container-children doc))) => "bad space")))
++
+     (test-case "combined block document retains all visible structures and metadata"
+       (let (doc (string->djot
+                  "# Title\n\n::: note\n> quote\n\n- [x] task\n\n|a|\n|--|\n\n^ caption\n:::\n\n[x]: /url\n\n[^n]: note"))
+diff --git a/src/std/text/markup/djot/block.ss b/src/std/text/markup/djot/block.ss
+index 74ac8571c..43df8beb9 100644
+--- a/src/std/text/markup/djot/block.ss
++++ b/src/std/text/markup/djot/block.ss
+@@ -85,101 +85,125 @@
+    (styles   : List)
+    (checked? : :boolean)))
+ 
+-(def (no-token (p : :fixnum)) => block-token
+-  (make-block-token 'none p 0 "" [] #f))
+-
+-(def (all-characters? (text      : :string)
+-                      (predicate : :procedure)) => :boolean
+-  (let loop ((p 0)) => :boolean
+-    (or (= p (string-length text))
+-        (and (predicate (string-ref text p)) (loop (+ p 1))))))
+-
+-(def (roman-character? (c : :char)) => :boolean
+-  (and (memv c '(#\i #\v #\x #\l #\c #\d #\m #\I #\V #\X #\L #\C #\D #\M)) #t))
+-
+-(def (list-styles (marker : :string)) => List
+-  (let (size (string-length marker))
++(def none-token
++  (make-block-token 'none 0 0 "" [] #f))
++
++(defrule (all-characters? input start end c test)
++  (let ((text input : :string)
++        (stop end : :fixnum))
++    (let loop ((p start : :fixnum)) => :boolean
++      (or (fx= p stop)
++          (and (let (c (string-ref text p)) test)
++               (loop (fx+ p 1)))))))
++
++(def (list-styles (input : :string)
++                  (start : :fixnum)
++                  (end   : :fixnum)) => List
++  (let (size (fx- end start))
+     (cond
+-     ((and (= size 1) (memv (string-ref marker 0) '(#\- #\+ #\* #\:))) [marker])
+-     ((< size 2) [])
++     ((fx= size 1)
++      (case (string-ref input start)
++        ((#\-) '("-"))
++        ((#\+) '("+"))
++        ((#\*) '("*"))
++        ((#\:) '(":"))
++        (else [])))
++     ((fx< size 2) [])
+      (else
+-      (let* ((parenthesized? (char=? (string-ref marker 0) #\())
+-             (last (string-ref marker (- size 1)))
+-             (prefix (if parenthesized? "(" ""))
+-             (suffix (string last))
+-             (number (substring marker (if parenthesized? 1 0) (- size 1))))
+-        (if (or (string=? number "")
+-                (not (if parenthesized? (char=? last #\)) (memv last '(#\. #\)))))) []
++      (let* ((parenthesized? (char=? (string-ref input start) #\())
++             (last (string-ref input (fx- end 1)))
++             (number-start (if parenthesized? (fx+ start 1) start))
++             (number-end (fx- end 1))
++             (number-size (fx- number-end number-start)))
++        (if (or (fx= number-size 0)
++                (not (if parenthesized?
++                       (char=? last #\))
++                       (or (char=? last #\.) (char=? last #\))))))
++          []
++          (let (dot? (and (not parenthesized?) (char=? last #\.)))
++            (cond
++             ((all-characters? input number-start number-end c (char<=? #\0 c #\9))
++              (if parenthesized? '("(1)") (if dot? '("1.") '("1)"))))
++             ((all-characters? input number-start number-end c
++                (case c ((#\i #\v #\x #\l #\c #\d #\m) #t) (else #f)))
++              (if (fx= number-size 1)
++                (if parenthesized? '("(i)" "(a)") (if dot? '("i." "a.") '("i)" "a)")))
++                (if parenthesized? '("(i)") (if dot? '("i.") '("i)")))))
++             ((all-characters? input number-start number-end c
++                (case c ((#\I #\V #\X #\L #\C #\D #\M) #t) (else #f)))
++              (if (fx= number-size 1)
++                (if parenthesized? '("(I)" "(A)") (if dot? '("I." "A.") '("I)" "A)")))
++                (if parenthesized? '("(I)") (if dot? '("I.") '("I)")))))
++             ((fx= number-size 1)
++              (let (c (string-ref input number-start))
+                 (cond
+-                 ((all-characters? number (lambda ((c : :char)) => :boolean (char<=? #\0 c #\9)))
+-                  [(string-append prefix "1" suffix)])
+-                 ((and (all-characters? number roman-character?)
+-                       (or (all-characters? number char-lower-case?) (all-characters? number char-upper-case?)))
+-                  (let* ((lower? (char-lower-case? (string-ref number 0)))
+-                         (roman (string-append prefix (if lower? "i" "I") suffix)))
+-                    (if (= (string-length number) 1)
+-                      [roman (string-append prefix (if lower? "a" "A") suffix)] [roman])))
+-                 ((and (= (string-length number) 1)
+-                       (or (char<=? #\a (string-ref number 0) #\z)
+-                           (char<=? #\A (string-ref number 0) #\Z)))
+-                  [(string-append prefix (if (char-lower-case? (string-ref number 0)) "a" "A") suffix)])
+-                 (else []))))))))
++                 ((char<=? #\a c #\z)
++                  (if parenthesized? '("(a)") (if dot? '("a.") '("a)"))))
++                 ((char<=? #\A c #\Z)
++                  (if parenthesized? '("(A)") (if dot? '("A.") '("A)"))))
++                 (else []))))
++             (else [])))))))))
+ 
+ (def (list-token (input : :string)
+                  (p     : :fixnum)
+                  (end   : :fixnum)) => block-token
+   (let* ((stop (let scan ((i p : :fixnum)) => :fixnum
+-                 (if (or (= i end) (ascii-space? (string-ref input i))) i (scan (+ i 1)))))
+-         (marker (substring input p stop))
+-         (styles (list-styles marker)))
+-    (if (null? styles) (no-token p)
+-        (if (and (= (- stop p) 1) (memv (string-ref input p) '(#\- #\+ #\*))
+-                 (< (+ p 4) end) (char=? (string-ref input (+ p 1)) #\space)
+-                 (char=? (string-ref input (+ p 2)) #\[)
+-                 (memv (string-ref input (+ p 3)) '(#\space #\x #\X))
+-                 (char=? (string-ref input (+ p 4)) #\])
+-                 (or (= (+ p 5) end) (ascii-space? (string-ref input (+ p 5)))))
+-          (make-block-token 'item (+ p 5) 0 marker [(string-append marker "X")]
+-                            (not (char=? (string-ref input (+ p 3)) #\space)))
+-          (make-block-token 'item stop 0 marker styles #f)))))
++                 (if (or (fx= i end) (ascii-space? (string-ref input i))) i (scan (fx+ i 1)))))
++         (styles (list-styles input p stop)))
++    (if (null? styles) none-token
++        (let (marker (if (fx= (fx- stop p) 1) (car styles) (substring input p stop)))
++          (if (and (fx= (fx- stop p) 1) (memv (string-ref input p) '(#\- #\+ #\*))
++                   (fx< (fx+ p 4) end) (char=? (string-ref input (fx+ p 1)) #\space)
++                   (char=? (string-ref input (fx+ p 2)) #\[)
++                   (memv (string-ref input (fx+ p 3)) '(#\space #\x #\X))
++                   (char=? (string-ref input (fx+ p 4)) #\])
++                   (or (fx= (fx+ p 5) end) (ascii-space? (string-ref input (fx+ p 5)))))
++            (make-block-token 'item (fx+ p 5) 0 marker
++                              (case (string-ref input p)
++                                ((#\-) '("-X"))
++                                ((#\+) '("+X"))
++                                (else '("*X")))
++                              (not (char=? (string-ref input (fx+ p 3)) #\space)))
++            (make-block-token 'item stop 0 marker styles #f))))))
+ 
+ (def (fence-token (input : :string)
+                   (p     : :fixnum)
+                   (end   : :fixnum)) => block-token
+   ;; Ordinary lines cannot be fences; do not trim or copy their suffixes.
+-  (if (or (= p end) (not (memv (string-ref input p) '(#\` #\~ #\:)))) (no-token p)
++  (if (or (fx= p end) (not (memv (string-ref input p) '(#\` #\~ #\:)))) none-token
+       (let* ((c (string-ref input p))
+              (stop (character-run input p end c))
+-             (width (- stop p))
+-             (info-start (skip-horizontal input stop end))
+-             (info-end (trim-horizontal input info-start end))
+-             (info (substring input info-start info-end)))
+-        (if (and (>= width 3)
+-                 (all-characters? info
+-                                  (lambda ((ch : :char)) => :boolean
+-                                    (if (char=? c #\:)
+-                                      (and (attribute-key-char? ch) (not (char=? ch #\:)))
+-                                      (not (or (ascii-space? ch) (char=? ch #\`)))))))
+-          (make-block-token (if (char=? c #\:) 'div 'code) stop width info [] #f)
+-          (no-token p)))))
++             (width (fx- stop p)))
++        (if (fx< width 3) none-token
++            (let* ((info-start (skip-horizontal input stop end))
++                   (info-end (trim-horizontal input info-start end)))
++              (if (if (char=? c #\:)
++                    (all-characters? input info-start info-end ch
++                      (and (attribute-key-char? ch) (not (char=? ch #\:))))
++                    (all-characters? input info-start info-end ch
++                      (not (or (ascii-space? ch) (char=? ch #\`)))))
++                (make-block-token (if (char=? c #\:) 'div 'code) stop width
++                                  (if (fx= info-start info-end) ""
++                                      (substring input info-start info-end))
++                                  [] #f)
++                none-token))))))
+ 
+ (def (definition-token (input : :string)
+-       (p     : :fixnum)
+-       (end   : :fixnum)) => block-token
+-  (if (or (= p end) (not (char=? (string-ref input p) #\[))) (no-token p)
+-      (let (close (let scan ((i (+ p 1) : :fixnum)) => :fixnum
+-                    (if (or (= i end) (char=? (string-ref input i) #\])) i (scan (+ i 1)))))
+-        (if (and (< (+ close 1) end) (char=? (string-ref input (+ close 1)) #\:)
+-                 (or (= (+ close 2) end) (ascii-space? (string-ref input (+ close 2)))))
+-          (let* ((note? (and (< (+ p 2) close) (char=? (string-ref input (+ p 1)) #\^)))
+-                 (label (substring input (+ p (if note? 2 1)) close))
+-                 (value-start (skip-horizontal input (+ close 2) end))
++                       (p     : :fixnum)
++                       (end   : :fixnum)) => block-token
++  (if (or (fx= p end) (not (char=? (string-ref input p) #\[))) none-token
++      (let (close (let scan ((i (fx+ p 1) : :fixnum)) => :fixnum
++                    (if (or (fx= i end) (char=? (string-ref input i) #\])) i (scan (fx+ i 1)))))
++        (if (and (fx< (fx+ close 1) end) (char=? (string-ref input (fx+ close 1)) #\:)
++                 (or (fx= (fx+ close 2) end) (ascii-space? (string-ref input (fx+ close 2)))))
++          (let* ((note? (and (fx< (fx+ p 2) close) (char=? (string-ref input (fx+ p 1)) #\^)))
++                 (value-start (skip-horizontal input (fx+ close 2) end))
+                  (value-end (trim-horizontal input value-start end)))
+-            (if (or note? (all-characters? (substring input value-start value-end)
+-                                           (lambda ((c : :char)) => :boolean (not (ascii-space? c)))))
+-              (make-block-token (if note? 'footnote 'reference) value-start 0 label [] #f)
+-              (no-token p)))
+-          (no-token p)))))
++            (if (or note? (all-characters? input value-start value-end c (not (ascii-space? c))))
++              (make-block-token (if note? 'footnote 'reference) value-start 0
++                                (substring input (fx+ p (if note? 2 1)) close) [] #f)
++              none-token))
++          none-token))))
+ 
+ (def (thematic? (input : :string)
+                 (p     : :fixnum)
+@@ -551,9 +575,7 @@
+       ((reference)
+        (let (value-end (trim-horizontal input p end))
+          (and (> (indentation parser) frame.indent) (not blank?)
+-              (all-characters? (substring input p value-end)
+-                               (lambda ((c : :char)) => :boolean
+-                                 (not (ascii-space? c))))
++              (all-characters? input p value-end c (not (ascii-space? c)))
+               (begin
+                 (set! frame.lines (cons (substring input p value-end) frame.lines))
+                 (touch-frames! parser)
+@@ -587,7 +609,7 @@
+          (p parser.position)
+          (end (source-slice-end (:- parser.line source-slice))))
+     (cond
+-     ((= p end) (no-token p))
++     ((= p end) none-token)
+      ((eq? parent.kind 'list) (list-token input p end))
+      ((and (char=? (string-ref input p) #\>)
+            (or (= (+ p 1) end) (ascii-space? (string-ref input (+ p 1)))))
+@@ -595,7 +617,7 @@
+      ((char=? (string-ref input p) #\#)
+       (let (stop (character-run input p end #\#))
+         (if (or (= stop end) (ascii-space? (string-ref input stop)))
+-          (make-block-token 'heading stop (- stop p) "" [] #f) (no-token p))))
++          (make-block-token 'heading stop (- stop p) "" [] #f) none-token)))
+      ((and (char=? (string-ref input p) #\^) (< (+ p 1) end)
+            (ascii-space? (string-ref input (+ p 1)))
+            (pair? parent.children) (markup-table? (car parent.children)))
+@@ -603,12 +625,11 @@
+      ((char=? (string-ref input p) #\[) (definition-token input p end))
+      ((thematic? input p end) (make-block-token 'thematic end 0 "" [] #f))
+      (else
+-      (let ((list (list-token input p end))
+-            (fence (fence-token input p end)))
++      (let (list (list-token input p end))
+         (cond ((eq? (block-token-kind list) 'item) list)
+               ((pair? (table-slices input parser.line p)) (make-block-token 'table p 0 "" [] #f))
+               ((char=? (string-ref input p) #\{) (make-block-token 'attributes p 0 "" [] #f))
+-              (else fence)))))))
++              (else (fence-token input p end))))))))
+ 
+ (def (open-token! (parser : block-parser)
+                   (token  : block-token)) => :boolean
+@@ -722,7 +743,7 @@
+                                              (- (block-parser-depth parser) matched))
+                                    block-frame))
+                        (token (if (or (block-parent? parent) (eq? (block-frame-kind parent) 'list))
+-                                (classify-block parser parent) (no-token (block-parser-position parser)))))
++                                (classify-block parser parent) none-token)))
+                   (if (not (eq? (block-token-kind token) 'none))
+                     (begin
+                       (close-to! parser matched)
+diff --git a/src/std/text/markup/highlight-test.ss b/src/std/text/markup/highlight-test.ss
+new file mode 100644
+index 000000000..6e5c4180c
+--- /dev/null
++++ b/src/std/text/markup/highlight-test.ss
+@@ -0,0 +1,54 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++(import :std/test
++        ./highlight)
++(export highlight-test)
++
++(def (code language inner)
++  (string-append "<pre><code class=\"language-" language "\">" inner "\n</code></pre>\n"))
++
++(def highlight-test
++  (test-suite "syntax highlighting"
++    (test-case "scheme"
++      (check (highlight-code "scheme" "(def (f x) \"s\") ; c\n")
++             => (code "scheme"
++                      (string-append
++                       "<span class=\"hl-paren\">(</span><span class=\"hl-special\">def</span> "
++                       "<span class=\"hl-paren\">(</span><span class=\"hl-def\">f</span> x"
++                       "<span class=\"hl-paren\">)</span> <span class=\"hl-string\">&quot;s&quot;</span>"
++                       "<span class=\"hl-paren\">)</span> <span class=\"hl-comment\">; c</span>")))
++      (check (highlight-code "scheme" "(f key: :std/format #t #\\a 'x)")
++             => (code "scheme"
++                      (string-append
++                       "<span class=\"hl-paren\">(</span>f <span class=\"hl-kw\">key:</span> "
++                       "<span class=\"hl-type\">:std/format</span> <span class=\"hl-const\">#t</span> "
++                       "<span class=\"hl-string\">#\\a</span> <span class=\"hl-quote\">'</span>x"
++                       "<span class=\"hl-paren\">)</span>"))))
++    (test-case "transcripts and blocks without a language"
++      (check (highlight-code #f "> (f 1)\n2")
++             => (code "scheme"
++                      (string-append
++                       "<span class=\"hl-prompt\">&gt; </span><span class=\"hl-paren\">(</span>f "
++                       "<span class=\"hl-number\">1</span><span class=\"hl-paren\">)</span>\n"
++                       "<span class=\"hl-out\">2</span>")))
++      (check (highlight-code #f "plain words") => #f))
++    (test-case "shell"
++      (check (highlight-code "sh" "$ echo 'hi' # c\nhi")
++             => (code "sh"
++                      (string-append
++                       "<span class=\"hl-prompt\">$ </span>echo <span class=\"hl-string\">'hi'</span> "
++                       "<span class=\"hl-comment\"># c</span>\n<span class=\"hl-out\">hi</span>"))))
++    (test-case "the other languages"
++      (check (highlight-code "json" "{\"a\": [1, true]}")
++             => (code "json"
++                      (string-append
++                       "<span class=\"hl-paren\">{</span><span class=\"hl-kw\">&quot;a&quot;</span>: "
++                       "<span class=\"hl-paren\">[</span><span class=\"hl-number\">1</span>, "
++                       "<span class=\"hl-const\">true</span><span class=\"hl-paren\">]</span>"
++                       "<span class=\"hl-paren\">}</span>")))
++      (check (highlight-code "c" "#include <x.h>\nint x; /* c */")
++             => (code "c"
++                      (string-append
++                       "<span class=\"hl-special\">#include &lt;x.h&gt;</span>\n"
++                       "<span class=\"hl-special\">int</span> x; <span class=\"hl-comment\">/* c */</span>")))
++      (check (highlight-code "mermaid" "graph TD") => #f))))
+diff --git a/src/std/text/markup/highlight.md b/src/std/text/markup/highlight.md
+new file mode 100644
+index 000000000..4b610007c
+--- /dev/null
++++ b/src/std/text/markup/highlight.md
+@@ -0,0 +1,81 @@
++# Syntax highlighting
++
++Turn the text of a code block into HTML with its tokens in classes, at build
++time, so that a static page shows highlighted code without JavaScript. The
++Gerbil documentation site highlights its examples with it.
++
++```scheme
++(import :std/text/markup/highlight)
++```
++
++## Exports
++
++| Binding | Description |
++| --- | --- |
++| [`highlight-code`](#highlight-code) | The HTML of a code block in a language, with its tokens in classes. |
++
++## Reference
++
++### Procedures
++
++#### highlight-code
++
++```scheme def
++(def (highlight-code (language : (Maybe :string))
++                     (text     : :string))
++  => (Maybe :string))
++```
++
++The HTML of `text` as a code block in `language`: a
++`<pre><code class="language-…">` element, with a span for each token that has a
++class, or `#f` when the language is not one it knows. A block without a language
++(`#f`) is Scheme when it starts like Scheme, with `(`, `[`, `;` or `> `. A final
++newline of `text` is dropped.
++
++| Language | Names |
++| --- | --- |
++| Scheme | `scheme`, `gerbil`, `lisp`, `elisp`, `scm`, `ss`, `racket`, `clojure` |
++| Shell | `shell`, `sh`, `bash`, `console`, `zsh` |
++| JavaScript and TypeScript | `js`, `javascript`, `mjs`, `ts`, `typescript` |
++| C | `c`, `h`, `cpp`, `c++` |
++| JSON | `json` |
++| Haskell | `haskell`, `hs` |
++
++Scheme gets its comments, strings and characters, numbers, constants such as
++`#t`, keywords (`name:`), types and module paths (`:std/format`), the special
++forms and the defining forms at the head of a list, the name that a `def...`
++form defines, and `=>`. A block with a line that starts with `> ` is a REPL
++transcript: the input after the prompts is Scheme, with the lines that continue
++it with two spaces, and the other lines are results. Shell gets its `$ `
++prompts, comments and strings; in a block with prompts, the lines that are not
++commands, or the continuation of one after a `\`, are output. The other
++languages get their comments, strings, keywords, constants and numbers, with the
++keys of JSON and JavaScript objects and the preprocessor directives of C.
++
++Each class is `hl-` and the kind of the token:
++
++| Class | Token |
++| --- | --- |
++| `hl-comment` | a comment |
++| `hl-string` | a string or a character |
++| `hl-number` | a number |
++| `hl-const` | a constant, such as `#t` or `null` |
++| `hl-kw` | a keyword, or a key of a JSON object |
++| `hl-type` | a type or a module path |
++| `hl-special` | a special form, a language keyword or a directive |
++| `hl-def` | the name that a definition defines |
++| `hl-paren` | a parenthesis, bracket or brace |
++| `hl-quote` | a quote, quasiquote or unquote |
++| `hl-prompt` | a prompt |
++| `hl-out` | output, in a transcript or a shell session |
++
++The colours are the page's: the Gerbil site's are in `doc/highlight.css`.
++
++::: tip Examples:
++```scheme
++> (highlight-code "scheme" "(def x 1)")
++"<pre><code class=\"language-scheme\"><span class=\"hl-paren\">(</span><span class=\"hl-special\">def</span> <span class=\"hl-def\">x</span> <span class=\"hl-number\">1</span><span class=\"hl-paren\">)</span>\n</code></pre>\n"
++> (highlight-code "mermaid" "graph TD")
++#f
++```
++:::
+diff --git a/src/std/text/markup/highlight.ss b/src/std/text/markup/highlight.ss
+new file mode 100644
+index 000000000..6b2733c57
+--- /dev/null
++++ b/src/std/text/markup/highlight.ss
+@@ -0,0 +1,372 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Syntax highlighting of code blocks: (highlight-code language text) gives the HTML of
++;;; the block, <pre><code class="language-…">, with spans of classes hl-* (the docs' own
++;;; are in doc/highlight.css), or #f when it doesn't know the language.
++;;;
++;;; Scheme is Gerbil's: comments, strings, characters, numbers, #t and such, keywords
++;;; (name:), types and module paths (:std/format), the special forms, the names that a
++;;; def defines, and => . An example with prompts ("> ") is a REPL transcript: the input
++;;; is highlighted, and the results are dimmed. Shell gets its prompts ("$ "), comments
++;;; and strings, and dimmed output. JavaScript and TypeScript, C, JSON and Haskell share a
++;;; lexer, with the comments, strings, keywords and constants of each (lexicons).
++;;; Text, and the languages it doesn't know, such as mermaid, stay as they are.
++(export highlight-code)
++
++;;; HTML
++
++(def (escape-into (out : :port) (text : :string)) => :void
++  (string-for-each
++   (lambda (c)
++     (case c
++       ((#\<) (write-string "&lt;" out))
++       ((#\>) (write-string "&gt;" out))
++       ((#\&) (write-string "&amp;" out))
++       ((#\") (write-string "&quot;" out))
++       (else (write-char c out))))
++   text))
++
++(def (span (out : :port) (class : (Maybe :string)) (text : :string)) => :void
++  (if class
++    (begin
++      (write-string "<span class=\"hl-" out)
++      (write-string class out)
++      (write-string "\">" out)
++      (escape-into out text)
++      (write-string "</span>" out))
++    (escape-into out text)))
++
++(def (split-lines (text : :string)) => List
++  (let loop ((start 0) (i 0) (lines []))
++    (cond
++     ((= i (string-length text)) (reverse (cons (substring text start i) lines)))
++     ((char=? (string-ref text i) #\newline)
++      (loop (+ i 1) (+ i 1) (cons (substring text start i) lines)))
++     (else (loop start (+ i 1) lines)))))
++
++;;; Scheme
++
++(def special-forms
++  (let (table (make-hash-table))
++    (for-each (lambda (name) (hash-put! table name #t))
++              '("lambda" "lambda%" "case-lambda" "let" "let*" "letrec" "letrec*" "let-values"
++                "let*-values" "let-syntax" "letrec-syntax" "if" "cond" "case" "when" "unless"
++                "begin" "begin-syntax" "begin-foreign" "begin-annotation" "import" "export"
++                "set!" "and" "or" "quote" "quasiquote" "unquote" "syntax" "quasisyntax"
++                "syntax-rules" "syntax-case" "with-syntax" "match" "match*" "with" "with*"
++                "using" "parameterize" "try" "catch" "finally" "do" "while" "until" "for"
++                "for*" "for/collect" "for/fold" "declare" "cond-expand" "include" "module"
++                "interface" "implement" "delay" "delay-force" "make-promise" "guard"
++                "unwind-protect" "dynamic-wind" "else" "=>" "values" "receive" "assert"
++                "check" "test-suite" "test-case" "spawn" "spawn/name" "<-" "->" "!"))
++    table))
++
++(def (defining? (name : :string)) => :boolean
++  (string-prefix? "def" name))
++
++(def (delimiter? (c : :char)) => :boolean
++  (or (char-whitespace? c) (and (memv c '(#\( #\) #\[ #\] #\{ #\} #\" #\; #\' #\` #\,)) #t)))
++
++(def (number-token? (token : :string)) => :boolean
++  (and (with-catch (lambda (_) #f) (lambda () (string->number token))) #t))
++
++(def (atom-class (token : :string) (head? : :boolean)) => (Maybe :string)
++  (let (n (string-length token))
++    (cond
++     ((member token '("#t" "#f" "#true" "#false" "#!void" "#!eof" "#!default" "#!optional"
++                      "#!rest" "#!key" "#!unbound"))
++      "const")
++     ((number-token? token) "number")
++     ((and (> n 1) (char=? (string-ref token (- n 1)) #\:) (not (char=? (string-ref token 0) #\:)))
++      "kw")
++     ((and (> n 1) (char=? (string-ref token 0) #\:)) "type")
++     ((string=? token "=>") "special")
++     ((and head? (or (hash-get special-forms token) (defining? token))) "special")
++     (else #f))))
++
++;; The end of the token of text that starts at i, for each kind of token.
++(def (end-of-line (text : :string) (i : :fixnum)) => :fixnum
++  (let loop ((i i : :fixnum)) => :fixnum
++    (if (or (fx= i (string-length text)) (char=? (string-ref text i) #\newline)) i (loop (fx+ i 1)))))
++
++(def (end-of-block-comment (text : :string) (i : :fixnum)) => :fixnum
++  (let loop ((i (fx+ i 2) : :fixnum)) => :fixnum
++    (cond
++     ((fx>= (fx+ i 1) (string-length text)) (string-length text))
++     ((and (char=? (string-ref text i) #\|) (char=? (string-ref text (fx+ i 1)) #\#)) (fx+ i 2))
++     (else (loop (fx+ i 1))))))
++
++(def (end-of-string (text : :string) (i : :fixnum)) => :fixnum
++  (let loop ((i (fx+ i 1) : :fixnum)) => :fixnum
++    (cond
++     ((fx>= i (string-length text)) (string-length text))
++     ((char=? (string-ref text i) #\\) (loop (fx+ i 2)))
++     ((char=? (string-ref text i) #\") (fx+ i 1))
++     (else (loop (fx+ i 1))))))
++
++(def (end-of-atom (text : :string) (i : :fixnum)) => :fixnum
++  (let loop ((i i : :fixnum)) => :fixnum
++    (if (or (fx= i (string-length text)) (delimiter? (string-ref text i))) i (loop (fx+ i 1)))))
++
++;; #\x, and #\space or #\x41: a character, then what isn't a delimiter
++(def (end-of-char (text : :string) (i : :fixnum)) => :fixnum
++  (let (n (string-length text))
++    (if (fx>= (fx+ i 2) n) n (end-of-atom text (fx+ i 3)))))
++
++;; Writes the HTML of the Scheme in text.
++(def (scheme-into (out : :port) (text : :string)) => :void
++  (let ((n (string-length text))
++        (head? #f)          ; the next atom is the head of a form
++        (naming #f))        ; after a def: #t for the next atom, 'form when it is (name ...)
++    (let loop ((i 0))
++      (when (< i n)
++        (let* ((c (string-ref text i))
++               (next (and (< (+ i 1) n) (string-ref text (+ i 1)))))
++          (define (emit class end)
++            (span out class (substring text i end))
++            (loop end))
++          (cond
++           ((char-whitespace? c)
++            (let (end (let ws ((j i)) (if (and (< j n) (char-whitespace? (string-ref text j))) (ws (+ j 1)) j)))
++              (write-string (substring text i end) out)
++              (loop end)))
++           ((char=? c #\;) (emit "comment" (end-of-line text i)))
++           ((and (char=? c #\#) (eqv? next #\|)) (emit "comment" (end-of-block-comment text i)))
++           ((and (char=? c #\#) (eqv? next #\;)) (emit "comment" (+ i 2)))
++           ((and (char=? c #\#) (eqv? next #\\)) (set! head? #f) (emit "string" (end-of-char text i)))
++           ((char=? c #\") (set! head? #f) (set! naming #f) (emit "string" (end-of-string text i)))
++           ((memv c '(#\( #\[ #\{))
++            (set! head? #t)
++            (when (eq? naming #t) (set! naming 'form))
++            (emit "paren" (+ i 1)))
++           ((memv c '(#\) #\] #\}))
++            (set! head? #f) (set! naming #f)
++            (emit "paren" (+ i 1)))
++           ((and (char=? c #\,) (eqv? next #\@)) (emit "quote" (+ i 2)))
++           ((memv c '(#\' #\` #\,)) (emit "quote" (+ i 1)))
++           ((and (char=? c #\#) (memv next '(#\( #\[))) (emit "quote" (+ i 1)))
++           (else
++            (let* ((end (max (+ i 1) (end-of-atom text i)))
++                   (token (substring text i end))
++                   (class (cond
++                           (naming (set! naming #f) "def")
++                           (else (atom-class token head?)))))
++              (when (and head? (defining? token)) (set! naming #t))
++              (set! head? #f)
++              (emit class end)))))))))
++
++;; A REPL transcript: the lines that start with "> " are input, with those that continue
++;; them with two spaces; the others are results.
++(def (transcript-into (out : :port) (text : :string)) => :void
++  (let loop ((lines (split-lines text)) (input? #f) (first? #t))
++    (unless (null? lines)
++      (let (line (car lines))
++        (unless first? (newline out))
++        (cond
++         ((string-prefix? "> " line)
++          (span out "prompt" "> ")
++          (scheme-into out (substring line 2 (string-length line)))
++          (loop (cdr lines) #t #f))
++         ((and input? (string-prefix? "  " line))
++          (scheme-into out line)
++          (loop (cdr lines) #t #f))
++         ((string=? line "") (loop (cdr lines) #f #f))
++         (else
++          (span out "out" line)
++          (loop (cdr lines) #f #f)))))))
++
++(def (transcript? (text : :string)) => :boolean
++  (and (find (cut string-prefix? "> " <>) (split-lines text)) #t))
++
++;;; Shell
++
++(def (shell-line-into (out : :port) (line : :string)) => :void
++  (let ((n (string-length line)))
++    (let loop ((i 0) (start 0))
++      (define (flush) (escape-into out (substring line start i)))
++      (cond
++       ((= i n) (flush))
++       ((and (char=? (string-ref line i) #\#)
++             (or (= i 0) (char-whitespace? (string-ref line (- i 1)))))
++        (flush) (span out "comment" (substring line i n)))
++       ((memv (string-ref line i) '(#\" #\'))
++        (let* ((quote (string-ref line i))
++               (end (let find-end ((j (+ i 1)))
++                      (cond ((>= j n) n)
++                            ((char=? (string-ref line j) quote) (+ j 1))
++                            (else (find-end (+ j 1)))))))
++          (flush) (span out "string" (substring line i end))
++          (loop end end)))
++       (else (loop (+ i 1) start))))))
++
++(def (shell-into (out : :port) (text : :string)) => :void
++  (let* ((lines (split-lines text))
++         (prompts? (find (cut string-prefix? "$ " <>) lines)))
++    (let loop ((lines lines) (first? #t) (continued? #f))
++      (unless (null? lines)
++        (let (line (car lines))
++          (unless first? (newline out))
++          (cond
++           ((string-prefix? "$ " line)
++            (span out "prompt" "$ ")
++            (shell-line-into out (substring line 2 (string-length line))))
++           ((or (not prompts?) continued?) (shell-line-into out line))
++           (else (span out "out" line)))
++          (loop (cdr lines) #f
++                (and (> (string-length line) 0)
++                     (char=? (string-ref line (- (string-length line) 1)) #\\))))))))
++
++;;; Other languages: one lexer, with the comments, strings, keywords and constants of each
++
++(defstruct lexicon
++  ((line-comments : List)         ; the starts of a comment to the end of the line
++   (block-comment : (Maybe :pair)) ; (open . close), or #f
++   (quotes : List)                ; the characters that quote strings
++   (keywords : HashTable)         ; word -> #t
++   (constants : HashTable)        ; word -> #t
++   (keys? : :boolean)             ; a string before a colon is a key, as in JSON
++   (preprocessor? : :boolean)     ; a line that starts with # is a directive, as in C
++   (word-chars : List))           ; the characters of words besides letters, digits and _
++  final: #t)
++
++(def (word-table (words : List)) => HashTable
++  (let (table (make-hash-table))
++    (for-each (lambda (word) (hash-put! table word #t)) words)
++    table))
++
++(def javascript
++  (make-lexicon '("//") '("/*" . "*/") '(#\" #\' #\`)
++                (word-table '("async" "await" "break" "case" "catch" "class" "const" "continue"
++                              "debugger" "default" "delete" "do" "else" "export" "extends"
++                              "finally" "for" "from" "function" "get" "if" "import" "in"
++                              "instanceof" "let" "new" "of" "return" "set" "static" "super"
++                              "switch" "this" "throw" "try" "typeof" "var" "void" "while"
++                              "with" "yield" "interface" "type" "enum" "implements"))
++                (word-table '("true" "false" "null" "undefined" "NaN" "Infinity"))
++                #t #f '(#\$)))
++
++(def c-language
++  (make-lexicon '("//") '("/*" . "*/") '(#\" #\')
++                (word-table '("auto" "break" "case" "char" "const" "continue" "default" "do"
++                              "double" "else" "enum" "extern" "float" "for" "goto" "if"
++                              "inline" "int" "long" "register" "restrict" "return" "short"
++                              "signed" "sizeof" "static" "struct" "switch" "typedef" "union"
++                              "unsigned" "void" "volatile" "while" "bool" "size_t"))
++                (word-table '("NULL" "true" "false"))
++                #f #t '()))
++
++(def json
++  (make-lexicon '() #f '(#\") (word-table '()) (word-table '("true" "false" "null"))
++                #t #f '()))
++
++(def haskell
++  (make-lexicon '("--") '("{-" . "-}") '(#\")
++                (word-table '("as" "case" "class" "data" "default" "deriving" "do" "else"
++                              "forall" "hiding" "if" "import" "in" "infix" "infixl" "infixr"
++                              "instance" "let" "module" "newtype" "of" "qualified" "then"
++                              "type" "where"))
++                (word-table '("True" "False" "Nothing" "Just" "Left" "Right"))
++                #f #f '(#\')))
++
++(def lexicons
++  [["js" . javascript] ["javascript" . javascript] ["mjs" . javascript]
++   ["ts" . javascript] ["typescript" . javascript]
++   ["c" . c-language] ["h" . c-language] ["cpp" . c-language] ["c++" . c-language]
++   ["json" . json]
++   ["haskell" . haskell] ["hs" . haskell]])
++
++(def (lexicon-into (out : :port) (text : :string) (lex : lexicon)) => :void
++  (let ((n (string-length text)))
++    (def (at? piece i)
++      (let (k (string-length piece))
++        (and (<= (+ i k) n) (string=? (substring text i (+ i k)) piece))))
++    (def (word-char? c)
++      (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_) (memv c (lexicon-word-chars lex))))
++    (def (end-of-word i)
++      (if (and (< i n) (word-char? (string-ref text i))) (end-of-word (+ i 1)) i))
++    ;; a string ends at its quote, or at the end of the line, but for `
++    (def (end-of-quoted i quote)
++      (let loop ((j (+ i 1)))
++        (cond
++         ((>= j n) n)
++         ((char=? (string-ref text j) #\\) (loop (+ j 2)))
++         ((char=? (string-ref text j) quote) (+ j 1))
++         ((and (char=? (string-ref text j) #\newline) (not (char=? quote #\`))) j)
++         (else (loop (+ j 1))))))
++    (def (key? end)
++      (let loop ((j end))
++        (cond
++         ((>= j n) #f)
++         ((memv (string-ref text j) '(#\space #\tab)) (loop (+ j 1)))
++         (else (char=? (string-ref text j) #\:)))))
++    (let loop ((i 0) (line-start? #t))
++      (when (< i n)
++        (let (c (string-ref text i))
++          (def (emit class end)
++            (span out class (substring text i end))
++            (loop end #f))
++          (cond
++           ((char=? c #\newline) (write-char c out) (loop (+ i 1) #t))
++           ((char-whitespace? c) (write-char c out) (loop (+ i 1) line-start?))
++           ((find (cut at? <> i) (lexicon-line-comments lex)) (emit "comment" (end-of-line text i)))
++           ((and (lexicon-block-comment lex) (at? (car (lexicon-block-comment lex)) i))
++            (let* ((open (car (lexicon-block-comment lex)))
++                   (close (cdr (lexicon-block-comment lex)))
++                   (end (let find-close ((j (+ i (string-length open))))
++                          (cond ((>= j n) n)
++                                ((at? close j) (+ j (string-length close)))
++                                (else (find-close (+ j 1)))))))
++              (emit "comment" end)))
++           ((and line-start? (char=? c #\#) (lexicon-preprocessor? lex))
++            (emit "special" (end-of-line text i)))
++           ((memv c (lexicon-quotes lex))
++            (let (end (end-of-quoted i c))
++              (emit (if (and (lexicon-keys? lex) (key? end)) "kw" "string") end)))
++           ((char-numeric? c) (emit "number" (max (+ i 1) (end-of-word i))))
++           ((word-char? c)
++            (let* ((end (end-of-word i))
++                   (word (substring text i end)))
++              (emit (cond
++                     ((hash-get (lexicon-keywords lex) word) "special")
++                     ((hash-get (lexicon-constants lex) word) "const")
++                     (else #f))
++                    end)))
++           ((memv c '(#\( #\) #\[ #\] #\{ #\})) (emit "paren" (+ i 1)))
++           (else (emit #f (+ i 1)))))))))
++
++;;; Blocks
++
++(def scheme-languages '("scheme" "gerbil" "lisp" "elisp" "scm" "ss" "racket" "clojure"))
++(def shell-languages '("shell" "sh" "bash" "console" "zsh"))
++
++;; A block without a language is Scheme when it starts like Scheme.
++(def (looks-like-scheme? (text : :string)) => :boolean
++  (let loop ((i 0))
++    (cond
++     ((= i (string-length text)) #f)
++     ((char-whitespace? (string-ref text i)) (loop (+ i 1)))
++     (else (or (and (memv (string-ref text i) '(#\( #\; #\[)) #t)
++               (string-prefix? "> " (substring text i (string-length text))))))))
++
++(def (highlight-code (language : (Maybe :string)) (text : :string)) => (Maybe :string)
++  (let* ((text (if (and (> (string-length text) 0)
++                        (char=? (string-ref text (- (string-length text) 1)) #\newline))
++                 (substring text 0 (- (string-length text) 1))
++                 text))
++         (kind (cond
++                ((and language (member language scheme-languages)) 'scheme)
++                ((and language (member language shell-languages)) 'shell)
++                ((and language (assoc language lexicons)) 'lexicon)
++                ((and (not language) (looks-like-scheme? text)) 'scheme)
++                (else #f))))
++    (and kind
++         (call-with-output-string
++           (lambda (out)
++             (write-string "<pre><code class=\"language-" out)
++             (escape-into out (or language "scheme"))
++             (write-string "\">" out)
++             (case kind
++               ((scheme) (if (transcript? text) (transcript-into out text) (scheme-into out text)))
++               ((shell) (shell-into out text))
++               ((lexicon) (lexicon-into out text (cdr (assoc language lexicons)))))
++             (write-string "\n</code></pre>\n" out))))))
+diff --git a/src/std/text/markup/md-test.ss b/src/std/text/markup/md-test.ss
+index 9e0d5b30c..aa6295af2 100644
+--- a/src/std/text/markup/md-test.ss
++++ b/src/std/text/markup/md-test.ss
+@@ -4,6 +4,7 @@
+         (only-in :std/string/misc string-concatenate)
+         (only-in ./base/ast markup-document? markup-paragraph?)
+         (only-in ./djot djot-document?)
++        (only-in ./base/document document-headings rewrite-destinations!)
+         ./md)
+ (export md-test)
+ 
+@@ -148,6 +149,18 @@
+              => 200039)
+       (check (string-length (html (apply string-append (make-list 5000 "(http://")) dialect: gfm))
+              => 40008))
++    (test-case "front matter, headings and destinations"
++      (let (doc (string->md "---\ntitle: 'A page'\nnote:  plain \n---\n# Intro\n\nSee [b](b.md), ![i](i.png) and [c].\n\n### Use {#use}\n\nText.[^n]\n\n[c]: c.md\n[^n]: [d](d.md)\n"))
++        (check (md-front-matter-ref doc "title") => "A page")
++        (check (md-front-matter-ref doc "note") => "plain")
++        (check (md-front-matter-ref doc "author") => #f)
++        (check (md-front-matter-ref (string->md "# T\n") "title") => #f)
++        (check (document-headings doc) => '((1 "intro" "Intro") (3 "use" "Use")))
++        (check (document-headings (string->md "# A\n\n## B\n" dialect: commonmark))
++               => '((1 #f "A") (2 #f "B")))
++        (rewrite-destinations! doc (cut string-append "/" <>))
++        (check (md->html doc)
++               => "<section id=\"intro\">\n<h1>Intro</h1>\n<p>See <a href=\"/b.md\">b</a>, <img alt=\"i\" src=\"/i.png\"> and <a href=\"/c.md\">c</a>.</p>\n<section id=\"use\">\n<h3>Use</h3>\n<p>Text.<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n</section>\n</section>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"/d.md\">d</a><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n")))
+     (test-case "extensions"
+       (check (html "see https://cons.io. and www.cons.io" dialect: gfm)
+              => "<p>see <a href=\"https://cons.io\">https://cons.io</a>. and <a href=\"http://www.cons.io\">www.cons.io</a></p>\n")
+diff --git a/src/std/text/markup/md.md b/src/std/text/markup/md.md
+index 78c8570c4..1328f4ed1 100644
+--- a/src/std/text/markup/md.md
++++ b/src/std/text/markup/md.md
+@@ -8,7 +8,8 @@ protocol](base.md) with Djot and Texinfo.
+ 
+ The Gerbil documentation site uses the `gerbil-docs` dialect. It builds
+ navigation from the headings and renders the page from the same document, so
+-links and headings agree on their identifiers.
++links and headings agree on their identifiers. Its reference pages document
++bindings in [signature blocks](md/defs.md).
+ 
+ ```scheme
+ (import :std/text/markup/md)
+@@ -31,6 +32,7 @@ links and headings agree on their identifiers.
+ | [`commonmark`, `gerbil-docs`, `gfm`, `markdown-extra`, `obsidian`, `pandoc`, `vuepress`](base.md#markdown-and-its-dialects) | Choose a preset. |
+ | [`md->html`](#md-html) | Render a document to a string. |
+ | [`md->html-fragment`](#md-html-fragment) | Return the HTML fragment as a list. |
++| [`md-front-matter-ref`](#md-front-matter-ref) | Look up a key in the front matter of a document. |
+ | [`new-md-dialect`](#new-md-dialect) | Derive a dialect from a preset. |
+ | [`read-md`](#read-md) | Read and parse UTF-8 input. |
+ | [`string->md`](#string-md) | Parse Markdown text. |
+@@ -103,6 +105,26 @@ list the concrete classes and re-export the common node API.
+ `md->html-fragment` returns the fragment produced
+ by the [markup renderer](base.md#the-renderer) before serialization.
+ 
++#### md-front-matter-ref
++
++```scheme def
++(def (md-front-matter-ref (document : md-document)
++                          (key      : :string))
++  => (Maybe :string))
++```
++
++The value of `key` in the front matter of `document`, from the first line that
++starts with `key` and a colon: the rest of the line, without the spaces around
++it, and without the quotes around it if it is quoted; or `#f` when there is no
++such line. It reads one line, not YAML: a value on more lines is not read.
++
++::: tip Examples:
++```scheme
++> (md-front-matter-ref (string->md "---\ntitle: \"A page\"\n---\n# Intro\n") "title")
++"A page"
++```
++:::
++
+ #### new-md-dialect
+ 
+ ```scheme def
+diff --git a/src/std/text/markup/md.ss b/src/std/text/markup/md.ss
+index 105b4b566..2fe2132e6 100644
+--- a/src/std/text/markup/md.ss
++++ b/src/std/text/markup/md.ss
+@@ -15,7 +15,8 @@
+         string->md
+         read-md
+         md->html
+-        md->html-fragment)
++        md->html-fragment
++        md-front-matter-ref)
+ 
+ ;;; The id of a heading as GitHub makes them, so that links such as [try](#try) work:
+ ;;; in lower case, without punctuation but - and _, and with each space a -.
+@@ -83,3 +84,23 @@
+ 
+ (def (md->html-fragment (document : md-document)) => List
+   (markup->html-fragment document))
++
++;;; The value of key in the front matter of a document, from the first of its lines that
++;;; starts with key and a colon: the rest of the line, without the spaces around it and
++;;; the quotes around that; or #f. It reads only such lines, not the rest of YAML.
++(def (md-front-matter-ref (document : md-document) (key : :string)) => (Maybe :string)
++  (let ((yaml document.front-matter) (prefix (string-append key ":")))
++    (and yaml
++         (let loop ((lines (string-split yaml #\newline))) => (Maybe :string)
++           (cond
++            ((null? lines) #f)
++            ((string-prefix? prefix (car lines))
++             (let* ((line (:- (car lines) :string))
++                    (value (string-trim-spaces (substring line (string-length prefix) (string-length line))))
++                    (n (string-length value)))
++               (if (and (fx>= n 2)
++                        (memv (string-ref value 0) '(#\" #\'))
++                        (char=? (string-ref value 0) (string-ref value (fx- n 1))))
++                 (substring value 1 (fx- n 1))
++                 value)))
++            (else (loop (cdr lines))))))))
+diff --git a/src/std/text/markup/md/defs-test.ss b/src/std/text/markup/md/defs-test.ss
+new file mode 100644
+index 000000000..161aa476e
+--- /dev/null
++++ b/src/std/text/markup/md/defs-test.ss
+@@ -0,0 +1,65 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++(import :std/test
++        ./defs)
++(export defs-test)
++
++(def page #<<END
++# The format module
++
++## format
++
++```scheme def
++(def (format (fmt : :string) . args)
++  => :string)
++printf
++```
++
++```scheme
++> (format "%a" 1)
++"1"
++```
++
++### defrule
++
++````scheme def
++(defrule (name pattern) body)
++````
++
++~~~ js
++(def (not-scheme))
++~~~
++END
++)
++
++(def defs-test
++  (test-suite "signature blocks"
++    (test-case "lines and fences"
++      (check (md-fence "```scheme def") => [#\` 3 "scheme def"])
++      (check (md-fence "  ~~~~ js ") => [#\~ 4 "js"])
++      (check (md-fence "``") => #f)
++      (check (md-line-kinds ["# T" "````md" "```" "````" "####### no" "text"])
++             => '((heading . 1) (open . "md") text close text text))
++      (check (md-scheme-info? "scheme def") => #t)
++      (check (md-scheme-info? "gerbil") => #f)
++      (check (md-def-info? "scheme  def") => #t)
++      (check (md-def-info? "scheme") => #f)
++      (check (md-heading-topic "### point-x (accessor)" 3) => "point-x"))
++    (test-case "the names of a block"
++      (check (md-signature-names "(def {T} (f (x : T)))\n(defstruct point (x y))\nbare-name\n" "f")
++             => ["f" "point" "bare-name"])
++      (check (md-signature-names "(def {T}\n  (id (x : T)) => T)\n" "id") => ["id"])
++      (check (md-signature-names "(defrule (name pattern) body)\n" "defrule") => ["defrule"])
++      (check (md-signature-names "(import :std/format)\n(f x)\n(f y)\n" "f") => ["f"])
++      (check (md-signature-names "> (f 1)\n2\n" "f") => []))
++    (test-case "the blocks of a page"
++      (check (md-signature-blocks page)
++             => [["(defrule (name pattern) body)\n" "defrule"]
++                 ["(def (format (fmt : :string) . args)\n  => :string)\nprintf\n" "format" "printf"]]))
++    (test-case "definitions in a module"
++      (let (lines ["(import :std/format)" "(def (format-x) 1)" "(defrules format ()"
++                   "(def {T} (f (x : T)) x)" "  (def g 2)"])
++        (check (scheme-definition-line lines "format") => 3)
++        (check (scheme-definition-line lines "f") => 4)
++        (check (scheme-definition-line lines "g") => 5)
++        (check (scheme-definition-line lines "h") => #f)))))
+diff --git a/src/std/text/markup/md/defs.md b/src/std/text/markup/md/defs.md
+new file mode 100644
+index 000000000..ac8ff57a8
+--- /dev/null
++++ b/src/std/text/markup/md/defs.md
+@@ -0,0 +1,149 @@
++# Signature blocks
++
++Find the signatures that a Markdown page documents, as the reference pages of
++Gerbil write them, and the lines of a module that define those names. A block
++whose fence says `scheme` and `def`, ```` ```scheme def ````, has the signatures
++of the section that it is in.
++
++The names that a block documents are the heads of its forms: the name that a
++definition form such as `def`, `defstruct` or `defrule` defines, the head of
++any other form, and a line that is only a name. A Markdown parser keeps only
++the language of a fence, so these read the lines of the page.
++
++The Gerbil documentation site links each signature block to its definitions
++with these, and the index of `@doc` (`:std/interactive`) finds the sections
++that document a name.
++
++```scheme
++(import :std/text/markup/md/defs)
++```
++
++## Exports
++
++| Binding | Description |
++| --- | --- |
++| [`md-def-info?`](#md-def-info) | Whether the info of a fence is that of a signature block. |
++| [`md-fence`](#md-fence) | The fence of a line. |
++| [`md-heading-topic`](#md-heading-topic) | The first word of a heading. |
++| [`md-line-kinds`](#md-line-kinds) | Each line of a page as a heading, a fence or text. |
++| [`md-scheme-info?`](#md-scheme-info) | Whether the info of a fence is that of a block of Scheme. |
++| [`md-signature-blocks`](#md-signature-blocks) | The signature blocks of a page and their names. |
++| [`md-signature-names`](#md-signature-names) | The names that a signature block documents. |
++| [`scheme-definition-line`](#scheme-definition-line) | The line of a module that defines a name. |
++
++See also [Markdown](../md.md).
++
++## Reference
++
++### Procedures
++
++#### md-def-info?
++
++```scheme def
++(def (md-def-info? (info : :string))
++  => :boolean)
++```
++
++Whether `info`, the info of a fence, is that of a signature block: one of its
++words is `def`.
++
++#### md-fence
++
++```scheme def
++(def (md-fence (line : :string))
++  => (Maybe List))
++```
++
++The fence of `line`, as the list of its character (`` ` `` or `~`), the number
++of them, and its info without the spaces around it; `#f` when it is not a fence.
++
++#### md-heading-topic
++
++```scheme def
++(def (md-heading-topic (line   : :string)
++                       (level  : :fixnum))
++  => :string)
++```
++
++The topic of `line`, a heading of `level`: its first word, up to a space or a
++parenthesis. A section about a binding has its name there.
++
++#### md-line-kinds
++
++```scheme def
++(def (md-line-kinds (lines : List))
++  => List)
++```
++
++The kind of each of `lines`: `(heading . level)`, `(open . info)` for the fence
++that opens a block, `close` for the one that closes it, or `text`, which the
++lines in a block are too.
++
++#### md-scheme-info?
++
++```scheme def
++(def (md-scheme-info? (info : :string))
++  => :boolean)
++```
++
++Whether `info`, the info of a fence, is that of a block of Scheme: its first
++word is `scheme`.
++
++#### md-signature-blocks
++
++```scheme def
++(def (md-signature-blocks (page : :string))
++  => List)
++```
++
++The signature blocks of `page`, the Markdown text of a page, from the last to
++the first, each as `(text . names)`: the text of the block, each line ending
++with a newline, as a Markdown parser gives the text of a code block, and the
++names that it documents (`md-signature-names`), with the topic of the heading
++above it.
++
++::: tip Examples:
++```scheme
++> (md-signature-blocks "## format\n\n```scheme def\n(def (format fmt . args))\nprintf\n```\n")
++(("(def (format fmt . args))\nprintf\n" "format" "printf"))
++```
++:::
++
++#### md-signature-names
++
++```scheme def
++(def (md-signature-names (text  : :string)
++                         (topic : :string))
++  => List)
++```
++
++The names that the signature block `text` documents, in their order and each
++once: of each line that starts with a form, its head, or the name that a
++definition form defines; and the lines that are a bare name. A form whose head
++is `topic`, the topic of the heading of the section, is the definer itself, so
++its head is the name. A block of examples, whose text starts with `>`, has none.
++
++::: tip Examples:
++```scheme
++> (md-signature-names "(def {T} (f (x : T)))\n(defstruct point (x y))\nbare-name\n" "f")
++("f" "point" "bare-name")
++```
++:::
++
++#### scheme-definition-line
++
++```scheme def
++(def (scheme-definition-line (lines : List)
++                             (name  : :string))
++  => (Maybe :fixnum))
++```
++
++The number, from 1, of the first of `lines`, the lines of the source of a
++module, where a definition form defines `name`, or `#f`.
++
++::: tip Examples:
++```scheme
++> (scheme-definition-line ["(import :std/format)" "" "(def (greet name)" "  name)"] "greet")
++3
++```
++:::
+diff --git a/src/std/text/markup/md/defs.ss b/src/std/text/markup/md/defs.ss
+new file mode 100644
+index 000000000..bc7246b8b
+--- /dev/null
++++ b/src/std/text/markup/md/defs.ss
+@@ -0,0 +1,180 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; The signature blocks of Markdown pages that document Scheme, as the Gerbil docs write
++;;; them: a block whose fence says scheme and def (```scheme def) has the signatures of
++;;; its section, and the names that it documents are the heads of its forms. This reads
++;;; the lines of the page, as the parser keeps only the language of a fence.
++(import (only-in :std/text/rx compile-rx rx-match?)
++        (only-in :std/string/misc string-trim))
++(export md-line-kinds
++        md-fence
++        md-scheme-info?
++        md-def-info?
++        md-heading-topic
++        md-signature-names
++        md-signature-blocks
++        scheme-definition-line)
++
++;;; The fence of a line, as (character count info), or #f.
++(def (md-fence (line : :string)) => (Maybe List)
++  (let* ((text (string-trim line))
++         (n (string-length text)))
++    (and (fx>= n 3)
++         (let (c (string-ref text 0))
++           (and (memv c '(#\` #\~))
++                (let loop ((i 0 : :fixnum)) => (Maybe List)
++                  (if (and (fx< i n) (char=? (string-ref text i) c))
++                    (loop (fx+ i 1))
++                    (and (fx>= i 3) [c i (string-trim (substring text i n))]))))))))
++
++;;; The level of the heading of a line, or #f.
++(def (heading-level (line : :string)) => (Maybe :fixnum)
++  (let ((n (string-length line)))
++    (let loop ((i 0 : :fixnum)) => (Maybe :fixnum)
++      (cond
++       ((and (fx< i n) (char=? (string-ref line i) #\#)) (loop (fx+ i 1)))
++       ((and (fx>= i 1) (fx<= i 6) (fx< i n) (char=? (string-ref line i) #\space)) i)
++       (else #f)))))
++
++;;; Each line with its kind: (heading . level), (open . info), close, or text.
++(def (md-line-kinds (lines : List)) => List
++  (let loop ((lines lines) (open #f) (result []))
++    (if (null? lines)
++      (reverse result)
++      (let* ((line (car lines)) (f (md-fence line)))
++        (cond
++         (open
++          (if (and f (char=? (car f) (car open)) (fx>= (cadr f) (cadr open)) (string-empty? (caddr f)))
++            (loop (cdr lines) #f (cons 'close result))
++            (loop (cdr lines) open (cons 'text result))))
++         (f (loop (cdr lines) f (cons (cons 'open (caddr f)) result)))
++         ((heading-level line) => (lambda (level) (loop (cdr lines) #f (cons (cons 'heading level) result))))
++         (else (loop (cdr lines) #f (cons 'text result))))))))
++
++(def (info-words (info : :string)) => List
++  (filter (lambda (w) (not (string-empty? w))) (string-split info #\space)))
++
++;;; The info of a fence is that of a block of Scheme: its first word is scheme.
++(def (md-scheme-info? (info : :string)) => :boolean
++  (let (w (info-words info)) (and (pair? w) (string=? (car w) "scheme"))))
++
++;;; The info of a fence is that of a signature block: one of its words is def.
++(def (md-def-info? (info : :string)) => :boolean
++  (and (member "def" (info-words info)) #t))
++
++;;; The forms whose second token is the name that they define.
++(def definers '("def" "def*" "definline" "define" "defclass" "defstruct" "defrule" "defrules" "defsyntax" "defsyntax-case"
++                "defmethod" "definterface" "interface" "deftemplate" "definstance" "deftype" "deferror-class"
++                "defconst" "defalias" "defsyntax-call" "defparameter" "defvalues"
++                "def-C" "def-C-lambda" "def-C-struct" "def-C-union"))
++
++;;; The text after the type parameters, such as {K V}, if it starts with them.
++(def (skip-parameters (text : :string)) => :string
++  (let (end (and (string-prefix? "{" text) (string-index text #\})))
++    (if end
++      (string-trim (substring text (fx+ end 1) (string-length text)))
++      text)))
++
++(def (token (text : :string) (start : :fixnum)) => :string
++  (let loop ((i start : :fixnum)) => :string
++    (if (and (fx< i (string-length text))
++             (not (memv (string-ref text i) '(#\space #\tab #\( #\) #\[ #\]))))
++      (loop (fx+ i 1))
++      (substring text start i))))
++
++;;; The topic of a heading line of a level: its first word, such as the name it documents.
++(def (md-heading-topic (line : :string) (level : :fixnum)) => :string
++  (token line (fx+ level 1)))
++
++(def (line-name (line : :string) (topic : :string)) => (Maybe :string)
++  (let (n (string-length line))
++    (cond
++     ((fx= n 0) #f)
++     ((char=? (string-ref line 0) #\()
++      (let (head (token line 1))
++        ;; In a section about the defining macro itself, the next token
++        ;; is a pattern variable, not a binding introduced by the library.
++        (if (and (member head definers) (not (string=? head topic)))
++          (let* ((rest (skip-parameters (string-trim (substring line (fx+ 1 (string-length head)) n))))
++                 (rest (if (string-prefix? "(" rest) (substring rest 1 (string-length rest)) rest))
++                 (name (token rest 0)))
++            (and (not (string-empty? name)) name))
++          (and (not (string-empty? head)) (not (member head '("import" "export"))) head))))
++     ((and (not (memv (string-ref line 0) '(#\space #\tab #\; #\>)))
++           (not (string-index line #\space)))
++      line)
++     (else #f))))
++
++;;; The names that a signature block documents, under a heading whose topic is topic: of
++;;; each line that starts with a form, its head, or the name that a definition form
++;;; defines; and lines that are a bare name. A block of examples, whose lines start with
++;;; >, has none.
++(def (md-signature-names (text : :string) (topic : :string)) => List
++  (let (lines (string-split text #\newline))
++    (if (string-prefix? ">" (string-trim text))
++      []
++      (let loop ((lines lines) (names []))
++        (if (null? lines)
++          (reverse names)
++          (let (line (car lines))
++            ;; A declaration can put the procedure head on the line after {T ...}.
++            (if (and (string-prefix? "(def" line)
++                     (string-suffix? "}" line)
++                     (pair? (cdr lines))
++                     (or (string-prefix? " " (cadr lines))
++                         (string-prefix? "\t" (cadr lines))))
++              (loop (cons (string-append line " " (string-trim (cadr lines))) (cddr lines)) names)
++              (let (name (line-name line topic))
++                (loop (cdr lines)
++                      (if (and name (not (member name names))) (cons name names) names))))))))))
++
++;;; The signature blocks of the Markdown text of a page, as (text . names): the text of
++;;; each block, a line ending with a newline, as a parser gives it, and the names that it
++;;; documents. Those of the last block come first.
++(def (md-signature-blocks (page : :string)) => List
++  (let* ((lines (string-split page #\newline))
++         (kinds (md-line-kinds lines)))
++    (let loop ((lines lines) (kinds kinds) (topic "") (block #f) (result []))
++      (if (null? lines)
++        result
++        (let ((line (car lines)) (kind (car kinds)))
++          (cond
++           ((and (pair? kind) (eq? (car kind) 'heading))
++            (loop (cdr lines) (cdr kinds) (md-heading-topic line (cdr kind)) #f result))
++           ((and (pair? kind) (eq? (car kind) 'open))
++            (loop (cdr lines) (cdr kinds) topic
++                  (and (md-scheme-info? (cdr kind)) (md-def-info? (cdr kind)) [])
++                  result))
++           ((eq? kind 'close)
++            (loop (cdr lines) (cdr kinds) topic #f
++                  (if block
++                    (let (text (apply string-append
++                                 (map (cut string-append <> "\n") (reverse block))))
++                      (cons (cons text (md-signature-names text topic)) result))
++                    result)))
++           (block (loop (cdr lines) (cdr kinds) topic (cons line block) result))
++           (else (loop (cdr lines) (cdr kinds) topic #f result))))))))
++
++;;; text matched literally in an rx pattern: each ASCII punctuation character escaped
++(def (rx-quote (text : :string)) => :string
++  (call-with-output-string
++    (lambda (port)
++      (string-for-each
++       (lambda (c)
++         (when (and (char<? c #\x80) (not (char-alphabetic? c)) (not (char-numeric? c)))
++           (write-char #\\ port))
++         (write-char c port))
++       text))))
++
++;;; The number of the line, from 1, of the form that defines name in the lines of the
++;;; source of a module, or #f.
++(def (scheme-definition-line (lines : List) (name : :string)) => (Maybe :fixnum)
++  (let (rx (compile-rx
++            (string-append "^\\s*\\((?:" (string-join (map rx-quote definers) "|")
++                           ")\\s+(?:\\{[^}]*\\}\\s*)?[(\\[]?" (rx-quote name)
++                           "(?:[\\s)\\]]|$)")))
++    (let loop ((lines lines) (n 1 : :fixnum)) => (Maybe :fixnum)
++      (cond
++       ((null? lines) #f)
++       ((rx-match? rx (car lines)) n)
++       (else (loop (cdr lines) (fx+ n 1)))))))
 diff --git a/src/std/text/markup/sink.ss b/src/std/text/markup/sink.ss
 index 958821fa8..f32db1bd0 100644
 --- a/src/std/text/markup/sink.ss
