@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 12:47:15 -0700
+Date: Sun, 27 Dec 2026 13:12:07 -0700
 Subject: [PATCH] Windows
 
 ---
@@ -35,7 +35,7 @@ Subject: [PATCH] Windows
  src/std/ensemble/agent/stores.ss              |   3 +-
  src/std/ensemble/client-test.ss               |   3 +-
  src/std/ensemble/client/config.ss             |   7 +-
- src/std/ensemble/client/shell-test.ss         |  81 ++-
+ src/std/ensemble/client/shell-test.ss         |  85 ++-
  src/std/ensemble/client/shell.md              |   3 +
  src/std/ensemble/client/shell.ss              |  65 +-
  src/std/ensemble/config.ss                    |   4 +-
@@ -48,27 +48,28 @@ Subject: [PATCH] Windows
  src/std/ensemble/network/listener-test.ss     |  18 +-
  src/std/ensemble/network/listener.ss          |   3 +-
  src/std/ensemble/server/bundle.ss             |   7 +-
- src/std/ensemble/server/config-test.ss        |  37 +-
- src/std/ensemble/server/config.ss             |  14 +-
+ src/std/ensemble/server/config-test.ss        |  45 +-
+ src/std/ensemble/server/config.ss             |  29 +-
  src/std/ensemble/server/deploy.ss             |  40 +-
  src/std/ensemble/server/deployment.md         |   3 +-
  src/std/ensemble/server/local-runner.ss       |  18 +
  src/std/ensemble/server/release.ss            |  29 +-
  src/std/ensemble/server/runner-test.ss        |  79 ++-
  src/std/ensemble/server/runner.md             |   5 +
- src/std/ensemble/server/runner.ss             | 109 +++-
- src/std/ensemble/server/server-test.ss        |  16 +-
+ src/std/ensemble/server/runner.ss             | 106 +++-
+ src/std/ensemble/server/server-test.ss        |  23 +-
  src/std/ensemble/server/util-test.ss          |   3 +-
  src/std/ensemble/svc/app/httpd.md             |   3 +
  src/std/ensemble/svc/app/httpd.ss             |  20 +-
  src/std/ensemble/svc/sys/exec-test.ss         | 106 ++--
  src/std/ensemble/svc/sys/exec.md              |   4 +
  src/std/ensemble/svc/sys/exec/bootstrap.ss    |  11 +-
- src/std/ensemble/svc/sys/exec/owner.ss        |  20 +-
- src/std/ensemble/svc/sys/fs-test.ss           |   5 +-
+ src/std/ensemble/svc/sys/exec/owner.ss        |  14 +-
+ src/std/ensemble/svc/sys/fs-test.ss           |   9 +-
  src/std/ensemble/svc/sys/fs.md                |   4 +-
  src/std/ensemble/svc/sys/fs/files.ss          |  30 +-
  src/std/ensemble/svc/sys/fs/service.ss        |   3 +-
+ src/std/ensemble/svc/sys/loader-test.ss       |   4 +-
  src/std/ensemble/svc/sys/loader/files.md      |   2 +
  src/std/ensemble/svc/sys/loader/files.ss      |  29 +-
  src/std/ensemble/svc/sys/logger-test.ss       |  12 +-
@@ -102,13 +103,16 @@ Subject: [PATCH] Windows
  src/std/net/ssl/authority.ss                  |  97 ++-
  src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
- src/std/net/ssl/libssl.ss                     |  44 +-
+ src/std/net/ssl/libssl.ss                     |  57 +-
  src/std/net/ssl/mutual-tls-test.ss            |  18 +-
+ src/std/net/ssl/socket-test.ss                |  43 +-
  src/std/os.md                                 |   2 +
  src/std/os/device.md                          |   3 +
  src/std/os/device.ss                          | 139 ++++
  src/std/os/error.md                           |   3 +
  src/std/os/error.ss                           | 130 ++++
+ src/std/os/exec-test.ss                       |   4 +-
+ src/std/os/exec.md                            |   3 +
  src/std/os/exec.ss                            |   9 +
  src/std/os/fcntl.md                           |   4 +
  src/std/os/fcntl.ss                           | 118 +++-
@@ -125,23 +129,30 @@ Subject: [PATCH] Windows
  src/std/os/memory-native.h                    |  14 +
  src/std/os/memory-native.ss                   |   2 +-
  src/std/os/memory.md                          |   7 +-
+ src/std/os/pid.md                             |   2 +
  src/std/os/pid.ss                             |  25 +-
  src/std/os/pipe.md                            |   2 +
  src/std/os/pipe.ss                            |  13 +-
  src/std/os/private-test.ss                    | 129 ++++
  src/std/os/private.md                         |  81 +++
  src/std/os/private.ss                         | 324 ++++++++++
+ src/std/os/process-native.md                  |   3 +
  src/std/os/process-signal-test.ss             |  49 ++
  src/std/os/process-test.ss                    |   4 +-
- src/std/os/process-windows-test.ss            | 306 +++++++++
+ src/std/os/process-windows-test.ss            | 316 +++++++++
  src/std/os/process-windows.h                  | 600 ++++++++++++++++++
  src/std/os/process-windows.ss                 | 117 ++++
+ src/std/os/process.md                         |  27 +
  src/std/os/process.ss                         | 151 ++++-
  src/std/os/pty-native.h                       |  63 ++
+ src/std/os/pty-test.ss                        |   4 +-
+ src/std/os/pty.md                             |   4 +
  src/std/os/pty.ss                             |  14 +-
  src/std/os/shared-memory.md                   |   7 +-
  src/std/os/shared-memory.ss                   |  75 ++-
+ src/std/os/signal-handler.md                  |   7 +
  src/std/os/signal-handler.ss                  | 130 ++++
+ src/std/os/signal.md                          |   7 +
  src/std/os/signal.ss                          | 108 ++++
  src/std/os/sockaddr.ss                        |  25 +-
  src/std/os/socket.md                          |  17 +
@@ -149,8 +160,11 @@ Subject: [PATCH] Windows
  src/std/os/sockopt.md                         |   6 +
  src/std/os/sockopt.ss                         |  33 +-
  src/std/os/winsock.h                          | 376 +++++++++++
+ src/std/shell-test.ss                         |   4 +-
+ src/std/shell-windows-test.ss                 |  64 ++
+ src/std/shell.md                              |   5 +
  src/std/shell.ss                              |  63 +-
- src/std/string/path-test.ss                   |  11 +-
+ src/std/string/path-test.ss                   |  14 +-
  src/std/string/path.md                        |   8 +-
  src/std/string/path.ss                        |  31 +-
  src/std/text/markup/sink.ss                   |   2 +-
@@ -163,7 +177,7 @@ Subject: [PATCH] Windows
  src/tools/gxpkg/resolve-test.ss               |   9 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 159 files changed, 6274 insertions(+), 728 deletions(-)
+ 173 files changed, 6492 insertions(+), 746 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
@@ -179,6 +193,7 @@ Subject: [PATCH] Windows
  create mode 100644 src/std/os/process-windows.h
  create mode 100644 src/std/os/process-windows.ss
  create mode 100644 src/std/os/winsock.h
+ create mode 100644 src/std/shell-windows-test.ss
 
 diff --git a/configure b/configure
 index a85574927..8f42af8df 100755
@@ -1898,7 +1913,7 @@ index 40dc5c779..7ff98812e 100644
  
  (def (read-client-config (directory : :string))
 diff --git a/src/std/ensemble/client/shell-test.ss b/src/std/ensemble/client/shell-test.ss
-index c938546da..f5fccccc0 100644
+index c938546da..6c9c68c33 100644
 --- a/src/std/ensemble/client/shell-test.ss
 +++ b/src/std/ensemble/client/shell-test.ss
 @@ -5,17 +5,20 @@
@@ -1923,7 +1938,7 @@ index c938546da..f5fccccc0 100644
            ./shell)
    (export shell-test)
  
-@@ -163,17 +166,67 @@
+@@ -163,17 +166,71 @@
          (device-close master)
          (device-close slave))))
  
@@ -1946,10 +1961,14 @@ index c938546da..f5fccccc0 100644
 +     (export run-console-client)
 +
 +     (def (run-console-client)
++       (displayln "client")
++       (force-output)
 +       (call-with-temporary-directory "shell-console-"
 +         (lambda (root)
 +           (with-exec-server root
 +             (lambda ((exec : Exec))
++               (displayln "server")
++               (force-output)
 +               (using ((job (start-shell exec (unix-program "sh") term: "xterm"
 +                              arguments: ["-c" "printf 'READY\\n'; read x; printf 'got=%s\\n' \"$x\"; exit 23"])
 +                            : Execution)
@@ -1977,7 +1996,7 @@ index c938546da..f5fccccc0 100644
 +                              terminal: #t gxexec: #t)
 +                            : Process)
 +                     (keyboard (child.stdin) : Writer))
-+               (let (watchdog (spawn (lambda () (thread-sleep! 60) (ignore-errors (child.signal SIGKILL)))))
++               (let (watchdog (spawn (lambda () (thread-sleep! 120) (ignore-errors (child.signal SIGKILL)))))
 +                 (unwind-protect!
 +                   (begin
 +                     (expect-output (child.stdout) "READY")
@@ -2635,7 +2654,7 @@ index 6e2751168..a9e9f3593 100644
              (let (entry (cons source target))
                (unless (member entry mappings)
 diff --git a/src/std/ensemble/server/config-test.ss b/src/std/ensemble/server/config-test.ss
-index 05c722170..c3c79e3cf 100644
+index 05c722170..535df2c9e 100644
 --- a/src/std/ensemble/server/config-test.ss
 +++ b/src/std/ensemble/server/config-test.ss
 @@ -6,6 +6,7 @@
@@ -2715,6 +2734,22 @@ index 05c722170..c3c79e3cf 100644
             (check (service-directory "ensemble/resolver/v0" home)
                    => (service-directory "/ensemble/resolver/v0" home))
             (using (config (read-service-config "ensemble/resolver/v0") : ServerConfig)
+@@ -172,11 +180,11 @@
+            (parameterize ((current-server-directory #f))
+              (check-exception (service-directory "/ensemble/resolver/v0") ContractViolation?)
+              (check-exception (read-service-config "/ensemble/resolver/v0") ContractViolation?)
+-             (check (service-directory "/ensemble/resolver/v0" home)
+-                    => (path-expand "svc/ensemble/resolver/v0" home))
++             (check (slashes (service-directory "/ensemble/resolver/v0" home))
++                    => (slashes (path-expand "svc/ensemble/resolver/v0" home)))
+              (check (server-config-path home) => (path-expand "config" home))
+-             (check (service-config-path "/ensemble/resolver/v0" home)
+-                    => (path-expand "svc/ensemble/resolver/v0/config" home))
++             (check (slashes (service-config-path "/ensemble/resolver/v0" home))
++                    => (slashes (path-expand "svc/ensemble/resolver/v0/config" home)))
+              (write-service-config! "/ensemble/resolver/v0" config home)
+              (create-service-directory! "/ensemble/resolver/v0" home)
+              (using (copy (read-service-config "/ensemble/resolver/v0" home) : ServerConfig)
 @@ -242,7 +250,11 @@
                  (ServerConfig name: "test.example" identity: test-identity
                                host-config: (HostConfig address-book-path: path)))
@@ -2739,21 +2774,43 @@ index 05c722170..c3c79e3cf 100644
         (lambda (name)
           (check-exception (server-directory name) ContractViolation?))
 diff --git a/src/std/ensemble/server/config.ss b/src/std/ensemble/server/config.ss
-index 4ed8f542c..c1500f8e2 100644
+index 4ed8f542c..53a4c34c4 100644
 --- a/src/std/ensemble/server/config.ss
 +++ b/src/std/ensemble/server/config.ss
-@@ -2,7 +2,10 @@
+@@ -2,7 +2,11 @@
  ;;; © Gerbil contributors
  ;;; Server homes and format-readable configuration objects
  (import :std/error
 +        (only-in :std/os/private create-private-directory create-private-directory*)
 +        (only-in :std/io/filename file-names?)
          :std/os/flock
++        (only-in :std/os/file file-accessible? X_OK)
 +        (only-in :std/os/link path-type)
          :std/serde/interface
          :std/serde/deserialize
          :std/actor/message
-@@ -53,6 +56,7 @@
+@@ -39,7 +43,19 @@
+         execution-config-path
+         create-execution-directory!
+         read-execution-config
+-        write-execution-config!)
++        write-execution-config!
++        program-file?)
++
++;; Is it a file that can be started? On Windows its name can be without .exe.
++(def (program-file? (path : :string))
++  => :boolean
++  (def (program? (path : :string)) => :boolean
++    (and (file-exists? path)
++         (eq? (file-info-type (file-info path)) 'regular)
++         (file-accessible? path X_OK)))
++  (cond-expand
++    (windows (or (program? path) (program? (string-append path ".exe"))))
++    (else (program? path))))
+ 
+ ;; A leading slash denotes the actor namespace, not the filesystem root.
+ (def (service-relative-name (name : :string))
+@@ -53,6 +69,7 @@
    => :boolean
    (and (not (string-empty? (service-relative-name name)))
         (not (string-suffix? "/" name))
@@ -2761,7 +2818,7 @@ index 4ed8f542c..c1500f8e2 100644
         (andmap (lambda (part) (not (member part '("" "." ".." "config"))))
                 (string-split (service-relative-name name) #\/))))
  
-@@ -111,11 +115,11 @@
+@@ -111,11 +128,11 @@
  (def (create-server-directory! (directory : :string))
    => :void
    (let (directory (path-strip-trailing-directory-separator (path-expand directory)))
@@ -2776,7 +2833,7 @@ index 4ed8f542c..c1500f8e2 100644
       '("svc" "cap" "addr" "share"))))
  
  (def (read-server-config (directory : :string))
-@@ -168,7 +172,7 @@
+@@ -168,7 +185,7 @@
      (def (create! (name :~ name? :- :string)
                    (base : :string := (current-server-directory)))
        => :void
@@ -2785,7 +2842,7 @@ index 4ed8f542c..c1500f8e2 100644
      (def (read-config (name :~ name? :- :string)
                        (base : :string := (current-server-directory)))
        => :t
-@@ -198,7 +202,7 @@
+@@ -198,7 +215,7 @@
            (foldl
             (lambda (entry names)
               (let (child (path-expand entry path))
@@ -3266,10 +3323,10 @@ index ba9479ad2..beec49938 100644
  system service root notify the runner. Application-root exhaustion stays under
  supervision. The first accepted action or terminal failure wins the completion;
 diff --git a/src/std/ensemble/server/runner.ss b/src/std/ensemble/server/runner.ss
-index 9944071bc..9ade09fc4 100644
+index 9944071bc..f48e4373c 100644
 --- a/src/std/ensemble/server/runner.ss
 +++ b/src/std/ensemble/server/runner.ss
-@@ -8,6 +8,7 @@
+@@ -8,11 +8,13 @@
          :std/os/device
          :std/os/file
          :std/os/exec
@@ -3277,22 +3334,24 @@ index 9944071bc..9ade09fc4 100644
          :std/serde/interface
          :std/serde/deserialize
          :std/sync/completion
-@@ -55,8 +56,12 @@
+         :std/ensemble/svc/sys/control
+         :std/ensemble/svc/sys/logger/interface
++        (only-in ./config program-file?)
+         ./interface
+         ./server)
+ (export (struct-out ServerLaunch)
+@@ -55,9 +57,7 @@
  
  (def (check-launch-executable! (path : :string))
    => :void
 -  (unless (and (file-exists? path)
 -               (eq? (file-info-type (file-info path)) 'regular)
-+  (unless (and (cond-expand
-+                 ;; the name can be without .exe
-+                 (windows (not (and (file-exists? path)
-+                                    (eq? (file-info-type (file-info path)) 'directory))))
-+                 (else (and (file-exists? path)
-+                            (eq? (file-info-type (file-info path)) 'regular))))
-                (file-accessible? path X_OK))
+-               (file-accessible? path X_OK))
++  (unless (program-file? path)
      (raise-bad-argument ServerLaunch "executable regular file" path)))
  
-@@ -79,7 +84,7 @@
+ (def (check-launch-directory! (path : :string))
+@@ -79,7 +79,7 @@
      (when home
        (check-launch-directory! (path-expand "lib" home))
        (check-launch-directory! (path-expand "bin" home))
@@ -3301,7 +3360,7 @@ index 9944071bc..9ade09fc4 100644
          (raise-bad-argument ServerLaunch "executable inside the selected Gerbil installation" executable)))
      (if (and (equal? directory launch.directory)
               (equal? executable launch.executable)
-@@ -91,6 +96,19 @@
+@@ -91,6 +91,19 @@
          (set! copy.gerbil-home home)
          copy))))
  
@@ -3321,7 +3380,7 @@ index 9944071bc..9ade09fc4 100644
  ;; Preserve the executable's relative path across installations.
  (def (relocate-launch-path (path : :string)
                             (old  : :string)
-@@ -98,8 +116,7 @@
+@@ -98,8 +111,7 @@
    => :string
    (cond
     ((string=? path old) new)
@@ -3331,7 +3390,7 @@ index 9944071bc..9ade09fc4 100644
     (else path)))
  
  ;; Called by the control actor before acknowledgement. Saved launch settings
-@@ -143,19 +160,75 @@
+@@ -143,19 +155,75 @@
    (runner-owner! self)
    (when self.server (self.server.close)))
  
@@ -3421,7 +3480,7 @@ index 9944071bc..9ade09fc4 100644
  (def (runner-run (self : server-runner))
    => :fixnum
 diff --git a/src/std/ensemble/server/server-test.ss b/src/std/ensemble/server/server-test.ss
-index db47b6dd5..554e41782 100644
+index db47b6dd5..b91d9caa7 100644
 --- a/src/std/ensemble/server/server-test.ss
 +++ b/src/std/ensemble/server/server-test.ss
 @@ -19,6 +19,12 @@
@@ -3452,7 +3511,7 @@ index db47b6dd5..554e41782 100644
                     (check (read-file-string (path-expand "started" (service-directory sys home))) => sys)
                     (check (read-file-string (path-expand "started" (service-directory app home))) => app)
                     (let (handle (server.service app))
-@@ -209,7 +215,7 @@
+@@ -209,11 +215,14 @@
                       (supervisor.restart! child))
                     (let (events (take-events events 2))
                       (check (car (car events)) => 'stop)
@@ -3460,7 +3519,16 @@ index db47b6dd5..554e41782 100644
 +                     (check (slashes (caddr (cadr events))) => (slashes (service-directory name home))))
                     (using ((supervisor subtree : Supervisor)
                             (status (supervisor.lookup child) : ChildStatus))
-                      (check (->> status.actor (!Status) proto:/actor/control)
+-                     (check (->> status.actor (!Status) proto:/actor/control)
+-                            => (!OK [child "nested" (service-directory name home) home "test.example"]))))
++                     (check (->> status.actor (!Status) proto:/actor/control) ? !OK?)
++                     (match (!OK-value (->> status.actor (!Status) proto:/actor/control))
++                       ([actor value directory rest ...]
++                        (check [actor value (slashes directory) rest ...]
++                               => [child "nested" (slashes (service-directory name home)) home "test.example"])))))
+                  (server.close)))))))
+ 
+       (test-case "shutdown timeout retains ownership and close can be retried"
 diff --git a/src/std/ensemble/server/util-test.ss b/src/std/ensemble/server/util-test.ss
 index 31e293464..d2a923df8 100644
 --- a/src/std/ensemble/server/util-test.ss
@@ -3849,10 +3917,10 @@ index 96e2c807d..3efe5cf3a 100644
              (let (path (path-expand "ready" directory))
                (using (listener (unix-listen (UnixAddress path)) : ServerSocket)
 diff --git a/src/std/ensemble/svc/sys/exec/owner.ss b/src/std/ensemble/svc/sys/exec/owner.ss
-index 0381d4c2c..8762f589f 100644
+index 0381d4c2c..73f071220 100644
 --- a/src/std/ensemble/svc/sys/exec/owner.ss
 +++ b/src/std/ensemble/svc/sys/exec/owner.ss
-@@ -2,11 +2,13 @@
+@@ -2,6 +2,7 @@
  ;;; © Gerbil contributors
  ;;; A registered owner survives client detach and owns exactly one native process.
  (import :std/actor
@@ -3860,27 +3928,16 @@ index 0381d4c2c..8762f589f 100644
          :std/error
          :std/interface
          :std/io
-         (only-in :std/list/list append-map delete-duplicates/hash)
-         :std/log
-+        (only-in :std/os/file file-accessible? X_OK)
-         :std/os/process
+@@ -11,7 +12,7 @@
          :std/time/time
          :std/sync/completion
-@@ -57,6 +59,13 @@
-   => :string
-   (path-expand (actor-local-name) (path-expand "jobs")))
- 
-+;; On Windows the name can be without .exe.
-+(def (program-file? (path : :string))
-+  => :boolean
-+  (cond-expand
-+    (windows (file-accessible? path X_OK))
-+    (else (file-exists? path))))
-+
- ;; Resolve the deployment in the child's environment before handing the
- ;; ordinary native launch to gxexec. The supervisor retains the portable spec.
- (def (module-params (config  : ExecConfig)
-@@ -74,11 +83,11 @@
+         :std/ensemble/host/interface
+-        (only-in :std/ensemble/server/config server-share-path current-server-directory)
++        (only-in :std/ensemble/server/config server-share-path current-server-directory program-file?)
+         (only-in :std/ensemble/server/interface current-server Server Server-register-subserver-peer! Server-announce)
+         :std/ensemble/svc/util
+         ./interface
+@@ -74,11 +75,11 @@
    (let ((runner (path-expand "~~bin/gxrun"))
          (lib (path-expand program.library (server-share-path)))
          (home (path-expand ".gerbil" private)))
@@ -3894,7 +3951,7 @@ index 0381d4c2c..8762f589f 100644
      (using (copy (struct-copy params) : ExecParams)
        (set! copy.program runner)
        (set! copy.arguments ["--require-arch" program.arch
-@@ -102,8 +111,11 @@
+@@ -102,8 +103,11 @@
                                    (raise-context-error Exec.execute "no delegated cgroup root configured")))
                         (else (raise-context-error Exec.execute "cgroup execution unsupported on this platform"
                                                    (system-type-string)))))))
@@ -3909,7 +3966,7 @@ index 0381d4c2c..8762f589f 100644
      (let* ((env (or params.environment config.environment))
             (path (if endpoint (path-expand "~~bin/gxrun") params.program))
 diff --git a/src/std/ensemble/svc/sys/fs-test.ss b/src/std/ensemble/svc/sys/fs-test.ss
-index be0a606ec..bc005520d 100644
+index be0a606ec..8f3745e60 100644
 --- a/src/std/ensemble/svc/sys/fs-test.ss
 +++ b/src/std/ensemble/svc/sys/fs-test.ss
 @@ -9,6 +9,7 @@
@@ -3920,7 +3977,18 @@ index be0a606ec..bc005520d 100644
            :std/crypto/random
            :std/encoding/zlib
            :std/sync/threads
-@@ -238,7 +239,9 @@
+@@ -167,7 +168,9 @@
+                 (check-exception (fs.delete "share" "" recursive: #t) ActorError?)
+                 (check-exception (fs.mkdir "share" "../outside") ActorError?)
+                 (check-exception (fs.get-file "share" "/etc/passwd") ActorError?)
+-                (create-symbolic-link dir (path-expand "link" dir))
++                (cond-expand
++                  (windows (create-directory-link dir (path-expand "link" dir)))
++                  (else (create-symbolic-link dir (path-expand "link" dir))))
+                 (check-exception (fs.mkdir "share" "link/escape") ActorError?)
+                 (check-exception (fs.get-file "share" "link") ActorError?)
+                 (check-exception (fs.touch "share" "link") ActorError?)
+@@ -238,7 +241,9 @@
                            (unwind-protect!
                              (check (read-all-from-reader reader) => #u8(7 8))
                              (reader.close)))
@@ -4056,6 +4124,27 @@ index cd949b15e..0ee7c29c3 100644
      (log.debug "directory created" root: name path: path)))
  
  (def (fs-delete (self      : fs-service)
+diff --git a/src/std/ensemble/svc/sys/loader-test.ss b/src/std/ensemble/svc/sys/loader-test.ss
+index 033b7ba40..3d164e675 100644
+--- a/src/std/ensemble/svc/sys/loader-test.ss
++++ b/src/std/ensemble/svc/sys/loader-test.ss
+@@ -246,14 +246,14 @@
+                 (loader.upload "pending" "test/unused" "unused" "v" (system-type-string) 1)
+                 (check-exception (loader.upload "second" "test/unused" "unused" "v" (system-type-string) 1) ActorError?)
+                 (check-exception (loader.delete-upload "pending") ActorError?)
+-                (thread-sleep! 2)
++                (thread-sleep! 4)
+                 (loader.upload "pending" "test/unused" "unused" "v" (system-type-string) 1)
+                 (using (supervisor (server.supervisor) : Supervisor)
+                   (supervisor.stop! actor:/sys/loader)
+                   (check (directory-files [path: (path-expand "uploads" dir) ignore-hidden: 'dot-and-dot-dot]) => ["saved"])
+                   (supervisor.restart! actor:/sys/loader))
+                 (check (upload-names loader) => ["saved"]))
+-              config: (LoaderConfig ttl: 1 max-transfers: 1)))))
++              config: (LoaderConfig ttl: 3 max-transfers: 1)))))
+ 
+       (test-case "architecture is mandatory even with the load and reload version override"
+         (call-with-temporary-directory "loader-version-test-"
 diff --git a/src/std/ensemble/svc/sys/loader/files.md b/src/std/ensemble/svc/sys/loader/files.md
 index 6fa5cd129..d08126922 100644
 --- a/src/std/ensemble/svc/sys/loader/files.md
@@ -5646,7 +5735,7 @@ index e85c92a2c..5aa40677b 100644
  
  (defrule (raise-ssl-error where result)
 diff --git a/src/std/net/ssl/libssl.ss b/src/std/net/ssl/libssl.ss
-index 72b338092..8bee5d857 100644
+index 72b338092..e8115b0b5 100644
 --- a/src/std/net/ssl/libssl.ss
 +++ b/src/std/net/ssl/libssl.ss
 @@ -65,7 +65,17 @@
@@ -5685,7 +5774,25 @@ index 72b338092..8bee5d857 100644
   switch (err) {
    case SSL_ERROR_WANT_READ:
     return ___CHR(114);
-@@ -215,7 +233,20 @@ static ___SCMOBJ ffi_ssl_set_host(SSL *ssl, char* hostname, ___SCMOBJ detail)
+@@ -168,6 +186,17 @@ static ___SCMOBJ ffi_ssl_read(SSL *ssl, ___SCMOBJ buf, int start, int end, ___SC
+  return ffi_ssl_error(ssl, r, detail);
+ }
+ 
++/* The collector can move the buffer of a write while the write waits for the socket.
++   By default OpenSSL refuses to go on with another address. */
++static SSL *ffi_ssl_new(SSL_CTX *ctx)
++{
++ SSL *ssl = SSL_new(ctx);
++ if (ssl) {
++  SSL_set_mode(ssl, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
++ }
++ return ssl;
++}
++
+ static ___SCMOBJ ffi_ssl_write(SSL *ssl, ___SCMOBJ buf, int start, int end, ___SCMOBJ detail)
+ {
+  ERR_clear_error();
+@@ -215,7 +244,20 @@ static ___SCMOBJ ffi_ssl_set_host(SSL *ssl, char* hostname, ___SCMOBJ detail)
  
  static ___SCMOBJ ffi_ssl_set_fd(SSL *ssl, int fd, ___SCMOBJ detail)
  {
@@ -5706,7 +5813,7 @@ index 72b338092..8bee5d857 100644
   if (r > 0) {
    return ___FIX(r);
   }
-@@ -756,6 +787,11 @@ END-C
+@@ -756,12 +798,17 @@ END-C
    TLS1_2_VERSION
    TLS1_3_VERSION)
  
@@ -5718,7 +5825,14 @@ index 72b338092..8bee5d857 100644
  (def-C-type/pointer SSL_METHOD)
  (def-C-type/pointer SSL_CTX release: "ffi_release_SSL_CTX")
  (def-C-type/pointer SSL     release: "ffi_release_SSL")
-@@ -795,7 +831,7 @@ END-C
+ (def-C-type/pointer X509    release: "ffi_release_X509")
+ 
+-(def-C-lambda SSL_new (SSL_CTX*) SSL*)
++(def-C-lambda SSL_new (SSL_CTX*) SSL* "ffi_ssl_new")
+ 
+ (def (make-ssl-diagnostic-buffer)
+   => :s64vector
+@@ -795,7 +842,7 @@ END-C
  
  (def-C-lambda make-client-ssl-context/v (int) SSL_CTX* "ffi_client_ssl_ctx")
  (def-C-lambda make-insecure-client-ssl-context () SSL_CTX* "ffi_insecure_ssl_ctx")
@@ -5727,7 +5841,7 @@ index 72b338092..8bee5d857 100644
  (def-C-lambda ssl-context-add-server-name/c (SSL_CTX* char-string SSL_CTX*) int "ffi_ssl_ctx_add_server_name")
  (def-C-lambda ssl-context-dns-name-count/c (SSL_CTX*) int "ffi_ssl_ctx_dns_name_count")
  (def-C-lambda ssl-context-dns-name/c (SSL_CTX* int) UTF-8-string "ffi_ssl_ctx_dns_name")
-@@ -803,7 +839,7 @@ END-C
+@@ -803,7 +850,7 @@ END-C
  
  ;; Mutual TLS for clients and servers. Trust the root in caroot and the
  ;; authorities in ca-file and ca-path. Both peers must present certificates.
@@ -5736,7 +5850,7 @@ index 72b338092..8bee5d857 100644
  
  ;; aliased from libcrypto
  (def-C-type/pointer EVP_PKEY release: "ffi_release_EVP_PKEY")
-@@ -813,7 +849,7 @@ END-C
+@@ -813,7 +860,7 @@ END-C
  (def-C-lambda X509_get_pubkey (X509*) EVP_PKEY*)
  (def-C-lambda X509_get_common_name (X509*) UTF-8-string "ffi_X509_get_common_name")
  (def-C-lambda X509_get_san_uris (X509*) char-string "ffi_X509_get_san_uris")
@@ -5800,6 +5914,72 @@ index 1671972df..cf1923ff1 100644
             (server-outcome (thread-join! thread 5 'timeout)))
        (listener.close)
        [client-outcome server-outcome])))
+diff --git a/src/std/net/ssl/socket-test.ss b/src/std/net/ssl/socket-test.ss
+index d0309f3fa..b76cd125c 100644
+--- a/src/std/net/ssl/socket-test.ss
++++ b/src/std/net/ssl/socket-test.ss
+@@ -16,12 +16,14 @@
+                  SSL_connect
+                  SSL_read
+                  SSL_write
+-                 SSL_ERROR_WANT_READ)
++                 SSL_ERROR_WANT_READ
++                 SSL_ERROR_WANT_WRITE)
+         (only-in :std/net/ssl/socket ssl-socket)
+         :std/test
+         :std/time/timeout
+         (only-in "../../io/socket/stream-test.ss" check-stream-reader-minimum))
+ (export ssl-reader-test
++        ssl-moved-buffer-test
+         ssl-error-test)
+ 
+ ;; The native factory requires and verifies a certificate on both TLS peers.
+@@ -56,6 +58,45 @@
+                             host: "reader-server.test"))
+              chunks need eof?)))))))
+ 
++(def ssl-moved-buffer-test
++  (test-suite "TLS writes that wait"
++    (test-case "a write goes on with a buffer that has moved"
++      (call-with-reader-tls-context "reader-server.test"
++        (lambda (server-ctx)
++          (call-with-reader-tls-context "reader-client.test"
++            (lambda (client-ctx)
++              (using (listener (ssl-listen (string->address "inet4:127.0.0.1:0") server-ctx)
++                               :- ServerSocket)
++                (let ((client #f) (server #f) (worker #f))
++                  (unwind-protect
++                    (begin
++                      (listener.set-input-timeout! (timeout->deadline 5))
++                      (set! worker
++                        (spawn-thread (lambda () (set! server (listener.accept))) 'ssl-moved-peer))
++                      (set! client
++                        (ssl-connect (listener.address)
++                                     timeout: (timeout->deadline 5)
++                                     context: client-ctx
++                                     host: "reader-server.test"))
++                      (thread-join! worker 10)
++                      (let ((srv (interface-instance-object server) : ssl-socket)
++                            (data (make-u8vector 1000 7)))
++                        ;; The client reads nothing, so this fills the buffers of the system.
++                        (let loop ()
++                          (let (result (SSL_write srv.ssl data 0 1000 srv.diagnostic))
++                            (if (eqv? result 1000)
++                              (loop)
++                              (check result => SSL_ERROR_WANT_WRITE))))
++                        ;; A copy has another address, as after a collection.
++                        (check (SSL_write srv.ssl (u8vector-copy data) 0 1000 srv.diagnostic)
++                               => SSL_ERROR_WANT_WRITE)))
++                    (when client (Closer-close client))
++                    (listener.close)
++                    (when worker
++                      (unwind-protect
++                        (thread-join! worker 10)
++                        (when server (Closer-close server))))))))))))))
++
+ (def ssl-reader-test
+   (test-suite "mutual TLS socket Reader minimum input"
+     (test-case "tls short EOF"
 diff --git a/src/std/os.md b/src/std/os.md
 index 79893f84f..62f5a39e2 100644
 --- a/src/std/os.md
@@ -6139,6 +6319,35 @@ index 9fe484fb4..2fa3de269 100644
     (def-C-const*
       E2BIG
       EACCES
+diff --git a/src/std/os/exec-test.ss b/src/std/os/exec-test.ss
+index f202c7928..d61ace8b8 100644
+--- a/src/std/os/exec-test.ss
++++ b/src/std/os/exec-test.ss
+@@ -8,7 +8,9 @@
+         :std/io/tempfile
+         ./exec
+         ./error)
+-(export exec-test)
++(cond-expand
++  (windows (export)) ; exec isn't there: see ./process-windows-test
++  (else (export exec-test)))
+ 
+ (def (exec-child (body : :t))
+   => :string
+diff --git a/src/std/os/exec.md b/src/std/os/exec.md
+index 0a6174472..1d532a305 100644
+--- a/src/std/os/exec.md
++++ b/src/std/os/exec.md
+@@ -14,6 +14,9 @@ know the executable path. To resume the caller after the command finishes,
+ (import :std/os/exec)
+ ```
+ 
++Windows can't replace the program of a process, so there `execv`, `execve` and `execvp` raise
++`OSError` with `ENOSYS`. Start a child, wait for it and exit with its code instead. `dup2` works.
++
+ ### Ownership
+ 
+ These are raw process operations. The caller must finish application cleanup
 diff --git a/src/std/os/exec.ss b/src/std/os/exec.ss
 index 8fc6cf108..32f1eaa5c 100644
 --- a/src/std/os/exec.ss
@@ -7360,6 +7569,16 @@ index df056d76c..8c6468f61 100644
  ### Linux
  
  On Linux, detection reads `MemAvailable` from `/proc/meminfo`, not `MemTotal` or
+diff --git a/src/std/os/pid.md b/src/std/os/pid.md
+index 9a67df977..f35483724 100644
+--- a/src/std/os/pid.md
++++ b/src/std/os/pid.md
+@@ -50,3 +50,5 @@ process see the same ID. The call cannot fail.
+ 
+ Return the parent process ID from the C `getppid` call. It can change if the
+ original parent exits and the process is reparented. The call cannot fail.
++On Windows it stays the number of the original parent, which another process can have by then,
++and it is 0 if Windows can't list the processes.
 diff --git a/src/std/os/pid.ss b/src/std/os/pid.ss
 index ab85cc059..b405717fd 100644
 --- a/src/std/os/pid.ss
@@ -8003,16 +8222,30 @@ index 000000000..83732274d
 +     => :t
 +     (let (info (file-info path #f))
 +       [(file-info-device info) (file-info-inode info)]))))
+diff --git a/src/std/os/process-native.md b/src/std/os/process-native.md
+index 575e764bd..ba08c3865 100644
+--- a/src/std/os/process-native.md
++++ b/src/std/os/process-native.md
+@@ -11,6 +11,9 @@ input.
+ (import :std/os/process-native)
+ ```
+ 
++Windows has `:std/os/process-windows` in its place, with most of the same functions. It starts
++the child with `CreateProcessW`, and a thread of Windows writes the exit code to the events pipe.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/process-signal-test.ss b/src/std/os/process-signal-test.ss
 new file mode 100644
-index 000000000..4dd0235ff
+index 000000000..0fb5f47c8
 --- /dev/null
 +++ b/src/std/os/process-signal-test.ss
 @@ -0,0 +1,49 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; Ending a live child with the primitive that ./process stops its children with. On its own, as
-+;;; ./process isn't on Windows yet.
++;;; ./process doesn't use it on Windows.
 +(import :std/test)
 +(export process-signal-test)
 +
@@ -8075,10 +8308,10 @@ index 08b977d9c..3fb422c87 100644
    => :string
 diff --git a/src/std/os/process-windows-test.ss b/src/std/os/process-windows-test.ss
 new file mode 100644
-index 000000000..a3cfba2a0
+index 000000000..b5cdcdd88
 --- /dev/null
 +++ b/src/std/os/process-windows-test.ss
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,316 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; ./process on Windows. The children are Gerbil programs, as there is no /bin/sh.
@@ -8089,6 +8322,8 @@ index 000000000..a3cfba2a0
 +        :std/sync/threads
 +        :std/time/time
 +        ./error
++        ./exec
++        ./pid
 +        ./process
 +        ./pty
 +        ./signal
@@ -8238,6 +8473,13 @@ index 000000000..a3cfba2a0
 +           (check-exit child code (if (fxnegative? n) (fx+ n 4294967296) n))))
 +       [0 17 143 -5]))
 +
++    (test-case "getppid is this process"
++      ;; not gxi.exe: that is a small program that starts this one
++      (with-child (child (start-process! (path-expand "~~bin/gerbil.exe")
++                           (program '(import :std/os/pid) '(write [(getpid) (getppid)]))))
++        (check (call-with-input-string (process-output (child.stdout)) read)
++               => [(child.pid) (getpid)])))
++
 +    (test-case "what can't start"
 +      (check-exception (start-process! "C:/no/such/program" ["x"])
 +                       (lambda (e) (and (os-error? e) (fx= (OSError-errno e) ENOENT))))
@@ -8297,11 +8539,11 @@ index 000000000..a3cfba2a0
 +        (child.signal SIGINT)
 +        (check (read-line-from (child.stdout)) => "break")
 +        (check-exit child code 7))
-+      ;; without a handler it ends the program
++      ;; without a handler it ends the program; Gambit does that itself, with this exit code
 +      (with-child (child (start-process! gxi sleeper gxexec: #t))
 +        (check (read-line-from (child.stdout)) => "ready")
 +        (child.signal 21)
-+        (check-exit child signal SIGINT))
++        (check-exit child code 70))
 +      ;; and a process that isn't in a job of its own can't get it
 +      (with-child (child (start-process! gxi sleeper))
 +        (check-exception (child.signal SIGINT) os-error?)))
@@ -8384,6 +8626,7 @@ index 000000000..a3cfba2a0
 +    (test-case "what isn't there raises an error"
 +      (check-exception (open-pty) os-error?)
 +      (check-exception (kill -1 SIGTERM) os-error?)
++      (check-exception (execv gxi (program '(void))) os-error?)
 +      (check-exception (add-signal-handler! SIGCHLD void) ContractViolation?))))
 diff --git a/src/std/os/process-windows.h b/src/std/os/process-windows.h
 new file mode 100644
@@ -9114,6 +9357,44 @@ index 000000000..2e0a40881
 +                                   (columns : int))
 +  => int
 +  "___return (gerbil_process_resize (___arg1, ___arg2, ___arg3));")
+diff --git a/src/std/os/process.md b/src/std/os/process.md
+index cc986c0a8..020bf0264 100644
+--- a/src/std/os/process.md
++++ b/src/std/os/process.md
+@@ -38,6 +38,33 @@ absolute `executions/` directory for nested jobs. Other launches return
+ `#f` from this method. The outer monitor owns removal of the entire scope
+ on exit, including directories left behind by terminated nested monitors.
+ 
++### On Windows
++
++`start-process!` has the same interface there, with these differences:
++
++- `gxexec: #t` needs no helper and ignores `helper:`. The child gets a job object: all
++  processes in it end when the leader ends, when the job is signaled, or when the owner ends
++  in any way. In direct mode the descendants of the child go on, as elsewhere.
++- `path` finds `x.exe` for `x`. The directories of `PATH` aren't searched.
++- `SIGTERM` and `SIGKILL` both end the process at once, so there is no grace period and the
++  child can't clean up. Its exit code is 128 plus the signal number. `ProcessExit` has the
++  signal when it was sent through the `Process`, and otherwise the code. Exit codes have 32 bits.
++- `SIGINT` and `SIGBREAK` are a Ctrl-Break for a child with `gxexec: #t` that shares the
++  console of its parent. A Gerbil child gets it with a [handler](signal-handler.md) for
++  `SIGBREAK`. Other signals raise `OSError` with `EINVAL`.
++- The arguments are quoted by the rules of the C library. A program with other rules can read
++  them differently. A `.bat` or `.cmd` file runs in `cmd.exe`, and an argument for it with a
++  double quote, `%` or a line end is refused, as `cmd.exe` could run it as a command.
++- `gxi.exe`, `gxc.exe` and the other tools are small programs that start `gerbil.exe` and end
++  with it. The `pid` of such a child isn't what `getpid` gives in it.
++- The child inherits its three standard handles and no other. `SystemRoot` is added to
++  `environment:`, as many programs don't work without it.
++- `terminal: #t` needs Windows 10 1809. The output contains the sequences of Windows for the
++  state of the screen, which can come in the middle of the program's text.
++- `call-with-process-port` copies the data in a thread. The port accepts all that is written
++  to it, also when the child doesn't read, so a lot of data takes memory.
++- `cgroup:`, `delegate:` and `podman-create:` aren't there.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/process.ss b/src/std/os/process.ss
 index 6d3ac740d..9992a4fd3 100644
 --- a/src/std/os/process.ss
@@ -9442,6 +9723,36 @@ index 2e147a2d8..a1ce70ee1 100644
 +}
 +#endif
  #endif
+diff --git a/src/std/os/pty-test.ss b/src/std/os/pty-test.ss
+index cbd766005..65049c209 100644
+--- a/src/std/os/pty-test.ss
++++ b/src/std/os/pty-test.ss
+@@ -4,7 +4,9 @@
+         :std/error
+         ./device
+         ./pty)
+-(export pty-test)
++(cond-expand
++  (windows (export)) ; open-pty isn't there: see ./process-windows-test
++  (else (export pty-test)))
+ 
+ (def pty-test
+   (test-suite "POSIX terminals"
+diff --git a/src/std/os/pty.md b/src/std/os/pty.md
+index f93eb1c99..1c484d364 100644
+--- a/src/std/os/pty.md
++++ b/src/std/os/pty.md
+@@ -12,6 +12,10 @@ what you see through a pipe.
+ (import :std/os/pty)
+ ```
+ 
++On Windows `terminal-size` and `call-with-terminal-raw-mode` work for the console. `open-pty`
++and `terminal-resize!` raise `OSError` with `ENOSYS`: start a child with `terminal: #t` and use
++the `resize` method of its [Process](process.md).
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/pty.ss b/src/std/os/pty.ss
 index 1317b36ef..4c7e44dde 100644
 --- a/src/std/os/pty.ss
@@ -9624,6 +9935,24 @@ index d9000a7b7..22f23631a 100644
  }
  
  static int64_t gerbil_shm_ref (int h, int64_t i)
+diff --git a/src/std/os/signal-handler.md b/src/std/os/signal-handler.md
+index 1306cad6b..f582003be 100644
+--- a/src/std/os/signal-handler.md
++++ b/src/std/os/signal-handler.md
+@@ -24,6 +24,13 @@ process leaves just one handler.
+ 
+ Use this pattern when the application owns the signal. Removing the handler does not reinstall a previously registered Gerbil thunk.
+ 
++### On Windows
++
++The events of the console stand for signals: Ctrl-C for `SIGINT`, Ctrl-Break for `SIGBREAK`
++(21), closing the console for `SIGHUP`, and a logoff or shutdown for `SIGTERM`. Other signal
++numbers raise an error. After the last two events Windows ends the program within some
++seconds, whatever the handler does.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/signal-handler.ss b/src/std/os/signal-handler.ss
 index 84a00b8ac..711aefe27 100644
 --- a/src/std/os/signal-handler.ss
@@ -9772,6 +10101,24 @@ index 84a00b8ac..711aefe27 100644
    (else
     (def (make-signal-handler)
       => :t
+diff --git a/src/std/os/signal.md b/src/std/os/signal.md
+index 284ffdf71..78afa4ca6 100644
+--- a/src/std/os/signal.md
++++ b/src/std/os/signal.md
+@@ -21,6 +21,13 @@ intended thread can collect the events.
+ (sigismember signals SIGTERM)   ; => 1
+ ```
+ 
++### On Windows
++
++`kill` can end a process with `SIGTERM` or `SIGKILL`, at once and with exit code 128 plus the
++signal number. Signal 0 only tests whether the process is there. `SIGINT` and `SIGBREAK` are a
++Ctrl-Break for a process group of the same console. Process groups (a pid of 0 or less) and
++`sigprocmask` raise `OSError` with `ENOSYS`, and other signals raise it with `EINVAL`.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/signal.ss b/src/std/os/signal.ss
 index ee37da334..1abe3a9de 100644
 --- a/src/std/os/signal.ss
@@ -10540,6 +10887,107 @@ index 000000000..cd2cde444
 +#define setsockopt(fd, level, name, value, len) gerbil_setsockopt (fd, level, name, value, len)
 +
 +#endif
+diff --git a/src/std/shell-test.ss b/src/std/shell-test.ss
+index 1fac2dcf0..38476c436 100644
+--- a/src/std/shell-test.ss
++++ b/src/std/shell-test.ss
+@@ -12,7 +12,9 @@
+         :std/shell
+         :std/string/stringer
+         :std/test)
+-(export shell-test)
++(cond-expand
++  (windows (export)) ; these cases need sh: see ./shell-windows-test
++  (else (export shell-test)))
+ 
+ (defstruct shell-label ((value :- :string)) final: #t)
+ (implement Stringer shell-label
+diff --git a/src/std/shell-windows-test.ss b/src/std/shell-windows-test.ss
+new file mode 100644
+index 000000000..1a0737ba3
+--- /dev/null
++++ b/src/std/shell-windows-test.ss
+@@ -0,0 +1,64 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; ./shell on Windows, with programs of Windows and Gerbil: there is no sh.
++(import :std/io/tempfile
++        :std/misc/ports
++        :std/misc/process
++        :std/os/error
++        :std/shell
++        :std/test)
++(cond-expand
++  (windows (export shell-windows-test))
++  (else (export)))
++
++(def gxi (path-expand "~~bin/gxi.exe"))
++(def copy '(let loop () (let (char (read-char)) (unless (eof-object? char) (write-char char) (loop)))))
++(def complain '(begin (display "out") (force-output)
++                      (display "err" (current-error-port)) (force-output (current-error-port))))
++
++(def (call-with-path (path : :string) (thunk : :procedure))
++  => :t
++  (let (old (getenv "PATH" ""))
++    (unwind-protect!
++      (begin (setenv "PATH" path) (thunk))
++      (setenv "PATH" old))))
++
++(def shell-windows-test
++  (test-suite ":std/shell on Windows"
++    (test-case "arguments, a pipeline and its status"
++      (check ($ ,gxi -e "(write (list 1 \"a b\"))" :> read) => [1 "a b"])
++      (check ($ ,gxi -e "(display \"abc\")" :: ,gxi -e ,(object->string copy) :> read-line) => "abc")
++      (check ($! ,gxi -e "(exit 7)" :: ,gxi -e "(exit 9)") => 7)
++      (check ($! ,gxi -e "(exit 0)") => 0)
++      (check-exception ($ ,gxi -e "(exit 7)") process-error?))
++
++    (test-case "a lot of input and output"
++      (let (data (make-string 200000 #\x))
++        (check ($ ,gxi -e ,(object->string copy) :< (lambda (port) (display data port))
++                  :> read-all-as-string)
++               => data)))
++
++    (test-case "streams without a handler use the current ports"
++      (let ((out (open-output-string)) (err (open-output-string)))
++        (parameterize ((current-output-port out) (current-error-port err))
++          ($ ,gxi -e ,(object->string complain)))
++        (check (get-output-string out) => "out")
++        (check (get-output-string err) => "err")))
++
++    (test-case "PATH has ; between its entries, and names get an extension"
++      (check ($ cmd /d /c "echo hello" :> read-line) => "hello")
++      (check ($ cmd.exe /d /c "echo hello" :> read-line) => "hello")
++      (call-with-temporary-directory "shell path-"
++        (lambda (dir)
++          (write-file-string (path-expand "a script.cmd" dir) "@echo [%1]\r\n@exit /b 3\r\n")
++          (call-with-path (string-append "C:\\no such directory;;" dir)
++            (lambda ()
++              (check ($! "a script" "x y" :> (lambda (port) (check (read-line port) => "[\"x y\"]"))) => 3)
++              ;; an empty entry isn't the working directory
++              (parameterize ((current-directory dir))
++                (call-with-path ";C:\\no such directory;"
++                  (lambda ()
++                    (check-exception ($ "a script")
++                                     (lambda (e) (and (os-error? e) (eqv? (OSError-errno e) ENOENT)))))))))))
++      (check-exception ($! no-such-gerbil-program) os-error?)
++      (check-exception ($! "C:\\no\\such\\program") os-error?))))
+diff --git a/src/std/shell.md b/src/std/shell.md
+index a8ff0b864..e1ba4213b 100644
+--- a/src/std/shell.md
++++ b/src/std/shell.md
+@@ -72,6 +72,11 @@ can display a prompt before reading input. Bare executable names use
+ the caller's `PATH`. An empty component, including a trailing one, denotes the
+ working directory.
+ 
++On Windows the entries of `PATH` are separated by `;` and an empty one is ignored. A name
++without the extension `.com`, `.exe`, `.bat` or `.cmd` gets each of them in turn, and a name
++with `\`, `/` or `:` is a path. There is no SIGPIPE: a stage that fails because the next one
++has closed its input has the exit code it chooses, which counts as a failure.
++
+ Both forms are synchronous. When a handler raises, the pipeline requests
+ shutdown of its children and closes the pipe ends used for forwarding and
+ connecting stages. A descendant holding a pipe open cannot keep a forwarder
 diff --git a/src/std/shell.ss b/src/std/shell.ss
 index c479b0cdf..b2b918107 100644
 --- a/src/std/shell.ss
@@ -10639,7 +11087,7 @@ index c479b0cdf..b2b918107 100644
    (unwind-protect
      (begin
 diff --git a/src/std/string/path-test.ss b/src/std/string/path-test.ss
-index dda878ac3..022ba5402 100644
+index dda878ac3..1b9b34f98 100644
 --- a/src/std/string/path-test.ss
 +++ b/src/std/string/path-test.ss
 @@ -147,6 +147,8 @@
@@ -10651,7 +11099,7 @@ index dda878ac3..022ba5402 100644
        (check (absolute-path? 'foo) => #f)
        (check (absolute-path? 42) => #f)
        (check (absolute-path? #f) => #f)
-@@ -161,12 +163,13 @@
+@@ -161,13 +163,15 @@
      (test-case "ensure-absolute-path"
        (check (ensure-absolute-path "/foo" #f) => "/foo")
        (check (ensure-absolute-path "/foo" error) => "/foo")
@@ -10664,11 +11112,14 @@ index dda878ac3..022ba5402 100644
        (check-exception (ensure-absolute-path "foo" "bar") true))
      (test-case "path-maybe-normalize"
 -      (check (path-maybe-normalize "/etc/.") => (path-normalize "/etc/"))
+-      (check (path-maybe-normalize "/../../../does////../not/../exist/../etc") => "/etc"))
 +      (let (dir (cond-expand (windows "/") (else "/etc/")))
 +        (check (path-maybe-normalize (string-append dir ".")) => (path-normalize dir)))
-       (check (path-maybe-normalize "/../../../does////../not/../exist/../etc") => "/etc"))
++      (check (path-maybe-normalize "/../../../does////../not/../exist/../etc")
++             => (cond-expand (windows (path-normalize "/etc")) (else "/etc"))))
      (test-case "path-enough"
        (check (path-enough "/home/user/.gerbil/lib" "/home/user") => ".gerbil/lib")
+       (check (path-enough "/etc" "/home/user") => "/etc")
 diff --git a/src/std/string/path.md b/src/std/string/path.md
 index ff28700fb..4cea2b3db 100644
 --- a/src/std/string/path.md

@@ -1,6 +1,6 @@
 ;;; Run the test suites of one file. gxtest itself needs :std/os/process, which isn't on Windows.
 (import :gerbil/expander :std/test/base :std/iter :std/error :std/log)
-(when (getenv "GERBIL_LOG_LEVEL" #f) (add-system-sink! (console-log-sink)))
+(when (getenv "GERBIL_LOG_LEVEL" #f) (add-system-sink! (stderr-log-sink)))
 (def (eval-export export)
   (eval (binding-id (core-resolve-module-export export))))
 (def (run file)

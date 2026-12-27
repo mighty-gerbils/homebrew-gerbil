@@ -88,3 +88,5 @@ std/os/memory-test.ss
 std/os/private-test.ss
 std/os/socket-test.ss
 std/string/path-test.ss
+std/net/ssl/socket-test.ss
+std/net/ssl/ssl-test.ss
