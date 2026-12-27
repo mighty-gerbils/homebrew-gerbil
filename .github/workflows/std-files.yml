@@ -66,6 +66,16 @@ jobs:
         with:
           path: files.tgz
           key: files-${{ github.run_id }}
+      - run: |
+          export PATH=$PWD/gerbil/build/bin:$PATH
+          for o in "" "-:d-"; do
+            timeout 30 gxi.exe $o console.ss < /dev/null; cat console.txt
+            timeout 30 gxi.exe $o console.ss < /dev/null | cat; cat console.txt
+          done
+      - run: |
+          $env:PATH = "$PWD\gerbil\build\bin;$env:PATH"
+          gxi.exe console.ss; cat console.txt
+        shell: pwsh
       - run: ./files-tests.sh 2>&1 | tee logs/tests.log
         timeout-minutes: 20
       - if: always()

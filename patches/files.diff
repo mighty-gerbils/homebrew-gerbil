@@ -515,6 +515,22 @@ index bf6a40297..f5c4c06ef 100644
   return job;
  }
  
+diff --git a/src/std/encoding/protobuf/protobuf-test.ss b/src/std/encoding/protobuf/protobuf-test.ss
+index 33437ed96..b700255f0 100644
+--- a/src/std/encoding/protobuf/protobuf-test.ss
++++ b/src/std/encoding/protobuf/protobuf-test.ss
+@@ -398,9 +398,10 @@
+           (def lib (path-expand "lib" dir))
+           (def (write-file! name text)
+             (call-with-output-file (path-expand name src) (cut display text <>)))
++          (def separator (cond-expand (windows ";") (else ":")))
+           ;; stderr goes into the result, so that a failed check shows it
+           (def (run! . args)
+-            (run-process ["env" (string-append "GERBIL_LOADPATH=" lib ":" (getenv "GERBIL_LOADPATH" ""))
++            (run-process ["env" (string-append "GERBIL_LOADPATH=" lib separator (getenv "GERBIL_LOADPATH" ""))
+                           args ...]
+                          stderr-redirection: #t check-status: #f))
+           (create-directory src)
 diff --git a/src/std/interactive-test.ss b/src/std/interactive-test.ss
 index 13e5ccc78..f3d1a6069 100644
 --- a/src/std/interactive-test.ss

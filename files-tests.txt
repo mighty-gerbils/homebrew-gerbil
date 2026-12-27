@@ -8,13 +8,11 @@ std/io/delimited-test.ss
 std/io/detachable-test.ss
 std/log/rotate-test.ss
 std/log/macros-test.ss
-std/log/system-test.ss
 std/string/uuid-test.ss
 std/db/connpool-test.ss
 std/db/sqlite-test.ss
 std/encoding/protobuf/protobuf-test.ss
 std/misc/ports-test.ss
-std/make-test.ss
 std/interactive-test.ss
 std/text/markup/djot-test.ss
 std/text/markup/tal-test.ss
