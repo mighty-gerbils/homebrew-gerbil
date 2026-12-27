@@ -243,8 +243,10 @@
                                                          (cons "Content-Type" (mime-file-type path))
                                                          (cons "Cache-Control" "no-cache")]
                                                         #f #f))
-                                 path: "/new" (patched-caching-file-handler path)
-                                 path: "/new-without-cache-control" (patched-caching-file-handler path cache-control: #f))
+                                 ;; the patched handler as it is by default, and with the options
+                                 path: "/new-off" (patched-caching-file-handler path)
+                                 path: "/new" (patched-caching-file-handler path validators: #t
+                                                                            cache-control: "no-cache"))
             log: (stderr-log-sink)
             listen: [(string-append "inet4:127.0.0.1:" port)]))))
     (Server-start! server)

@@ -14,15 +14,20 @@ printf GZ > $site/app.js.gz
 printf 'hashed bundle' > $site/app/main-1a2b3c.js
 head -c 10000 /dev/zero | tr '\0' B > $site/medium.txt
 cd $gerbil
-./run.sh gxhttpd config -c $work/site.conf --root $site \
-  --listen '("inet4:127.0.0.1:8080")' --log-dir $work/logs \
-  --cache-control '(("/app" . "public, max-age=31536000, immutable"))'
-./run.sh gxhttpd config -c $work/site.conf --print
-./run.sh gxhttpd -G $work/gp server -c $work/site.conf > $work/server.log 2>&1 &
-pid=$!
-trap 'kill $pid 2>/dev/null || true; cat $work/server.log' EXIT
-for i in $(seq 100); do curl -s -o /dev/null http://127.0.0.1:8080/ && break; sleep 0.2; done
-
+start () {
+  ./run.sh gxhttpd config -c $work/site.conf --print
+  ./run.sh gxhttpd -G $work/gp server -c $work/site.conf > $work/server.log 2>&1 &
+  pid=$!
+  for i in $(seq 100); do curl -s -o /dev/null http://127.0.0.1:8080/ && return; sleep 0.2; done
+  cat $work/server.log; exit 1
+}
+stop () {
+  pkill -f "gxhttpd -G $work/gp server" || true
+  wait $pid || true
+  cat $work/server.log
+  for i in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:8080/ || return 0; sleep 0.2; done
+}
+trap 'pkill -f "gxhttpd -G $work/gp server" || true' EXIT
 fail=0
 # request PATH EXPECTED-STATUS [curl args...]: the head of the response in $work/head
 request () {
@@ -42,6 +47,19 @@ expect () { # expect NAME VALUE
   if [ "$(field "$1")" != "$2" ]; then echo "!!! expected $1: $2"; fail=1; fi
 }
 
+# by default: no validators, no Cache-Control, no 304
+./run.sh gxhttpd config -c $work/site.conf --root $site \
+  --listen '("inet4:127.0.0.1:8080")' --log-dir $work/logs
+start
+request / 200 -H 'If-None-Match: *'
+expect ETag ""; expect Last-Modified ""; expect Cache-Control ""
+request /app.js 200 -H 'Accept-Encoding: br' -H 'If-Modified-Since: Fri, 31 Dec 9999 23:59:59 GMT'
+expect ETag ""; expect Content-Encoding br
+stop
+# validators, and Cache-Control by path
+./run.sh gxhttpd config -c $work/site.conf --enable-validators \
+  --cache-control '(("/" . "no-cache") ("/app" . "public, max-age=31536000, immutable"))'
+start
 request / 200
 expect Cache-Control no-cache
 etag=$(field ETag); lm=$(field Last-Modified)

@@ -22,10 +22,11 @@ wrk -t2 -c16 -d3s http://127.0.0.1:8090/base > /dev/null
 wrk -t2 -c16 -d3s http://127.0.0.1:8090/new > /dev/null
 rate () { wrk -t2 -c16 -d8s "$@" | sed -n 's/^Requests\/sec: *//p'; }
 echo "=== /base-fields"; curl -sS -D - -o /dev/null http://127.0.0.1:8090/base-fields
+echo "=== /new-off"; curl -sS -D - -o /dev/null http://127.0.0.1:8090/new-off
 echo "requests/s, 2 threads, 16 connections, 8 s each, alternating"
 echo "/base: staging; /base-fields: staging with constant fields as long as /new's;"
-echo "/new: the patched handler; /new-ncc: without Cache-Control; /new 304: with If-None-Match"
-paths=(base base-fields new new-without-cache-control new-304)
+echo "/new-off: the patched handler by default; /new: with validators and no-cache; /new 304: with If-None-Match"
+paths=(base new-off base-fields new new-304)
 url () { echo http://127.0.0.1:8090/${1%-304}; }
 for round in 1 2 3 4 5 6; do
   # forward in odd rounds, backward in even ones, so that order does not favor one
@@ -35,6 +36,6 @@ for round in 1 2 3 4 5 6; do
     p=${paths[$i]}
     if [ $p = new-304 ]; then got[$p]=$(rate -H "$inm" $(url $p)); else got[$p]=$(rate $(url $p)); fi
   done
-  echo "round $round: /base ${got[base]}, /base-fields ${got[base-fields]}, /new ${got[new]}," \
-       "/new-ncc ${got[new-without-cache-control]}, /new 304 ${got[new-304]}"
+  echo "round $round: /base ${got[base]}, /new-off ${got[new-off]}, /base-fields ${got[base-fields]}," \
+       "/new ${got[new]}, /new 304 ${got[new-304]}"
 done
