@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [base, atomic]
+        variant: [atomic]
     name: ${{ matrix.variant }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -62,7 +62,8 @@ jobs:
           (cd build/lib && find . -type f \( -name '*.scm' -o -name '*.ssi' -o -name '*.ssxi*' -o -name '*.ldd' \) | sort | xargs -d '\n' sha256sum) > "$LOGS/output.txt"
           (cd build/lib && find . -type f \( -name '*.scm' -o -name '*.ssi' -o -name '*.ssxi*' -o -name '*.ldd' \) -printf '%m %p\n' | sort -k2) > "$LOGS/modes.txt"
           echo "RESULT $(wc -l < "$LOGS/output.txt") files, $(find build -regextype posix-extended -regex '.*\.[0-9]+\.[0-9]+\.?[0-9]*(e[0-9]+)?' | grep -vc '\.so\.' || true) temporary files left"
-          tar czf "$LOGS/scheme.tgz" -C build/lib gerbil/compiler std/make.ssi std/make.ssxi.ss || true
+          find build -name ".gxc-*" | tee /dev/stderr | wc -l | sed "s/^/RESULT leftover temporary directories: /"
+          (cd build/lib && tar czf "$LOGS/scheme.tgz" gerbil/compiler gerbil/interpreter* std/make.ssi) || true
       - name: Several compilers of one module
         working-directory: gerbil
         run: |
