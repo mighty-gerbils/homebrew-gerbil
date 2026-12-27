@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 14:03:00 -0700
+Date: Sun, 27 Dec 2026 14:48:31 -0700
 Subject: [PATCH] Windows
 
 ---
@@ -20,7 +20,7 @@ Subject: [PATCH] Windows
  src/gerbil/runtime/util.ss                    |   8 +-
  src/gerbil/test/compiler-test.ss              |  76 ++-
  src/gerbil/test/gxc-test.ss                   |  48 +-
- src/std/build-spec.ss                         |  48 +-
+ src/std/build-spec.ss                         |  49 +-
  src/std/build-std.ss                          |   7 +-
  src/std/build-windows.ss                      | 168 +++++
  src/std/cli/getopt-test.ss                    |   3 +-
@@ -28,14 +28,14 @@ Subject: [PATCH] Windows
  src/std/crypto/kdf.ss                         |  39 +-
  src/std/crypto/libcrypto.ss                   | 179 ++++--
  src/std/encoding/protobuf/protobuf-test.ss    |   3 +-
- src/std/ensemble/agent-test.ss                |   2 +-
+ src/std/ensemble/agent-test.ss                |   4 +-
  src/std/ensemble/agent.md                     |   3 +
  src/std/ensemble/agent/proto.ss               |  12 +-
  src/std/ensemble/agent/server.ss              |   6 +-
  src/std/ensemble/agent/stores.ss              |   3 +-
  src/std/ensemble/client-test.ss               |   3 +-
  src/std/ensemble/client/config.ss             |   7 +-
- src/std/ensemble/client/shell-test.ss         |  85 ++-
+ src/std/ensemble/client/shell-test.ss         |  87 ++-
  src/std/ensemble/client/shell.md              |   3 +
  src/std/ensemble/client/shell.ss              |  94 ++-
  src/std/ensemble/config.ss                    |   4 +-
@@ -85,7 +85,7 @@ Subject: [PATCH] Windows
  src/std/io/filename.md                        |  42 ++
  src/std/io/filename.ss                        |  45 ++
  src/std/io/socket/api.ss                      |  11 +-
- src/std/io/socket/socket-test.ss              |  22 +-
+ src/std/io/socket/socket-test.ss              |  42 +-
  src/std/io/tempfile.md                        |   5 +
  src/std/io/tempfile.ss                        |  69 +-
  src/std/make-test.ss                          | 213 +++++--
@@ -100,17 +100,19 @@ Subject: [PATCH] Windows
  src/std/net/ssl.md                            |   8 +
  src/std/net/ssl/authority-test.ss             |  16 +-
  src/std/net/ssl/authority.md                  |   2 +
- src/std/net/ssl/authority.ss                  |  97 ++-
+ src/std/net/ssl/authority.ss                  | 101 ++-
  src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
  src/std/net/ssl/libssl.ss                     |  57 +-
  src/std/net/ssl/mutual-tls-test.ss            |  18 +-
  src/std/net/ssl/socket-test.ss                |  43 +-
  src/std/os.md                                 |   2 +
+ src/std/os/descriptor-test.ss                 | 126 ++++
  src/std/os/device.md                          |   3 +
- src/std/os/device.ss                          | 139 ++++
+ src/std/os/device.ss                          | 133 ++++
+ src/std/os/error-test-support.ss              |  61 ++
  src/std/os/error.md                           |   3 +
- src/std/os/error.ss                           | 130 ++++
+ src/std/os/error.ss                           | 153 +++++
  src/std/os/exec-test.ss                       |   4 +-
  src/std/os/exec.md                            |   3 +
  src/std/os/exec.ss                            |   9 +
@@ -122,9 +124,9 @@ Subject: [PATCH] Windows
  src/std/os/flock.ss                           |  50 +-
  src/std/os/hostname.md                        |   2 +-
  src/std/os/hostname.ss                        |  34 +-
- src/std/os/link-test.ss                       |  85 +++
+ src/std/os/link-test.ss                       | 108 ++++
  src/std/os/link.md                            |  81 +++
- src/std/os/link.ss                            | 308 +++++++++
+ src/std/os/link.ss                            | 309 +++++++++
  src/std/os/memory-native-test.ss              |   2 +-
  src/std/os/memory-native.h                    |  14 +
  src/std/os/memory-native.ss                   |   2 +-
@@ -144,7 +146,7 @@ Subject: [PATCH] Windows
  src/std/os/process-windows.ss                 | 117 ++++
  src/std/os/process.md                         |  27 +
  src/std/os/process.ss                         | 151 ++++-
- src/std/os/pty-native.h                       |  63 ++
+ src/std/os/pty-native.h                       |  66 ++
  src/std/os/pty-test.ss                        |   4 +-
  src/std/os/pty.md                             |   4 +
  src/std/os/pty.ss                             |  14 +-
@@ -173,16 +175,20 @@ Subject: [PATCH] Windows
  src/tools/gxhttpd.md                          |   1 +
  src/tools/gxpkg-test.ss                       |  18 +-
  src/tools/gxpkg.md                            |   4 +
- src/tools/gxpkg.ss                            |  47 +-
+ src/tools/gxpkg.ss                            |  50 +-
  src/tools/gxpkg/install-test.ss               |   4 +-
  src/tools/gxpkg/resolve-test.ss               |   9 +-
+ src/tools/gxrun-test.ss                       |  23 +-
+ src/tools/gxtags-test.ss                      |   6 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 174 files changed, 6552 insertions(+), 748 deletions(-)
+ 178 files changed, 6836 insertions(+), 756 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
  create mode 100644 src/std/io/filename.ss
+ create mode 100644 src/std/os/descriptor-test.ss
+ create mode 100644 src/std/os/error-test-support.ss
  create mode 100644 src/std/os/link-test.ss
  create mode 100644 src/std/os/link.md
  create mode 100644 src/std/os/link.ss
@@ -1076,7 +1082,7 @@ index bb137d6a4..f73339bde 100644
          (check (execute (path-expand "bin/test-program" gerbil-path))
                 => (string-append "hello " (gerbil-system-version-string)))))))
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 732ca45d6..1982f1c80 100644
+index 732ca45d6..f7f725be0 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
 @@ -3,6 +3,12 @@
@@ -1092,7 +1098,7 @@ index 732ca45d6..1982f1c80 100644
  (def (build-spec . _)
    `(;; v0.19 stdlib
      (gxc: "build-config" (extra-inputs: ("build-features.ss")))
-@@ -57,29 +63,35 @@
+@@ -57,35 +63,42 @@
      "ffi"
      "ffi-test-support"
      "os/error"
@@ -1140,7 +1146,14 @@ index 732ca45d6..1982f1c80 100644
      "os/process"
      (gxc: "os/exec" "-cc-options" "-D_GNU_SOURCE")
      "os/signal"
-@@ -291,6 +303,12 @@
+     (gxc: "os/signal-test-support" (extra-inputs: ("os/signal.ss")))
+     ,@(cond-expand
+         (linux '("os/signalfd"))
++        (windows '("os/error-test-support"))
+         (darwin '((gxc: "os/kqueue" "-cc-options" "-Wno-deprecated-declarations")))
+         (bsd '("os/kqueue"))
+         (else '()))
+@@ -291,6 +304,12 @@
                             (if (enable-shared?)
                               [(string-append "-L" (gerbil-libdir)) "-lgambit"]
                               []))))
@@ -1153,7 +1166,7 @@ index 732ca45d6..1982f1c80 100644
        (else
         `(gxc: "net/ssl/libssl"
  	      "-ld-options" ,(ldflags "libssl" "-lssl"))))
-@@ -302,7 +320,10 @@
+@@ -302,7 +321,10 @@
      (gxc: "net/ssl/authority"
            "-cc-options" ,(cppflags "libssl" "")
            "-ld-options" ,(append-options (ldflags "libssl" "-lssl")
@@ -1165,7 +1178,7 @@ index 732ca45d6..1982f1c80 100644
      "net/ssl/interface"
      "net/ssl/socket"
      "net/ssl/client"
-@@ -368,6 +389,7 @@
+@@ -368,6 +390,7 @@
  
      "net/uri"
      "net/url"
@@ -1193,7 +1206,7 @@ index 49f42ec01..14be73000 100644
 +    (apply make spec dependency-processes: #t args)))
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
 new file mode 100644
-index 000000000..798d765ad
+index 000000000..3903983b8
 --- /dev/null
 +++ b/src/std/build-windows.ss
 @@ -0,0 +1,168 @@
@@ -1227,7 +1240,7 @@ index 000000000..798d765ad
 +    "net/smtp/interface" "net/smtp/session" "net/smtp/client" "net/smtp/connection"
 +    "net/smtp/auth" "net/smtp/api" "net/smtp" "net/repl" "net/s3/client" "net/s3"
 +    "net/waf/operator" "net/waf/rule" "net/waf/url" "net/waf"
-+    "os/fcntl" "os/private" "os/link" "os/file" "os/flock" "os/pipe" "os/pid" "os/signal" "os/signal-test-support"
++    "os/fcntl" "os/private" "os/link" "os/file" "os/flock" "os/pipe" "os/pid" "os/signal" "os/signal-test-support" "os/error-test-support"
 +    "os/signal-handler" "os/pty" "os/process-windows" "os/process" "os/exec" "shell" "io/file" "io/tempfile"
 +    "log/rotate" "log/api" "log" "db/connpool" "db"
 +    "encoding/protobuf/google/protobuf/any" "encoding/protobuf/google/protobuf/descriptor"
@@ -1755,10 +1768,10 @@ index 33437ed96..b700255f0 100644
                           stderr-redirection: #t check-status: #f))
            (create-directory src)
 diff --git a/src/std/ensemble/agent-test.ss b/src/std/ensemble/agent-test.ss
-index fa0284c9e..367960bca 100644
+index fa0284c9e..cdebb48f1 100644
 --- a/src/std/ensemble/agent-test.ss
 +++ b/src/std/ensemble/agent-test.ss
-@@ -63,7 +63,7 @@
+@@ -63,13 +63,15 @@
                  stderr-redirection: #f]))
      (unwind-protect!
        ;; Cold-loading individual .o1 bundles under macOS dyld/AMFI can exceed 15s.
@@ -1767,6 +1780,14 @@ index fa0284c9e..367960bca 100644
          (cond
           ((file-exists? socket) (proc))
           ((time-seconds-before? deadline) (thread-sleep! .05) (loop deadline))
+          (else (raise-timeout agent-test "agent failed to start"))))
+       (ignore-errors (kill (process-pid child) SIGTERM))
+       (process-status child)
++      ;; gxi.exe has ended; gerbil.exe, which it started, ends a moment later and has files open
++      (cond-expand (windows (thread-sleep! 1)) (else))
+       (close-port child))))
+ 
+ (def agent-test
 diff --git a/src/std/ensemble/agent.md b/src/std/ensemble/agent.md
 index ab9a41c6e..d43379bfa 100644
 --- a/src/std/ensemble/agent.md
@@ -1914,7 +1935,7 @@ index 40dc5c779..7ff98812e 100644
  
  (def (read-client-config (directory : :string))
 diff --git a/src/std/ensemble/client/shell-test.ss b/src/std/ensemble/client/shell-test.ss
-index c938546da..6c9c68c33 100644
+index c938546da..ad66f1e4b 100644
 --- a/src/std/ensemble/client/shell-test.ss
 +++ b/src/std/ensemble/client/shell-test.ss
 @@ -5,17 +5,20 @@
@@ -1939,7 +1960,7 @@ index c938546da..6c9c68c33 100644
            ./shell)
    (export shell-test)
  
-@@ -163,17 +166,71 @@
+@@ -163,17 +166,73 @@
          (device-close master)
          (device-close slave))))
  
@@ -1975,7 +1996,9 @@ index c938546da..6c9c68c33 100644
 +                            : Execution)
 +                       (result (attach-shell job) : ShellResult))
 +                 (displayln "exit=" result.exit.code)
-+                 (force-output)))))))
++                 (force-output)))
++             ;; the terminal writes more than the shell, so the history can't be tiny
++             (ExecConfig grace: .1)))))
 +
 +     (def (expect-output (output : Reader) (marker : :string))
 +       (let ((size (string-length marker)) (byte (make-u8vector 1)))
@@ -4638,10 +4661,10 @@ index 667cf1e17..68678e882 100644
  (def default-connect-timeout
    (IOTimeout 5))
 diff --git a/src/std/io/socket/socket-test.ss b/src/std/io/socket/socket-test.ss
-index fcd621f85..b15a77658 100644
+index fcd621f85..c4473d4be 100644
 --- a/src/std/io/socket/socket-test.ss
 +++ b/src/std/io/socket/socket-test.ss
-@@ -97,6 +97,23 @@
+@@ -97,6 +97,43 @@
              (check-exception (Socket-close (stream-listen addr sockopts: options))
                               contract-violation-error?))
            [[SOL_SOCKET.SO_REUSEADDR] [[#f . 1]]])))
@@ -4650,6 +4673,26 @@ index fcd621f85..b15a77658 100644
 +             (addr (Socket-address srv)))
 +        (unwind-protect
 +          (check-exception (Socket-close (stream-listen addr)) OSError?)
++          (Socket-close srv))))
++    (test-case "a port is free when its listener closes, also with an open connection"
++      (let* ((srv (tcp-listen (InetAddress localhost4 0)))
++             (addr (Socket-address srv))
++             (worker (spawn/name 'accept (lambda () (ServerSocket-accept srv))))
++             (cli (tcp-connect addr (IOTimeout 2)))
++             (peer (thread-join! worker)))
++        (unwind-protect
++          (begin
++            (Socket-close srv)
++            (let (next (tcp-listen addr))
++              (check (Socket-address next) => addr)
++              (Socket-close next))
++            ;; the old connection goes on
++            (let (buffer (make-u8vector 5))
++              (StreamSocket-send cli (string->utf8 "hello"))
++              (StreamSocket-recv peer buffer)
++              (check (utf8->string buffer) => "hello")))
++          (Socket-close cli)
++          (Socket-close peer)
 +          (Socket-close srv))))
 +    (test-case "sharing a port on purpose"
 +      (let* ((options [[SOL_SOCKET.SO_REUSEPORT . 1] default-listen-sockopts ...])
@@ -4665,7 +4708,7 @@ index fcd621f85..b15a77658 100644
      (test-case "tcp connect completes handshake before returning"
        (check (and (fixnum? ENOTCONN) (fxpositive? ENOTCONN)) => #t)
        (let* ((srv (tcp-listen (InetAddress localhost4 0)))
-@@ -247,7 +264,10 @@
+@@ -247,7 +284,10 @@
          (check (thread-join! server) => #!void)))
      (test-case "multicast echo"
        (let* ((input "the quick brown fox jumped over the fence")
@@ -5581,7 +5624,7 @@ index d63e899d5..358a01eff 100644
  procedure raises an `IOError` and removes any file it created.
  
 diff --git a/src/std/net/ssl/authority.ss b/src/std/net/ssl/authority.ss
-index 90cd097b7..e498336c3 100644
+index 90cd097b7..85a0af5a6 100644
 --- a/src/std/net/ssl/authority.ss
 +++ b/src/std/net/ssl/authority.ss
 @@ -10,7 +10,17 @@
@@ -5621,7 +5664,7 @@ index 90cd097b7..e498336c3 100644
       && X509_set_pubkey(cert, key) == 1) {
    BN_free(serial);
    return cert;
-@@ -94,33 +104,88 @@ static const EVP_MD *ffi_ca_digest(EVP_PKEY *key)
+@@ -94,33 +104,90 @@ static const EVP_MD *ffi_ca_digest(EVP_PKEY *key)
   return EVP_sha256();
  }
  
@@ -5656,7 +5699,7 @@ index 90cd097b7..e498336c3 100644
 +  errno = gerbil_errno(GetLastError());
 +  fd = -1;
 + } else {
-+  fd = _open_osfhandle((intptr_t)file, _O_WRONLY | _O_BINARY | _O_NOINHERIT);
++  fd = ___CRT_FD(_open_osfhandle((intptr_t)file, _O_WRONLY | _O_BINARY | _O_NOINHERIT));
 +  if (fd < 0) {
 +   int err = errno;
 +   CloseHandle(file);
@@ -5671,13 +5714,15 @@ index 90cd097b7..e498336c3 100644
 + return fd;
 +}
 +
-+#define ffi_ca_fdopen(fd) _fdopen(fd, "wb")
-+#define ffi_ca_sync(fd) _commit(fd)
++#define ffi_ca_fdopen(fd) ___CRT_FD(_fdopen(fd, "wb"))
++#define ffi_ca_sync(fd) ___CRT_FD(_commit(fd))
++#define ffi_ca_close(fd) ___CRT_FD(_close(fd))
 +#else
 +#define ffi_ca_create(path, mode) open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode)
 +#define ffi_ca_unlink(path) unlink(path)
 +#define ffi_ca_fdopen(fd) fdopen(fd, "w")
 +#define ffi_ca_sync(fd) fsync(fd)
++#define ffi_ca_close(fd) close(fd)
 +#endif
 +
  /* write a key or a certificate to a file that must not exist yet; 0 when it fails, and then no file is left */
@@ -5695,8 +5740,9 @@ index 90cd097b7..e498336c3 100644
 + file = ffi_ca_fdopen(fd);
   if (!file) {
    err = errno;
-   close(fd);
+-  close(fd);
 -  unlink(path);
++  ffi_ca_close(fd);
 +  ffi_ca_unlink(path);
    ffi_ca_fail("cannot write", path, strerror(err));
    return 0;
@@ -5716,7 +5762,7 @@ index 90cd097b7..e498336c3 100644
    ffi_ca_fail("cannot write", path, err ? strerror(err) : ffi_ca_openssl_reason());
   }
   return ok;
-@@ -134,7 +199,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+@@ -134,7 +201,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
   int ok = 0;
   ERR_clear_error();
   key = EVP_EC_gen("P-384");
@@ -5725,7 +5771,7 @@ index 90cd097b7..e498336c3 100644
   subject = X509_NAME_new();
   if (!cert || !subject
       || X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_UTF8, (const unsigned char *)name, -1, -1, 0) != 1
-@@ -149,7 +214,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+@@ -149,7 +216,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
   } else if (ffi_ca_write(key_path, 0600, key, NULL)) {
    ok = ffi_ca_write(cert_path, 0644, NULL, cert);
    if (!ok) {
@@ -5734,7 +5780,7 @@ index 90cd097b7..e498336c3 100644
    }
   }
   X509_NAME_free(subject);
-@@ -162,7 +227,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+@@ -162,7 +229,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
     with the context and never written. The certificates issued are kept, the one used last first, and at most
     FFI_CA_KEPT of them: a client chooses the names, so their number has no other limit. */
  #define FFI_CA_KEPT 256
@@ -5743,7 +5789,7 @@ index 90cd097b7..e498336c3 100644
  #define FFI_CA_NAME 254
  
  struct ffi_ca_issued {
-@@ -422,12 +487,16 @@ fail:
+@@ -422,12 +489,16 @@ fail:
  END-C
  )
  
@@ -6072,6 +6118,138 @@ index 79893f84f..62f5a39e2 100644
  | [`:std/os/fcntl`](os/fcntl.md) | Inspect or change descriptor flags. |
  | [`:std/os/flock`](os/flock.md) | Coordinate access with file locks. |
  | [`:std/os/memory`](os/memory.md) | Work with native memory. |
+diff --git a/src/std/os/descriptor-test.ss b/src/std/os/descriptor-test.ss
+new file mode 100644
+index 000000000..5d61f430c
+--- /dev/null
++++ b/src/std/os/descriptor-test.ss
+@@ -0,0 +1,126 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Operations on file descriptors that aren't open
++(import :std/test
++        :std/io/tempfile
++        :std/misc/process
++        ./device
++        ./error
++        ./fcntl
++        ./file
++        ./flock
++        ./pipe
++        ./pty)
++(cond-expand
++  (windows (import ./error-test-support))
++  (else))
++(export descriptor-test)
++
++(def (bad-descriptor? e)
++  (and (os-error? e) (fx= (OSError-errno e) EBADF)))
++
++;; A file is open here, and then its descriptor isn't, but the device doesn't know that.
++(def (check-operations)
++  (call-with-temporary-directory "descriptor-"
++    (lambda (root)
++      (def path (path-expand "file" root))
++      (def buffer (make-u8vector 4 1))
++      (def file (open-file-device path (fxior O_RDWR O_CREAT) #o600))
++      (def fd (OSDevice-fd file))
++      (check (device-write file buffer 0 4) => 4)
++      (check (file-device-seek file 0 SEEK_SET) => 0)
++      (check (device-read file buffer 0 4) => 4)
++      (file-device-sync file)
++      (flock file LOCK_EX)
++      (flock file LOCK_UN)
++      (device-close file)
++      (let-values (((in out) (pipe)))
++        (device-close in)
++        (device-close out))
++      (let (closed (FileDevice #f fd DIRECTION-INOUT path))
++        (check (device-write closed buffer 0 4) =>! bad-descriptor?)
++        (check (device-read closed buffer 0 4) =>! bad-descriptor?)
++        (check (file-device-seek closed 0 SEEK_SET) =>! bad-descriptor?)
++        (check (file-device-sync closed) =>! bad-descriptor?)
++        (check (flock closed LOCK_EX) =>! bad-descriptor?))
++      (check (fcntl-getfl fd) =>! bad-descriptor?)
++      (check (fcntl-getfd fd) =>! bad-descriptor?)
++      (check (terminal-size fd) =>! bad-descriptor?)
++      (check (__close-fd fd) =>! bad-descriptor?))))
++
++(def program-source #<<END
++(import :std/os/error-test-support :std/os/device :std/os/error :std/os/fcntl :std/os/file
++        :std/os/flock :std/os/pty)
++(export main)
++
++(defrule (errno-of expr)
++  (try expr (catch (os-error? e) (OSError-errno e))))
++
++(def (main thread path)
++  (def thread? (equal? thread "thread"))
++  (install-invalid-parameter-handlers! thread?)
++  (let* ((buffer (make-u8vector 4 1))
++         (file (open-file-device path (fxior O_RDWR O_CREAT) #o600))
++         (fd (OSDevice-fd file))
++         (written (device-write file buffer 0 4))
++         (position (file-device-seek file 0 SEEK_SET))
++         (read (device-read file buffer 0 4))
++         (synced (file-device-sync file)))
++    (device-close file)
++    (let* ((closed (FileDevice #f fd DIRECTION-INOUT path))
++           (errors [(errno-of (device-write closed buffer 0 4))
++                    (errno-of (device-read closed buffer 0 4))
++                    (errno-of (file-device-seek closed 0 SEEK_SET))
++                    (errno-of (file-device-sync closed))
++                    (errno-of (flock closed LOCK_EX))
++                    (errno-of (fcntl-getfl fd))
++                    (errno-of (terminal-size fd))
++                    (errno-of (__close-fd fd))]))
++      (write [[written position read synced] errors (invalid-parameter-count)
++              (invalid-parameter-handlers-installed? thread?)]))))
++
++END
++)
++
++(def descriptor-test
++  (test-suite "file descriptors that aren't open"
++    (test-case "each operation raises EBADF"
++      (check-operations))
++
++    (cond-expand
++      (windows
++       (test-case "the handler of the program stays, and isn't called"
++         (for-each
++           (lambda (thread?)
++             (install-invalid-parameter-handlers! thread?)
++             (check-operations)
++             (check (invalid-parameter-handlers-installed? thread?) => #t))
++           '(#f #t))
++         (check (invalid-parameter-count) => 0))
++
++       ;; as a program that embeds Gerbil and has a handler of its own
++       (test-case "an executable that installs a handler after its start"
++         (call-with-temporary-directory "descriptor-"
++           (lambda (root)
++             (def source (path-expand "program.ss" root))
++             (def program (path-expand "program.exe" root))
++             (call-with-output-file source (cut write-string program-source <>))
++             (run-process [(path-expand "~~bin/gxc.exe") "-d" root "-exe" "-o" program source]
++                          stderr-redirection: #t)
++             (for-each
++               (lambda (thread)
++                 ;; the operations that work, the errors, the calls of the handler, and whether
++                 ;; it is installed
++                 (check (run-process [program thread (path-expand "file" root)])
++                        => (object->string [[4 0 4 0] (make-list 8 EBADF) 0 #t])))
++               '("process" "thread")))))
++
++       (test-case "loading the library doesn't change the handler of the program"
++         (check (run-process
++                 [(path-expand "~~bin/gxi.exe")
++                  "-e" "(import :std/os/error-test-support)"
++                  "-e" "(install-invalid-parameter-handlers! #f)"
++                  "-e" "(import :std/os/error :std/os/device :std/os/file :std/os/pipe :std/os/pty :std/os/process)"
++                  "-e" "(write (invalid-parameter-handlers-installed? #f))"])
++                => "#t")))
++      (else))))
 diff --git a/src/std/os/device.md b/src/std/os/device.md
 index 7940f3067..e41046d15 100644
 --- a/src/std/os/device.md
@@ -6087,10 +6265,10 @@ index 7940f3067..e41046d15 100644
  
  | Binding | Purpose |
 diff --git a/src/std/os/device.ss b/src/std/os/device.ss
-index 71c43d647..1af3ceb8d 100644
+index 71c43d647..f3cf13c97 100644
 --- a/src/std/os/device.ss
 +++ b/src/std/os/device.ss
-@@ -176,6 +176,145 @@
+@@ -176,6 +176,139 @@
    (do-syscall (__close fd)))
  
  (cond-expand
@@ -6099,7 +6277,7 @@ index 71c43d647..1af3ceb8d 100644
 +
 +   ;; A file descriptor is one of the C library, for a file, a pipe, a console or a socket.
 +   ;; For the C code of a module that has (C-ffi-macrology) and (C-windows-errors):
-+   ;; - gerbil_fd_handle(fd) and gerbil_fd_socket(fd) give what is below a file descriptor;
++   ;; - gerbil_fd_socket(fd) gives the socket of a file descriptor, as gerbil_fd_handle the handle;
 +   ;; - gerbil_socket_fd(s) gives the file descriptor for a new socket, or a negative errno, and
 +   ;;   then the socket is closed. The file descriptor owns the socket: close it with __close-fd.
 +   (defrule (C-windows-devices)
@@ -6108,12 +6286,6 @@ index 71c43d647..1af3ceb8d 100644
 +#define ___GERBIL_WINDOWS_DEVICES
 +#include <io.h>
 +#include <fcntl.h>
-+
-+static ___GERBIL_UNUSED HANDLE gerbil_fd_handle (int fd)
-+{
-+  intptr_t h = _get_osfhandle (fd);
-+  return h == -2 ? INVALID_HANDLE_VALUE : (HANDLE)h; /* -2: a standard stream without a handle */
-+}
 +
 +static ___GERBIL_UNUSED SOCKET gerbil_fd_socket (int fd)
 +{
@@ -6132,7 +6304,7 @@ index 71c43d647..1af3ceb8d 100644
 +  int fd;
 +  if (s == INVALID_SOCKET)
 +    return -gerbil_errno (WSAGetLastError ());
-+  fd = _open_osfhandle ((intptr_t)s, _O_BINARY);
++  fd = ___CRT_FD (_open_osfhandle ((intptr_t)s, _O_BINARY));
 +  if (fd < 0)
 +    {
 +      fd = -errno;
@@ -6157,7 +6329,7 @@ index 71c43d647..1af3ceb8d 100644
 +  if (count == 0)
 +    return 0;
 +  if (GetFileType (h) != FILE_TYPE_PIPE)
-+    return ___TRAP_ERRNO (_read (fd, buf, count));
++    return ___TRAP_ERRNO (___CRT_FD (_read (fd, buf, count)));
 +  if (gerbil_is_socket (h))
 +    return ___TRAP_WSA (recv ((SOCKET)h, buf, count, 0));
 +  if (ReadFile (h, buf, count, &n, NULL))
@@ -6179,7 +6351,7 @@ index 71c43d647..1af3ceb8d 100644
 +  if (count == 0)
 +    return 0;
 +  if (GetFileType (h) != FILE_TYPE_PIPE)
-+    return ___TRAP_ERRNO (_write (fd, buf, count));
++    return ___TRAP_ERRNO (___CRT_FD (_write (fd, buf, count)));
 +  if (gerbil_is_socket (h))
 +    return ___TRAP_WSA (send ((SOCKET)h, buf, count, 0));
 +  /* With PIPE_NOWAIT, nothing is written when there isn't room for all of it. */
@@ -6199,17 +6371,17 @@ index 71c43d647..1af3ceb8d 100644
 +{
 +  HANDLE h = gerbil_fd_handle (fd);
 +  if (h == INVALID_HANDLE_VALUE || !gerbil_is_socket (h))
-+    return ___TRAP_ERRNO (_close (fd));
++    return ___TRAP_ERRNO (___CRT_FD (_close (fd)));
 +  if (SetHandleInformation (h, HANDLE_FLAG_PROTECT_FROM_CLOSE, HANDLE_FLAG_PROTECT_FROM_CLOSE))
 +    {
-+      _close (fd); /* fails, as it should */
++      ___CRT_FD (_close (fd)); /* fails, as it should */
 +      SetHandleInformation (h, HANDLE_FLAG_PROTECT_FROM_CLOSE, 0);
 +      return ___TRAP_WSA (closesocket ((SOCKET)h));
 +    }
 +  else /* not a handle of the kernel, so CloseHandle has no effect on it */
 +    {
 +      int result = ___TRAP_WSA (closesocket ((SOCKET)h));
-+      _close (fd);
++      ___CRT_FD (_close (fd));
 +      return result;
 +    }
 +}
@@ -6236,6 +6408,73 @@ index 71c43d647..1af3ceb8d 100644
    (,(compilation-target? C)
     (import :std/ffi)
     (C-ffi-macrology)
+diff --git a/src/std/os/error-test-support.ss b/src/std/os/error-test-support.ss
+new file mode 100644
+index 000000000..7bef7165a
+--- /dev/null
++++ b/src/std/os/error-test-support.ss
+@@ -0,0 +1,61 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; A program with its own handler for the invalid parameters of the C library of Windows
++;; This doesn't import :std/os/error, so that a test can load that afterwards.
++(import :std/ffi)
++(export install-invalid-parameter-handlers!
++        invalid-parameter-handlers-installed?
++        invalid-parameter-count)
++
++(C-ffi-macrology)
++(C-declare #<<END-C
++#include <stdint.h>
++#include <stdlib.h>
++
++_CRTIMP _invalid_parameter_handler __cdecl
++_set_thread_local_invalid_parameter_handler (_invalid_parameter_handler);
++_CRTIMP _invalid_parameter_handler __cdecl
++_get_thread_local_invalid_parameter_handler (void);
++
++static int test_invalid_parameters = 0;
++
++static void __cdecl test_process_handler (const wchar_t *expression, const wchar_t *function,
++                                          const wchar_t *file, unsigned int line, uintptr_t reserved)
++{
++  test_invalid_parameters++;
++}
++
++static void __cdecl test_thread_handler (const wchar_t *expression, const wchar_t *function,
++                                         const wchar_t *file, unsigned int line, uintptr_t reserved)
++{
++  test_invalid_parameters++;
++}
++
++static void test_install_handlers (int thread)
++{
++  _set_invalid_parameter_handler (test_process_handler);
++  _set_thread_local_invalid_parameter_handler (thread ? test_thread_handler : NULL);
++}
++
++static int test_handlers_installed (int thread)
++{
++  return _get_invalid_parameter_handler () == test_process_handler &&
++         _get_thread_local_invalid_parameter_handler () == (thread ? test_thread_handler : NULL);
++}
++END-C
++)
++
++;; Install a handler for the process, and one for the thread or none.
++(def-C-lambda (install-invalid-parameter-handlers! (thread? : bool))
++  => void
++  "test_install_handlers")
++
++;; Whether they are still the handlers.
++(def-C-lambda (invalid-parameter-handlers-installed? (thread? : bool))
++  => bool
++  "test_handlers_installed")
++
++;; How often they were called.
++(def-C-lambda (invalid-parameter-count)
++  => int
++  "___return(test_invalid_parameters);")
 diff --git a/src/std/os/error.md b/src/std/os/error.md
 index ab0f56bae..c350c6b5b 100644
 --- a/src/std/os/error.md
@@ -6251,10 +6490,10 @@ index ab0f56bae..c350c6b5b 100644
  
  | Binding | Purpose |
 diff --git a/src/std/os/error.ss b/src/std/os/error.ss
-index 9fe484fb4..2fa3de269 100644
+index 9fe484fb4..fa6e988a5 100644
 --- a/src/std/os/error.ss
 +++ b/src/std/os/error.ss
-@@ -89,6 +89,131 @@
+@@ -89,6 +89,154 @@
        ...
        (else rest ...)))))
  
@@ -6266,7 +6505,12 @@ index 9fe484fb4..2fa3de269 100644
 +   ;; once, after (C-ffi-macrology). In its C code,
 +   ;; - gerbil_errno(code) gives the errno for a code of GetLastError or WSAGetLastError;
 +   ;; - ___TRAP_WIN32(expr) is 0, or a negative errno if the BOOL expr is false;
-+   ;; - ___TRAP_WSA(expr) is the result of expr, or a negative errno if it is negative.
++   ;; - ___TRAP_WSA(expr) is the result of expr, or a negative errno if it is negative;
++   ;; - ___CRT_FD(expr) is the result of expr, a call of the C library with a file descriptor.
++   ;;   The library ends the program when the file descriptor isn't open. In ___CRT_FD the
++   ;;   call fails with EBADF, as on other systems. This changes the handler of the thread, and
++   ;;   only during the call: the handler of the process belongs to the program;
++   ;; - gerbil_fd_handle(fd) is the handle of a file descriptor, or INVALID_HANDLE_VALUE.
 +   (defrule (C-windows-errors)
 +     (C-declare #<<END-C
 +#ifndef ___GERBIL_WINDOWS_ERRORS
@@ -6274,6 +6518,9 @@ index 9fe484fb4..2fa3de269 100644
 +#include <winsock2.h>
 +#include <windows.h>
 +#include <errno.h>
++#include <io.h>
++#include <stdint.h>
++#include <stdlib.h>
 +#define ___GERBIL_UNUSED __attribute__((unused))
 +#define ___TRAP_WIN32(expr) ((expr) ? 0 : -gerbil_errno (GetLastError ()))
 +#define ___TRAP_WSA(expr) ({int _r = (expr); (_r<0) ? -gerbil_errno (WSAGetLastError ()) : _r;})
@@ -6366,27 +6613,42 @@ index 9fe484fb4..2fa3de269 100644
 +    default:                        return EIO;
 +    }
 +}
-+#endif
-+END-C
-+))
 +
-+   ;; The C library ends the program for an operation on a file descriptor that isn't open.
-+   ;; On other systems, and with this, the operation returns EBADF.
-+   (C-declare #<<END-C
-+#include <stdlib.h>
-+static void gerbil_invalid_parameter (const wchar_t *expression, const wchar_t *function,
-+                                      const wchar_t *file, unsigned int line, uintptr_t reserved)
++#ifdef _UCRT
++/* the headers of MinGW-w64 don't declare it */
++_CRTIMP _invalid_parameter_handler __cdecl
++_set_thread_local_invalid_parameter_handler (_invalid_parameter_handler);
++
++static ___GERBIL_UNUSED void __cdecl
++gerbil_ignore_invalid_parameter (const wchar_t *expression, const wchar_t *function,
++                                 const wchar_t *file, unsigned int line, uintptr_t reserved)
 +{
 +}
++
++#define ___CRT_FD(expr) ({ \
++  _invalid_parameter_handler _saved = \
++    _set_thread_local_invalid_parameter_handler (gerbil_ignore_invalid_parameter); \
++  __auto_type _result = (expr); \
++  _set_thread_local_invalid_parameter_handler (_saved); \
++  _result; })
++#else /* the old library, msvcrt, has no handler for a thread */
++#define ___CRT_FD(expr) (expr)
++#endif
++
++static ___GERBIL_UNUSED HANDLE gerbil_fd_handle (int fd)
++{
++  intptr_t h = ___CRT_FD (_get_osfhandle (fd));
++  return h == -2 ? INVALID_HANDLE_VALUE : (HANDLE)h; /* -2: a standard stream without a handle */
++}
++#endif
 +END-C
-+)
-+   (C-initialize "_set_invalid_parameter_handler (gerbil_invalid_parameter);"))
++)))
 +  (else))
 +
  (cond-expand
    (,(compilation-target? C)
     (import :std/ffi)
-@@ -104,6 +229,11 @@
+@@ -104,6 +252,11 @@
       => char-string
       "strerror")
  
@@ -6619,7 +6881,7 @@ index 620b5291f..898371c3d 100644
  
  | Binding | Purpose |
 diff --git a/src/std/os/file.ss b/src/std/os/file.ss
-index c41619e60..d295cb977 100644
+index c41619e60..bc34a489a 100644
 --- a/src/std/os/file.ss
 +++ b/src/std/os/file.ss
 @@ -4,7 +4,8 @@
@@ -6764,7 +7026,7 @@ index c41619e60..d295cb977 100644
 +    {
 +      fd = (!follow && gerbil_link_tag (h)) ? -ELOOP : gerbil_check_open (h, flags);
 +      if (fd == 0)
-+        fd = ___TRAP_ERRNO (_open_osfhandle ((intptr_t)h, _O_BINARY | (flags & (O_APPEND | O_CLOEXEC))));
++        fd = ___TRAP_ERRNO (___CRT_FD (_open_osfhandle ((intptr_t)h, _O_BINARY | (flags & (O_APPEND | O_CLOEXEC)))));
 +      if (fd < 0)
 +        CloseHandle (h);
 +    }
@@ -6778,7 +7040,7 @@ index c41619e60..d295cb977 100644
 +  HANDLE h = gerbil_fd_handle (fd);
 +  if (h != INVALID_HANDLE_VALUE && GetFileType (h) != FILE_TYPE_DISK)
 +    return -ESPIPE; /* _lseeki64 returns 0 for a pipe */
-+  result = _lseeki64 (fd, offset, whence);
++  result = ___CRT_FD (_lseeki64 (fd, offset, whence));
 +  return result < 0 ? -errno : result;
 +}
 +
@@ -6936,7 +7198,7 @@ index d4f1dd246..a9f2de1e9 100644
  
  | Binding | Purpose |
 diff --git a/src/std/os/flock.ss b/src/std/os/flock.ss
-index ca8ffd685..b835a9e4f 100644
+index ca8ffd685..f0808a710 100644
 --- a/src/std/os/flock.ss
 +++ b/src/std/os/flock.ss
 @@ -101,14 +101,15 @@
@@ -6999,7 +7261,7 @@ index ca8ffd685..b835a9e4f 100644
 +     "gerbil_flock(___arg1, ___arg2)")
 +
 +   (def-C-syscall (__ftruncate-zero (fd :- :fixnum))
-+     "_chsize(___arg1, 0)")
++     "___CRT_FD(_chsize(___arg1, 0))")
 +
 +   (def-C-const*
 +     LOCK_SH
@@ -7076,10 +7338,10 @@ index b4dd8946e..ab4622d02 100644
  static char* ffi_gethostname() {
 diff --git a/src/std/os/link-test.ss b/src/std/os/link-test.ss
 new file mode 100644
-index 000000000..861331574
+index 000000000..ab21b54e2
 --- /dev/null
 +++ b/src/std/os/link-test.ss
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,108 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; Links to directories, and deleting a tree
@@ -7164,7 +7426,30 @@ index 000000000..861331574
 +          (check (file-exists? (path-expand "file" outside)) => #t)
 +          (delete-tree (path-expand "file" outside))
 +          (check (file-exists? (path-expand "file" outside)) => #f)
-+          (check-exception (delete-tree tree) true))))))
++          (check-exception (delete-tree tree) true))))
++
++    ;; An entry named ~ isn't the home directory. The home is a temporary directory here, and
++    ;; the test stops if that has no effect.
++    (test-case "an entry named ~"
++      (call-with-temporary-directory "link-"
++        (lambda (root)
++          (def home (path-expand "home" root))
++          (def keep (path-expand "keep" home))
++          (def tree (path-expand "tree" root))
++          (def saved (getenv "HOME" #f))
++          (create-directory home)
++          (write-file keep)
++          (unwind-protect
++            (begin
++              (setenv "HOME" home)
++              (when (file-exists? (path-expand "keep" "~"))
++                (create-directory* (string-append tree "/dir"))
++                (write-file (string-append tree "/~"))
++                (write-file (string-append tree "/dir/~"))
++                (delete-tree tree)
++                (check (file-exists? tree) => #f)
++                (check (file-exists? keep) => #t)))
++            (if saved (setenv "HOME" saved) (setenv "HOME"))))))))
 diff --git a/src/std/os/link.md b/src/std/os/link.md
 new file mode 100644
 index 000000000..f4bd8b931
@@ -7254,10 +7539,10 @@ index 000000000..f4bd8b931
 +the first file that can't be deleted; what was deleted before stays deleted.
 diff --git a/src/std/os/link.ss b/src/std/os/link.ss
 new file mode 100644
-index 000000000..b0ef2d8b4
+index 000000000..f22566a10
 --- /dev/null
 +++ b/src/std/os/link.ss
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,309 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; Links to directories, and deleting a tree without following them
@@ -7561,7 +7846,8 @@ index 000000000..b0ef2d8b4
 +     => :void
 +     (cond
 +      ((eq? (file-info-type (file-info path #f)) 'directory)
-+       (for-each (lambda (name) (delete-tree (path-expand name path)))
++       ;; The name as it is: path-expand makes the home directory of an entry named ~.
++       (for-each (lambda (name) (delete-tree (string-append path "/" name)))
 +                 (directory-files [path: path ignore-hidden: 'dot-and-dot-dot]))
 +       (delete-directory path))
 +      (else (delete-file path)))
@@ -7705,7 +7991,7 @@ index 7959c697e..e950354e2 100644
  
  | Binding | Purpose |
 diff --git a/src/std/os/pipe.ss b/src/std/os/pipe.ss
-index 5139fd116..3db6ff971 100644
+index 5139fd116..61b7612a2 100644
 --- a/src/std/os/pipe.ss
 +++ b/src/std/os/pipe.ss
 @@ -16,7 +16,7 @@
@@ -7733,7 +8019,7 @@ index 5139fd116..3db6ff971 100644
             "<unistd.h>")
 +(cond-expand
 +  (windows
-+   (C-include "<io.h>"))
++   (C-windows-errors))
 +  (else))
  (C-declare "struct pipe_fds { int fd[2]; };")
  
@@ -7745,7 +8031,7 @@ index 5139fd116..3db6ff971 100644
 +  (windows
 +   ;; larger than the reads of the other end, see Gambit's raw devices
 +   (def-C-syscall (__pipe-syscall (fds :- pipe_fds) (flags :- :fixnum))
-+     "_pipe(___arg1->fd, 65536, _O_BINARY | ___arg2)"))
++     "___CRT_FD(_pipe(___arg1->fd, 65536, _O_BINARY | ___arg2))"))
    (else
     (def-C-syscall (__pipe-syscall (fds :- pipe_fds))
       "pipe(___arg1->fd)")))
@@ -8709,7 +8995,7 @@ index 000000000..b5cdcdd88
 +      (check-exception (add-signal-handler! SIGCHLD void) ContractViolation?))))
 diff --git a/src/std/os/process-windows.h b/src/std/os/process-windows.h
 new file mode 100644
-index 000000000..a466cc430
+index 000000000..9fa8c966a
 --- /dev/null
 +++ b/src/std/os/process-windows.h
 @@ -0,0 +1,600 @@
@@ -8753,18 +9039,18 @@ index 000000000..a466cc430
 +  HANDLE r, w;
 +  if (!CreatePipe (&r, &w, NULL, 65536))
 +    return -gerbil_errno (GetLastError ());
-+  fd[0] = _open_osfhandle ((intptr_t)r, _O_BINARY | _O_NOINHERIT);
++  fd[0] = ___CRT_FD (_open_osfhandle ((intptr_t)r, _O_BINARY | _O_NOINHERIT));
 +  if (fd[0] < 0)
 +    {
 +      int error = errno;
 +      CloseHandle (r); CloseHandle (w);
 +      return -error;
 +    }
-+  fd[1] = _open_osfhandle ((intptr_t)w, _O_BINARY | _O_NOINHERIT);
++  fd[1] = ___CRT_FD (_open_osfhandle ((intptr_t)w, _O_BINARY | _O_NOINHERIT));
 +  if (fd[1] < 0)
 +    {
 +      int error = errno;
-+      _close (fd[0]); CloseHandle (w);
++      ___CRT_FD (_close (fd[0])); CloseHandle (w);
 +      fd[0] = -1;
 +      return -error;
 +    }
@@ -8783,13 +9069,13 @@ index 000000000..a466cc430
 +  result->columns = columns;
 +  if (!terminal && !pipe_stdin)
 +    {
-+      HANDLE h = (HANDLE)_get_osfhandle (0), copy;
-+      if (h == INVALID_HANDLE_VALUE || h == (HANDLE)(intptr_t)-2)
++      HANDLE h = gerbil_fd_handle (0), copy;
++      if (h == INVALID_HANDLE_VALUE)
 +        return -EBADF;
 +      if (!DuplicateHandle (GetCurrentProcess (), h, GetCurrentProcess (), &copy,
 +                            0, FALSE, DUPLICATE_SAME_ACCESS))
 +        return -gerbil_errno (GetLastError ());
-+      channels[2][0] = _open_osfhandle ((intptr_t)copy, _O_BINARY | _O_NOINHERIT);
++      channels[2][0] = ___CRT_FD (_open_osfhandle ((intptr_t)copy, _O_BINARY | _O_NOINHERIT));
 +      if (channels[2][0] < 0)
 +        {
 +          error = -errno;
@@ -8808,7 +9094,7 @@ index 000000000..a466cc430
 +      DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT; /* only for the end of the parent */
 +      for (int i = 1; i < 5 && !error; ++i)
 +        if (parent[i] >= 0
-+            && !SetNamedPipeHandleState ((HANDLE)_get_osfhandle (parent[i]), &mode, NULL, NULL))
++            && !SetNamedPipeHandleState (gerbil_fd_handle (parent[i]), &mode, NULL, NULL))
 +          error = -gerbil_errno (GetLastError ());
 +      if (!error)
 +        {
@@ -8819,14 +9105,14 @@ index 000000000..a466cc430
 +    }
 +  for (int i = 0; i < 5; ++i)
 +    for (int j = 0; j < 2; ++j)
-+      if (channels[i][j] >= 0) _close (channels[i][j]);
++      if (channels[i][j] >= 0) ___CRT_FD (_close (channels[i][j]));
 +  return error;
 +}
 +
 +static void gerbil_close_child_fds (struct process_fds *fds)
 +{
 +  for (int i = 0; i < 5; ++i)
-+    if (fds->child[i] >= 0) { _close (fds->child[i]); fds->child[i] = -1; }
++    if (fds->child[i] >= 0) { ___CRT_FD (_close (fds->child[i])); fds->child[i] = -1; }
 +}
 +
 +/* A string that grows; after an error it takes no more. */
@@ -9142,8 +9428,8 @@ index 000000000..a466cc430
 +  if (fds->rows > 32767 || fds->columns > 32767) return -EINVAL;
 +  size.X = fds->columns;
 +  size.Y = fds->rows;
-+  result = create (size, (HANDLE)_get_osfhandle (fds->child[0]),
-+                   (HANDLE)_get_osfhandle (fds->child[1]), 0, &p->console);
++  result = create (size, gerbil_fd_handle (fds->child[0]),
++                   gerbil_fd_handle (fds->child[1]), 0, &p->console);
 +  if (SUCCEEDED (result)) return 0;
 +  p->console = NULL;
 +  return -gerbil_errno (HRESULT_CODE (result));
@@ -9209,7 +9495,7 @@ index 000000000..a466cc430
 +        {
 +          int fd = fds->child[i];
 +          if (fd < 0) { std[i] = std[1]; continue; } /* stderr goes to stdout */
-+          GERBIL_TRY (DuplicateHandle (me, (HANDLE)_get_osfhandle (fd), me, &std[i],
++          GERBIL_TRY (DuplicateHandle (me, gerbil_fd_handle (fd), me, &std[i],
 +                                       0, TRUE, DUPLICATE_SAME_ACCESS));
 +          inherited[count++] = std[i];
 +        }
@@ -9228,7 +9514,7 @@ index 000000000..a466cc430
 +    }
 +  si.lpAttributeList = list;
 +  /* Events before the start: nothing may fail afterwards. */
-+  GERBIL_TRY (DuplicateHandle (me, (HANDLE)_get_osfhandle (fds->child[4]), me, &p->events,
++  GERBIL_TRY (DuplicateHandle (me, gerbil_fd_handle (fds->child[4]), me, &p->events,
 +                               0, FALSE, DUPLICATE_SAME_ACCESS));
 +  if (!CreateProcessW (program, line, NULL, NULL, !terminal, flags | CREATE_SUSPENDED,
 +                       environment, cwd, &si.StartupInfo, &pi))
@@ -9724,10 +10010,10 @@ index 6d3ac740d..9992a4fd3 100644
 +            (void))
 +           (else (terminal-resize! self.master.fd rows columns))))))))
 diff --git a/src/std/os/pty-native.h b/src/std/os/pty-native.h
-index 2e147a2d8..a1ce70ee1 100644
+index 2e147a2d8..c7e3668fc 100644
 --- a/src/std/os/pty-native.h
 +++ b/src/std/os/pty-native.h
-@@ -1,6 +1,57 @@
+@@ -1,6 +1,60 @@
  /* Copyright Gerbil contributors. Shared POSIX terminal primitives. */
  #ifndef GERBIL_PTY_NATIVE_H
  #define GERBIL_PTY_NATIVE_H
@@ -9744,8 +10030,9 @@ index 2e147a2d8..a1ce70ee1 100644
 +}
 +static int gerbil_terminal_size(int fd, struct winsize *size) {
 +  CONSOLE_SCREEN_BUFFER_INFO info;
-+  HANDLE screen, h = (HANDLE)_get_osfhandle(fd);
++  HANDLE screen, h = gerbil_fd_handle(fd);
 +  DWORD mode;
++  if (h == INVALID_HANDLE_VALUE) return -EBADF;
 +  if (!GetConsoleMode(h, &mode)) return -ENOTTY;
 +  if (!GetConsoleScreenBufferInfo(h, &info)) { /* fd is for the input */
 +    screen = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE,
@@ -9764,13 +10051,15 @@ index 2e147a2d8..a1ce70ee1 100644
 +  return -ENOSYS; /* the window belongs to the user */
 +}
 +static int gerbil_terminal_save(int fd, struct terminal_state *saved) {
-+  return GetConsoleMode((HANDLE)_get_osfhandle(fd), &saved->mode) ? 0 : -ENOTTY;
++  HANDLE h = gerbil_fd_handle(fd);
++  if (h == INVALID_HANDLE_VALUE) return -EBADF;
++  return GetConsoleMode(h, &saved->mode) ? 0 : -ENOTTY;
 +}
 +static int gerbil_terminal_restore(int fd, struct terminal_state *saved) {
-+  return ___TRAP_WIN32(SetConsoleMode((HANDLE)_get_osfhandle(fd), saved->mode));
++  return ___TRAP_WIN32(SetConsoleMode(gerbil_fd_handle(fd), saved->mode));
 +}
 +static int gerbil_terminal_raw(int fd, struct terminal_state *saved) {
-+  HANDLE h = (HANDLE)_get_osfhandle(fd);
++  HANDLE h = gerbil_fd_handle(fd);
 +  CONSOLE_SCREEN_BUFFER_INFO info;
 +  DWORD mode = saved->mode;
 +  if (GetConsoleScreenBufferInfo(h, &info))
@@ -9785,7 +10074,7 @@ index 2e147a2d8..a1ce70ee1 100644
  #include <sys/types.h>
  #include <sys/ioctl.h>
  #include <termios.h>
-@@ -39,4 +90,16 @@ static int gerbil_terminal_resize(int fd, int rows, int columns) {
+@@ -39,4 +93,16 @@ static int gerbil_terminal_resize(int fd, int rows, int columns) {
    size.ws_row = rows; size.ws_col = columns;
    return ioctl(fd, TIOCSWINSZ, &size) < 0 ? -errno : 0;
  }
@@ -10033,7 +10322,7 @@ index 1306cad6b..f582003be 100644
  
  | Binding | Purpose |
 diff --git a/src/std/os/signal-handler.ss b/src/std/os/signal-handler.ss
-index 84a00b8ac..711aefe27 100644
+index 84a00b8ac..3a501d8eb 100644
 --- a/src/std/os/signal-handler.ss
 +++ b/src/std/os/signal-handler.ss
 @@ -24,6 +24,9 @@
@@ -10144,7 +10433,7 @@ index 84a00b8ac..711aefe27 100644
 +  int fd;
 +  if (!CreatePipe (&r, &gerbil_console_events, NULL, 0))
 +    return -gerbil_errno (GetLastError ());
-+  fd = _open_osfhandle ((intptr_t)r, _O_BINARY | _O_NOINHERIT);
++  fd = ___CRT_FD (_open_osfhandle ((intptr_t)r, _O_BINARY | _O_NOINHERIT));
 +  if (fd < 0)
 +    {
 +      fd = -errno;
@@ -11462,7 +11751,7 @@ index 4904055e8..84c69a89d 100644
 +special rights: the checkout must be a directory of the same computer. A package's
 +`build.ss` always runs through `gxi`.
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 645cd6047..4d08e8b8c 100644
+index 645cd6047..524074765 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -32,6 +32,7 @@
@@ -11589,7 +11878,17 @@ index 645cd6047..4d08e8b8c 100644
       (interrupted?
        (error "A checkout of the package was interrupted, and it has other changes; save them, delete it and install again"
               pkg dest))
-@@ -1648,10 +1660,6 @@
+@@ -1561,7 +1573,8 @@
+ ;; A locked commit needs the network only if it isn't here yet.
+ (def (git-find-commit pkg dest ref commit)
+   (def (find name)
+-    (git-line dest "rev-parse" "-q" "--verify" (string-append name "^{commit}")))
++    ;; ^0 is ^{commit}, but the git of MSYS2 expands braces in its arguments
++    (git-line dest "rev-parse" "-q" "--verify" (string-append name "^0")))
+   (cond
+    (commit
+     (or (find commit)
+@@ -1648,10 +1661,6 @@
  (def (file-directory? path)
    (eq? (file-type path) 'directory))
  
@@ -11600,7 +11899,7 @@ index 645cd6047..4d08e8b8c 100644
  (def (displayln/err . args)
    (parameterize ((current-output-port (current-error-port)))
      (apply displayln args)))
-@@ -1681,7 +1689,7 @@
+@@ -1681,7 +1690,7 @@
  (def (path-normalize* (path : :string)) => :string
    (let* ((path (path-normalize path))
           (last (fx1- (string-length path))))
@@ -11609,7 +11908,7 @@ index 645cd6047..4d08e8b8c 100644
        (substring path 0 last)
        path)))
  
-@@ -1776,8 +1784,11 @@ END
+@@ -1776,8 +1785,11 @@ END
  
  ;; A build script that lost its executable bit, as in an archive or a
  ;; checkout without file modes, runs through gxi like its #! line would.
@@ -11678,6 +11977,64 @@ index f65fa789a..1ab20482f 100644
        (manifest! "u@v2")
        (deps "install")
        (check (read-file-string (path-expand "gerbil.lock" project)) => lock)
+diff --git a/src/tools/gxrun-test.ss b/src/tools/gxrun-test.ss
+index d412256d1..febba19b0 100644
+--- a/src/tools/gxrun-test.ss
++++ b/src/tools/gxrun-test.ss
+@@ -8,6 +8,17 @@
+         (prefix-in ./gxrun gxrun/))
+ (export gxrun-test)
+ 
++;; Call a procedure with other environment variables, that its processes get too.
++(def (call-with-environment settings proc)
++  (let (saved (map (lambda (setting) (cons (car setting) (getenv (car setting) #f))) settings))
++    (unwind-protect
++      (begin
++        (for-each (lambda (setting) (setenv (car setting) (cdr setting))) settings)
++        (proc))
++      (for-each (lambda (setting)
++                  (if (cdr setting) (setenv (car setting) (cdr setting)) (setenv (car setting))))
++                saved))))
++
+ (def gxrun-test
+   (test-suite "gxrun"
+     (test-case "malformed module names are usage errors"
+@@ -31,11 +42,13 @@
+           (def home (path-expand "worker" root))
+           (def args ["--help" "" "two words"])
+           (def (run program options (check-status #t))
+-            (invoke "env"
+-              [(string-append "GERBIL_PATH=" home)
+-               (string-append "GERBIL_LOADPATH=" lib ":" (path-expand "~~lib"))
+-               (path-expand program (path-expand "~~bin")) options ...]
+-              stdout-redirection: #t stderr-redirection: #t check-status: check-status))
++            (call-with-environment
++             [(cons "GERBIL_PATH" home)
++              (cons "GERBIL_LOADPATH" (string-append lib (cond-expand (windows ";") (else ":"))
++                                                   (path-expand "~~lib")))]
++             (lambda ()
++               (invoke (path-expand program (path-expand "~~bin")) options
++                 stdout-redirection: #t stderr-redirection: #t check-status: check-status))))
+           (create-directory compiled)
+           (create-directory home)
+           (create-directory* (path-expand "gxrun-test" lib))
+diff --git a/src/tools/gxtags-test.ss b/src/tools/gxtags-test.ss
+index 56504b2a3..b92d544dc 100644
+--- a/src/tools/gxtags-test.ss
++++ b/src/tools/gxtags-test.ss
+@@ -12,7 +12,11 @@
+ 
+ (def (test-path (name : :string))
+   => :string
+-  (path-expand name test-directory))
++  (path-expand (cond-expand
++                 ;; as gxtags writes paths
++                 (windows (string-map (lambda (c) (if (eq? c #\/) #\\ c)) name))
++                 (else name))
++               test-directory))
+ 
+ (def (write-fixture (name : :string) (contents : :string))
+   => :void
 diff --git a/src/tools/gxtest-test.ss b/src/tools/gxtest-test.ss
 index 12759f6cd..a206d270c 100644
 --- a/src/tools/gxtest-test.ss
