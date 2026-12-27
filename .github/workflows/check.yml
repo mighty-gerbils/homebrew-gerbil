@@ -36,7 +36,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates file gcc g++ git libc6-dev \
-            libsqlite3-dev libssl-dev make nodejs npm pkg-config procps zlib1g-dev
+            libsqlite3-dev libssl-dev make nodejs npm pkg-config python3 procps zlib1g-dev
       - name: Packages for macOS
         if: runner.os == 'macOS'
         run: |
@@ -62,8 +62,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cd "$HOME/gerbil"
-          ./build.sh test std/ffi/pointer-test.ss std/ffi-test.ss lang/c/import-test.ss
+          # the checks that need gambit#29
+          python3 "$GITHUB_WORKSPACE/skip.py"
+          failed=0
+          for t in std/ffi-test.ss std/ffi/pointer-test.ss std/os/hostname-test.ss lang/c/import-test.ss; do
+            ./build.sh test $t || { echo "TEST FAILED $t"; failed=1; }
+          done
+          exit $failed
       - name: The runtime code of lang/c for js, and koffi
+        if: ${{ !cancelled() }}
         run: |
           cd "$HOME/gerbil"
           ls build/lib/js/std/ffi build/lib/js/static | grep -i pointer
@@ -77,10 +84,9 @@ jobs:
           node -e "console.log(require('koffi').version)"
           echo "NODE_PATH=$HOME/node/node_modules" >> "$GITHUB_ENV"
       - name: The same program in C and in Node
+        if: ${{ !cancelled() }}
         run: |
           cd "$HOME/gerbil"
-          if [ "$RUNNER_OS" = macOS ]; then sed -i '' 's/libmine\.so/libmine.dylib/' src/lang/c/import-js-test.ss; fi
-          grep -n libmine src/lang/c/import-js-test.ss
           ./build.sh test lang/c/import-js-test.ss 2>&1 | tee "$HOME/js-test.log"
           ./run.sh gxtest -v 5 src/lang/c/import-js-test.ss 2>&1 | tee "$HOME/js-test-v.log"
           ! grep -q skipped "$HOME/js-test-v.log"

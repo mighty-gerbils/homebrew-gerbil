@@ -112,7 +112,7 @@ index a38e94e68..f01847ab4 100644
  - `(execute-native-compile-job! job [run])` executes one job in its
    recorded directory. An optional runner receives the program and a
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index 911f51dec..ae538f422 100644
+index 911f51dec..2c360f22a 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -15,13 +15,13 @@ namespace: gxc
@@ -316,7 +316,7 @@ index 911f51dec..ae538f422 100644
                     (current-portable-fixnums? (option-portable-fixnums? opts))
                     (current-compile-fixnum-bounds (target-fixnum-bounds target opts))
                     (current-compile-gsc-options gsc-options)
-@@ -430,6 +575,54 @@ namespace: gxc
+@@ -430,6 +575,71 @@ namespace: gxc
      (compile-executable-module/full-program-optimization ctx opts)
      (compile-executable-module/separate ctx opts)))
  
@@ -325,18 +325,35 @@ index 911f51dec..ae538f422 100644
 +;; gsc -exe, which puts the runtime last. There it would replace the procedures that
 +;; the Gerbil runtime redefines, as the last definition wins in js.
 +(def (link-js-program output-bin gerbil-home link-js (modules : List))
++  (def (display-file file port)
++    (let (text (call-with-input-file [path: file char-encoding: 'UTF-8] (cut read-line <> #f)))
++      (unless (eof-object? text)
++        (display text port)
++        (newline port))))
 +  (when (file-exists? output-bin)
 +    (delete-file output-bin))
 +  (call-with-output-file [path: output-bin permissions: #o755 char-encoding: 'UTF-8 eol-encoding: 'lf]
 +    (lambda (port)
 +      (display "#!/usr/bin/env node\n" port)
-+      (for-each
-+        (lambda (file)
-+          (let (text (call-with-input-file [path: file char-encoding: 'UTF-8] (cut read-line <> #f)))
-+            (unless (eof-object? text)
-+              (display text port)
-+              (newline port))))
-+        [link-js (path-expand "lib/_gambit.js" gerbil-home) modules ...]))))
++      (display-file link-js port)
++      (display-file (path-expand "lib/_gambit.js" gerbil-home) port)
++      (display-js-runtime-names port)
++      (for-each (cut display-file <> port) modules))))
++
++;; The names of the runtime that js-sync in :std/js replaces. It has them from RTS.names, as
++;; the runtime of the npm package has (js/gambit/gambit-scheme/names.sh), with all of them.
++(def js-runtime-names
++  '("_thread_save1" "_thread_save2" "_thread_save3" "_thread_save4" "_heartbeat_time"
++    "_os_condvar_select_resume" "_function2scm" "_procedure2host" "_async_call"))
++
++(def (display-js-runtime-names port)
++  (display "var RTS = { names: {" port)
++  (for-each
++    (lambda (name)
++      (for-each (cut display <> port)
++                ["\n  get " name "() { return " name "; }, set " name "(v) { " name " = v; },"]))
++    js-runtime-names)
++  (display "\n} };\n" port))
 +
 +;; The first code of a program for js. Gambit starts a REPL there after an error, also in
 +;; a program. These are its settings for a program in C, which prints the error and exits
@@ -371,7 +388,7 @@ index 911f51dec..ae538f422 100644
  (def (module-build-options (modules : List))
    ;; The first datum in a .ldd is the linker argument list. A second,
    ;; optional string holds the module's -cc-options for whole-program builds.
-@@ -544,8 +737,10 @@ namespace: gxc
+@@ -544,8 +754,10 @@ namespace: gxc
    (def (replace-extension path ext)
      (string-append (path-strip-extension path) ext))
  
@@ -383,7 +400,7 @@ index 911f51dec..ae538f422 100644
  
    (def (replace-extension-with-object path)
      (replace-extension path compiler-obj-suffix))
-@@ -553,7 +748,7 @@ namespace: gxc
+@@ -553,7 +765,7 @@ namespace: gxc
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm?        (current-compile-keep-scm))
             (gerbil-home      (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
@@ -392,7 +409,7 @@ index 911f51dec..ae538f422 100644
             (gerbil-staticdir (path-expand "static" gerbil-libdir))
             (modules          (resolve-link-modules ctx gerbil-libdir #t))
             (link-modules     (filter-map cdr modules))
-@@ -561,8 +756,10 @@ namespace: gxc
+@@ -561,8 +773,10 @@ namespace: gxc
             (output-scm       (path-expand output-scm))
             (output-c         (replace-extension-with-c output-scm))
             (output-o         (replace-extension-with-object output-scm))
@@ -404,7 +421,7 @@ index 911f51dec..ae538f422 100644
             (gsc-link-opts    (gsc-link-options))
             (gambit-sharp     (path-expand "lib/_gambit#.scm" gerbil-home))
             (include-gambit-sharp (include-source gambit-sharp))
-@@ -572,7 +769,10 @@ namespace: gxc
+@@ -572,7 +786,10 @@ namespace: gxc
                (if (gerbil-runtime-smp?)
                  (cons* "-e" "(define-cond-expand-feature|enable-smp|)" base)
                  base)))
@@ -416,7 +433,7 @@ index 911f51dec..ae538f422 100644
             (gsc-cc-opts      (gsc-cc-options static: #f))
             (gsc-static-opts  (gsc-static-include-options gerbil-staticdir))
             (output-ld-opts   (gcc-ld-options))
-@@ -613,42 +813,53 @@ namespace: gxc
+@@ -613,42 +830,53 @@ namespace: gxc
                            ["-obj" "-o" output cc ... gsc-cc-opts ... gsc-static-opts ... input]))
                        (cond
                         ;; Reuse depends on freshness, independently of who owns the ID.
@@ -486,7 +503,7 @@ index 911f51dec..ae538f422 100644
                      (when (and private (file-exists? private))
                        (delete-directory* private))))))
            (if (current-compile-parallel)
-@@ -686,6 +897,9 @@ namespace: gxc
+@@ -686,6 +914,9 @@ namespace: gxc
      (let ((mod-main (find-runtime-symbol ctx 'main))
            (reset-decl (reset-declare))
            (user-decl (user-declare)))
@@ -496,7 +513,7 @@ index 911f51dec..ae538f422 100644
        (for-each
          (lambda (dep)
            (write '(##namespace ("")))
-@@ -731,15 +945,16 @@ namespace: gxc
+@@ -731,15 +962,16 @@ namespace: gxc
  
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm? (current-compile-keep-scm))
@@ -516,7 +533,7 @@ index 911f51dec..ae538f422 100644
             (output-o_ (string-append output-base (string-append "_" compiler-obj-suffix)))
             (gsc-link-opts (gsc-link-options))
             (gsc-cc-opts (gsc-cc-options static: #t))
-@@ -752,7 +967,9 @@ namespace: gxc
+@@ -752,7 +984,9 @@ namespace: gxc
                 "-e" include-gambit-sharp]
                ["-e" include-gambit-sharp]))
             (gsc-link-opts
@@ -527,7 +544,7 @@ index 911f51dec..ae538f422 100644
             (rpath
              (gerbil-rpath gerbil-libdir)))
        (with-driver-mutex (create-directory* (path-directory output-bin)))
-@@ -763,17 +980,21 @@ namespace: gxc
+@@ -763,17 +997,21 @@ namespace: gxc
                (lambda ()
                  (invoke (gerbil-gsc)
                          ["-link" "-o" output-c_ gsc-link-opts ... output-scm])
@@ -559,7 +576,7 @@ index 911f51dec..ae538f422 100644
            (if (current-compile-parallel)
              (add-compile-job! compile-it)
              (compile-it))))))
-@@ -809,7 +1030,7 @@ namespace: gxc
+@@ -809,7 +1047,7 @@ namespace: gxc
              ;; this might have changed if we programmatically set it
              ;; can happen in tests
              (if user-libpath
@@ -568,7 +585,7 @@ index 911f51dec..ae538f422 100644
                  (if (member user-libpath dirs)
                    dirs
                    (cons user-libpath dirs)))
-@@ -826,7 +1047,17 @@ namespace: gxc
+@@ -826,7 +1064,17 @@ namespace: gxc
  ;; builtin IDs of empty re-exports, but omit them from the native inputs.
  (def (resolve-link-modules ctx libdir separate?)
    (def staticdir (path-expand "static" libdir))
@@ -587,7 +604,7 @@ index 911f51dec..ae538f422 100644
    (def seen (make-hash-table))
    (def result [])
  
-@@ -869,7 +1100,12 @@ namespace: gxc
+@@ -869,7 +1117,12 @@ namespace: gxc
            (when (equal? (path-extension path) ".ssi")
              (let* ((owner (module-file-id (expander-context-id mod)))
                     (ssi (string-append (module-id->path-string owner) ".ssi")))
@@ -601,7 +618,7 @@ index 911f51dec..ae538f422 100644
        (unless (hash-get seen id)
          (hash-put! seen id #t)
          (let* ((scm (resolve id))
-@@ -1119,7 +1355,10 @@ namespace: gxc
+@@ -1119,7 +1372,10 @@ namespace: gxc
            (extended-bindings)
            ,@(if inline? '((inlining-limit 200)) '())))
        (pretty-print code)))
@@ -613,7 +630,7 @@ index 911f51dec..ae538f422 100644
      (let (job (make-native-compile-job path phi?))
        (cond
         ((current-compile-native-job-collector) => (cut <> job))
-@@ -1136,7 +1375,8 @@ namespace: gxc
+@@ -1136,7 +1392,8 @@ namespace: gxc
        ([opt . rest]
         (lp rest (cons opt opts)))
        (else
@@ -623,7 +640,7 @@ index 911f51dec..ae538f422 100644
           ["-debug-source" "-track-scheme" (reverse opts) ...]
           (reverse opts))))))
  
-@@ -1278,7 +1518,9 @@ namespace: gxc
+@@ -1278,7 +1535,9 @@ namespace: gxc
    (cond
     ((pgetq output-file: opts))
     (else
@@ -877,7 +894,7 @@ index 000000000..488d14b02
 +    echo "${package}"
 +}
 diff --git a/src/gerbil/js/std.ss b/src/gerbil/js/std.ss
-index 157658f14..1b5ecd4aa 100644
+index 157658f14..14e369840 100644
 --- a/src/gerbil/js/std.ss
 +++ b/src/gerbil/js/std.ss
 @@ -13,8 +13,8 @@
@@ -887,7 +904,7 @@ index 157658f14..1b5ecd4aa 100644
 -;; The modules that stay C only.
 -(def c-only '("ffi"))
 +;; The modules that stay C only. os/kqueue is only in the spec of macOS and the BSDs.
-+(def c-only '("ffi" "ffi/pointer-test-support" "os/kqueue"))
++(def c-only '("ffi" "ffi/struct" "ffi/base" "ffi/pointer-test-support" "os/kqueue"))
  
  (def (module-file name) (string-append "std/" name ".ss"))
  
@@ -1052,7 +1069,7 @@ index 4e897f7a9..c851b8b45 100644
  (def (must-compile-and-execute path (dependencies []) (inspect-source #f))
    (let ((output-dir (make-temporary-file-name "compiler.out"))
 diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
-index bb137d6a4..677d90c8d 100644
+index bb137d6a4..ed38a8569 100644
 --- a/src/gerbil/test/gxc-test.ss
 +++ b/src/gerbil/test/gxc-test.ss
 @@ -35,6 +35,12 @@
@@ -1096,7 +1113,7 @@ index bb137d6a4..677d90c8d 100644
           (result (read-line proc)))
      (unless (zero? (process-status proc))
        (error "execution failed"))
-@@ -920,7 +943,188 @@
+@@ -920,7 +943,204 @@
                [[] ["-full-program-optimization"]]))
            (setenv "GERBIL_PATH" gerbil-path))))
  
@@ -1182,6 +1199,22 @@ index bb137d6a4..677d90c8d 100644
 +            (let (bin (path-expand "macro.js" dir))
 +              (compile! "macro.ss" #t "-target" "js" "-exe" "-o" bin)
 +              (check (execute bin) => "32"))
++            ;; js-sync replaces procedures of the runtime
++            (write-source! "sync.ss"
++              '((import :std/js)
++                (export main)
++                (def (try thunk) (with-catch error-message thunk))
++                (def (main . args)
++                  (display (js-call (vector 3 1 2) 'sort (js-sync -)))
++                  (display (try (cut js-call (js-sync (cut thread-sleep! .01)) 'call)))
++                  (thread-sleep! .01)
++                  (displayln " end"))))
++            (for-each
++              (lambda (flags)
++                (let (bin (path-expand "sync.js" dir))
++                  (apply compile! "sync.ss" #t "-target" "js" "-exe" "-o" bin flags)
++                  (check (execute bin) => "#(1 2 3)Error: would block in a synchronous call end")))
++              [[] ["-full-program-optimization"]])
 +            ;; the compiler as a library, without gxc
 +            (let ((bin (path-expand "api.js" dir)) (source (path-expand "hello.ss" dir)))
 +              (invoke "gxi"
@@ -1286,7 +1319,7 @@ index bb137d6a4..677d90c8d 100644
        (test-case "static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".static-bin"))
            (check (compile-exe program-source-file bin "-static") => 0)
-@@ -932,7 +1136,7 @@
+@@ -932,7 +1152,7 @@
          (check (exe-leftovers bin) => [])
          (check (execute bin) => (string-append "hello " (gerbil-system-version-string)))))
  
@@ -1295,7 +1328,7 @@ index bb137d6a4..677d90c8d 100644
        (test-case "optimized static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".opt-static-bin"))
            (check (compile-exe program-source-file bin "-static" "-full-program-optimization") => 0)
-@@ -948,7 +1152,7 @@
+@@ -948,7 +1168,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
@@ -1304,7 +1337,7 @@ index bb137d6a4..677d90c8d 100644
        (test-case "build static executable"
          (when (file-exists? gerbil-path)
            (delete-file-or-directory gerbil-path #t))
-@@ -965,7 +1169,7 @@
+@@ -965,7 +1185,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
@@ -1314,39 +1347,98 @@ index bb137d6a4..677d90c8d 100644
          (when (file-exists? gerbil-path)
            (delete-file-or-directory gerbil-path #t))
 diff --git a/src/guide/ffi.md b/src/guide/ffi.md
-index b5fd22793..6b159ac31 100644
+index b5fd22793..42bb740ec 100644
 --- a/src/guide/ffi.md
 +++ b/src/guide/ffi.md
-@@ -1,8 +1,26 @@
+@@ -1,7 +1,85 @@
  # Calling C from Gerbil
  
 -Use `:std/ffi` in a module compiled for the C target. There are two
 -particularly useful ways to cross the boundary.
-+If the library has a header, import that. Gerbil reads the declarations
-+and makes the bindings.
- 
++For a library with a C header, start with [`:c/import`](../lang/c/import.md).
++It generates bindings you can use at the REPL or in a compiled module.
++If you want to control the declarations yourself, write the same bindings
++with [`:std/ffi/pointer`](../std/ffi/pointer.md). Both use
++[`:std/ffi`](../std/ffi.md), which also lets you supply C code, define
++foreign types and attach release procedures.
++
++## From a header to a Gerbil procedure
++
++On Unix, `gethostname` writes into a buffer supplied by the caller.
++Try this in `gxi` with a C compiler and the system headers installed.
++
 +```scheme
 +(import :c/import)
-+(import (c "zlib.h" link: "-lz"))
-+
-+(displayln (crc32 0 (string->utf8 "hello") 5))
++(import (c "unistd.h" only: (gethostname gethostid)))
 +```
 +
-+This prints `907060870`. It works in the REPL as well as in a compiled
-+module. [A library from its header](#a-library-from-its-header) shows
-+how to go on from there.
++The first import supplies the `c` import form. The second asks it to
++generate just two bindings. Gerbil compiles and caches the result on
++first use. For a separate library, add its linker options to the
++import, as in `(c "zlib.h" only: (crc32) link: "-lz")`.
++[A library from its header](#a-library-from-its-header) goes on from there.
 +
-+Write bindings by hand for C code of your own, for a header that can't
-+be imported, or to choose the conversions yourself. Use `:std/ffi` in a
-+module compiled for the C target.
++```scheme
++(def (read-hostname)
++  => :string
++  (let (buf (make-u8vector 1024 0))
++    (unless (zero? (gethostname buf (u8vector-length buf)))
++      (error "gethostname failed"))
++    (let loop ((i 0))
++      (cond
++       ((= i (u8vector-length buf)) (error "Hostname was truncated"))
++       ((zero? (u8vector-ref buf i)) (utf8->string buf 0 i))
++       (else (loop (+ i 1)))))))
 +
-+* `def-C-function`, from `:std/ffi/pointer`, binds a C function and checks
-+  its arguments. Use it for functions that take strings, buffers or
-+  pointers from any caller. The import of a header uses it too.
++(read-hostname)
++(gethostid)
++```
++
++The binding checks the argument representations. The wrapper supplies
++the actual byte count, checks the return code and looks for the terminating
++zero within the buffer. A successful call can still leave a truncated
++name on some systems. C borrows the byte vector for the call. Gerbil owns
++the buffer throughout.
++
++## Writing the same bindings by hand
++
++The standard library builds before the C header importer. Its
++[host identification module](../std/os/hostname.md) can use the same
++interface by declaring the two functions directly. In a compiled module,
++replace the two imports above with this block and keep `read-hostname`
++unchanged.
++
++```scheme
++(import :std/ffi
++        :std/ffi/pointer)
++
++(C-include "<unistd.h>")
++
++(def-C-fun gethostname ((bytes char*) size_t) int)
++(def-C-fun gethostid () long)
++```
++
++The header importer generates the same declarations. For `gethostid`,
++`def-C-fun` binds a Gambit `c-lambda` directly. For `gethostname`,
++it adds a Gerbil wrapper to check the buffer before passing its address
++to C. Gambit handles the integer conversions in both cases. The macros
++include the C helpers for pointer arguments automatically.
++
++`(bytes char*)` admits a byte vector where C expects a `char *`.
++The raw binding also accepts a foreign pointer or `#f` for `NULL`.
++The wrapper always supplies its own writable vector. If the library
++retains a pointer after returning, use storage with an explicit lifetime
++instead. The [pointer reference](../std/ffi/pointer.md) covers allocation,
++copying and output parameters.
++
++## Working directly with the FFI
++
++For a custom conversion or a C operation that has no function to bind,
++two forms are particularly useful.
+ 
  * `def-C-lambda` binds a C function using Gambit's foreign types. Use it
    when you have a C prototype and want the usual argument and result
-   conversions.
-@@ -10,7 +28,7 @@ particularly useful ways to cross the boundary.
+@@ -10,7 +88,7 @@ particularly useful ways to cross the boundary.
    want the Gerbil argument contracts, direct access to a byte buffer,
    or a few lines of C to mediate between representations.
  
@@ -1355,7 +1447,7 @@ index b5fd22793..6b159ac31 100644
  interpreted client.
  
  [The C Interface](../gambit-doc/c-interface.md) documents the calling
-@@ -19,6 +37,78 @@ conventions of the Gambit version shipped with Gerbil. Consult the
+@@ -19,6 +97,78 @@ conventions of the Gambit version shipped with Gerbil. Consult the
  when translating a C prototype. If C calls back into Gerbil, also read
  [Continuations and threads](../gambit-doc/c-interface.md#continuations-the-c-interface-and-threads).
  
@@ -1434,7 +1526,7 @@ index b5fd22793..6b159ac31 100644
  ## One file, two kinds of binding
  
  Save this as `bridge.ss`.
-@@ -118,6 +208,10 @@ byte vector. It doesn't parse the field declarations. Define the
+@@ -118,6 +268,10 @@ byte vector. It doesn't parse the field declarations. Define the
  operations you want Gerbil code to use. The C compiler knows the
  offsets and padding.
  
@@ -1445,7 +1537,7 @@ index b5fd22793..6b159ac31 100644
  `(point buf)` wraps an existing byte vector. Check its size and
  suitability for the C layout yourself. `(raw-c-struct-body p)` exposes
  the bytes. A native struct layout is a poor wire format. Its padding,
-@@ -145,7 +239,11 @@ In `def-C` the uppercase `___ARG1` names that object. The lowercase
+@@ -145,7 +299,11 @@ In `def-C` the uppercase `___ARG1` names that object. The lowercase
  Treat pointers into Gerbil storage as borrowed for the duration of a
  short call. Don't retain one in a C object or carry it across a call
  that may move the underlying object. If a library keeps a buffer, give
@@ -1458,7 +1550,7 @@ index b5fd22793..6b159ac31 100644
  
  `string->c-string` produces a UTF-8 byte vector with a terminating
  zero. An interior zero still terminates a C string. For binary data,
-@@ -222,11 +320,14 @@ function and keep the owner alive as long as the pointer is in use.
+@@ -222,11 +380,14 @@ function and keep the owner alive as long as the pointer is in use.
  
  ## Building a binding for an existing library
  
@@ -1474,7 +1566,7 @@ index b5fd22793..6b159ac31 100644
  * Use `C-include-file` for a local header or C fragment you want to
    embed at expansion time. A relative path is resolved from the
    source. For a system header use `C-include`.
-@@ -236,7 +337,8 @@ a matching release, or how the C library spells a flag.
+@@ -236,7 +397,8 @@ a matching release, or how the C library spells a flag.
  * `def-C-const` imports an integer preprocessor constant. The generated
    fallback for an undefined macro is zero. If zero is meaningful,
    check for availability separately. `def-C-const*` handles several
@@ -1502,7 +1594,7 @@ index eb8c40243..313b3fadb 100755
    libdir: (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
 diff --git a/src/lang/c/build.ss b/src/lang/c/build.ss
 new file mode 100644
-index 000000000..ea8e3360c
+index 000000000..789f260c4
 --- /dev/null
 +++ b/src/lang/c/build.ss
 @@ -0,0 +1,163 @@
@@ -1523,7 +1615,7 @@ index 000000000..ea8e3360c
 +(export main binding-module)
 +
 +;; has to change with the code in header.ss, ffi.ss and :std/ffi/pointer
-+(def generator-version "12")
++(def generator-version "15")
 +
 +;; Writes the answer to `output`: (ok module), or (error message)
 +(def (main request output)
@@ -1670,7 +1762,7 @@ index 000000000..ea8e3360c
 +    (unless (eqv? status 0)
 +      (error (string-append "C: the bindings of the header don't compile: " output) source))))
 diff --git a/src/lang/c/ffi.ss b/src/lang/c/ffi.ss
-index 942a4575d..ff1171702 100644
+index 942a4575d..d5b539042 100644
 --- a/src/lang/c/ffi.ss
 +++ b/src/lang/c/ffi.ss
 @@ -1,22 +1,40 @@
@@ -1693,16 +1785,16 @@ index 942a4575d..ff1171702 100644
 -         (functions (filter (lambda (f) (not (missing? (Function-name f)))) bindings.functions))
 -         (variables (filter (lambda (v) (not (missing? (Variable-name v)))) bindings.variables))
 +         (library (lambda (symbol) (hash-get (cdr probed) symbol)))
-+         (there? (lambda (name symbol) (and (not (missing? name)) (or (not probed) (library symbol)))))
++         (there? (lambda (name symbol) (and (not (missing? name)) (or (not probed) (library (dl-name name symbol))))))
 +         (functions (filter (lambda (f) (there? (Function-name f) (Function-symbol f))) bindings.functions))
 +         (variables (filter (lambda (v) (there? (Variable-name v) (Variable-symbol v))) bindings.variables))
 +         ;; what a char is on this machine. It's -1 or 255 in the table
 +         (char (and probed (if (< (hash-ref (car probed) 'char) 0) 'char 'unsigned-int8)))
 +         (inline (if probed
-+                   (append (filter-map (lambda (f) (and (not (missing? (Function-name f))) (not (library (Function-symbol f)))
++                   (append (filter-map (lambda (f) (and (not (missing? (Function-name f))) (not (library (dl-name (Function-name f) (Function-symbol f))))
 +                                                        (Function-name f)))
 +                                       bindings.functions)
-+                           (filter-map (lambda (v) (and (not (missing? (Variable-name v))) (not (library (Variable-symbol v)))
++                           (filter-map (lambda (v) (and (not (missing? (Variable-name v))) (not (library (dl-name (Variable-name v) (Variable-symbol v))))
 +                                                        (Variable-name v)))
 +                                       bindings.variables))
 +                   []))
@@ -1721,7 +1813,7 @@ index 942a4575d..ff1171702 100644
                          (map Unbound-name unbound))))
      (def (form datum) (write datum port) (newline port))
      (def (comment . strs) (for-each (cut display <> port) [";;; " strs ...]) (newline port))
-@@ -28,12 +46,25 @@
+@@ -28,12 +46,24 @@
      (for-each (cut comment "  " <>) bindings.files)
      (display "package: " port)
      (form (string->symbol package))
@@ -1733,19 +1825,18 @@ index 942a4575d..ff1171702 100644
 -    (write-constants form bindings.constants)
 +    (cond
 +     (probed
-+      (form '(import (only-in :std/ffi/pointer address->pointer def-C-function def-C-variable def-C-struct/pointer) :c/unbound))
++      (form '(import (only-in :std/ffi/pointer address->pointer def-C-fun def-C-variable def-C-struct/pointer) :c/unbound))
 +      (form ['export names ...])
-+      (for-each (lambda (f) (form (js-function-form f (library (Function-symbol f)) char))) functions)
-+      (for-each (lambda (v) (form (js-variable-form v (library (Variable-symbol v)) char))) variables)
++      (for-each (lambda (f) (form (js-function-form f library char))) functions)
++      (for-each (lambda (v) (form (js-variable-form v library char))) variables)
 +      (for-each (lambda (c) (form (js-constant-form c (hash-ref (car probed) (Constant-name c))))) bindings.constants)
 +      (for-each (lambda (s) (form (js-struct-form s (car probed) char))) structs))
 +     (else
 +      (form '(import (only-in :std/ffi C-include)
-+                     (only-in :std/ffi/pointer C-pointer-macrology def-C-function def-C-variable def-C-values def-C-struct/pointer)
++                     (only-in :std/ffi/pointer def-C-fun def-C-variable def-C-values def-C-struct/pointer)
 +                     :c/unbound))
 +      (form ['export names ...])
 +      (form ['C-include headers ...])
-+      (form '(C-pointer-macrology))
 +      (for-each (lambda (f) (form (function-form f))) functions)
 +      (for-each (lambda (v) (form (variable-form v))) variables)
 +      (write-constants form bindings.constants)
@@ -1753,7 +1844,7 @@ index 942a4575d..ff1171702 100644
      (for-each (match <> ([new . old] (form ['defalias new old]))) bindings.aliases)
      (for-each-part 100 unbound
        (lambda (part) (form ['C-unbound (map (lambda (u) [(Unbound-name u) (Unbound-reason u)]) part) ...])))))
-@@ -48,40 +79,111 @@
+@@ -48,40 +78,114 @@
       (else (loop (cdr rest) [(car rest) . part] (fx1+ i))))))
  
  (def (write-constants form constants)
@@ -1795,7 +1886,7 @@ index 942a4575d..ff1171702 100644
 -         ;; in parentheses, it's the function and not a macro with the same name
 -         (call (string-append "(" name ")(" (string-join arguments ", ") ")")))
 -    ['C-function f.name (map argument-spec f.parameters) (result-spec f.result) (return-code f.result call)]))
-+  ['def-C-function f.name (map argument-spec f.parameters) (result-spec f.result)])
++  ['def-C-fun f.name (map argument-spec f.parameters) (result-spec f.result)])
  
  (def (variable-form (v : Variable))
 -  ['C-variable v.name (result-spec v.type) (return-code v.type (symbol->string v.name))])
@@ -1810,13 +1901,16 @@ index 942a4575d..ff1171702 100644
 +    ((enum) 'int)
 +    (else (spec type))))
 +
++;; `library` is from a name for dlsym to a file
 +(def (js-function-form (f : Function) library char)
-+  ['def-C-function f.name (map (cut js-spec <> argument-spec char) f.parameters) (js-spec f.result result-spec char)
-+                   (symbol->string f.symbol) library: library])
++  (let (symbol (dl-name f.name f.symbol))
++    ['def-C-fun f.name (map (cut js-spec <> argument-spec char) f.parameters) (js-spec f.result result-spec char)
++                     (symbol->string symbol) library: (library symbol)]))
 +
 +(def (js-variable-form (v : Variable) library char)
-+  ['def-C-variable v.name (js-spec v.type result-spec char) (symbol->string v.symbol) library: library
-+                   (if v.array? [array: #t] []) ...])
++  (let (symbol (dl-name v.name v.symbol))
++    ['def-C-variable v.name (js-spec v.type result-spec char) (symbol->string symbol) library: (library symbol)
++                     (if v.array? [array: #t] []) ...]))
 +
 +(def (js-constant-form (c : Constant) value)
 +  (if (PointerTo? c.kind)
@@ -1891,7 +1985,7 @@ index 942a4575d..ff1171702 100644
  
  (def (argument-spec type)
    (cond
-@@ -96,7 +198,7 @@
+@@ -96,7 +200,7 @@
     ((VoidResult? type) 'void)
     (else (cons 'pointer (PointerTo-tags type)))))
  
@@ -1901,7 +1995,7 @@ index 942a4575d..ff1171702 100644
    (case type.name
      ((enum) 'long-long)
 diff --git a/src/lang/c/header.ss b/src/lang/c/header.ss
-index 27bad3624..edcd99a62 100644
+index 27bad3624..e3c2d9fdf 100644
 --- a/src/lang/c/header.ss
 +++ b/src/lang/c/header.ss
 @@ -9,20 +9,27 @@
@@ -1911,7 +2005,7 @@ index 27bad3624..edcd99a62 100644
 -(export preprocess preprocess-with text-files read-bindings only-bindings missing-names cc-command library-stamps shell-quote
 -        (struct-out Bindings Function Variable Constant Unbound
 -                    NumberType StringType PointerTo VoidResult Unsupported))
-+(export preprocess preprocess-with text-files read-bindings only-bindings missing-names probe cc-command library-stamps
++(export preprocess preprocess-with text-files read-bindings only-bindings missing-names probe dl-name cc-command library-stamps
 +        shell-quote
 +        (struct-out Bindings Function Variable Constant Unbound Struct Field
 +                    NumberType StringType PointerTo VoidResult Address Unsupported))
@@ -2107,7 +2201,29 @@ index 27bad3624..edcd99a62 100644
                            (map Unbound-name result.unbound)))))
      (for-each (lambda (name)
                  (unless (memq name found)
-@@ -873,6 +995,160 @@
+@@ -825,8 +947,8 @@
+     (call-with-temporary-directory
+      (lambda (dir)
+        (let (program (path-expand "names" dir))
+-         (def (link-program symbols before main)
+-           (run-cc ["-x" "c" flags ... "-" "-o" program "-x" "none" link ...]
++         (def (link-program symbols before main (options []))
++           (run-cc ["-x" "c" flags ... "-" "-o" program "-x" "none" options ... link ...]
+                    (string-append
+                     (include-lines headers) before
+                     (string-append*
+@@ -861,7 +983,9 @@
+          (string-append*
+           (map (lambda (p i)
+                  (string-append "if (!gerbil_name_" (number->string i) "()) puts(\"" (symbol->string (car p)) "\");\n"))
+-               symbols (iota (length symbols))))))
++               symbols (iota (length symbols))))
++         ;; gcc of Ubuntu has --as-needed, and leaves out a library when only weak names are from it
++         (if (darwin?) [] ["-Wl,--no-as-needed"])))
+     ;; if it still doesn't start, the error of the module says why
+     (if (and (eqv? status 0) (runs? program))
+       (filter-map (lambda (line) (and (not (string-empty? line)) (string->symbol line)))
+@@ -873,6 +997,168 @@
      (run-process [program] check-status: (lambda (exit-status _) (set! status exit-status)) stderr-redirection: #t)
      (eqv? status 0)))
  
@@ -2116,13 +2232,21 @@ index 27bad3624..edcd99a62 100644
 +;;; Without a C compiler for the calls, as in JavaScript, the values of the constants and the library of each function have
 +;;; to be in the module. A small program has both: it's run here, so it's for this kind of machine.
 +
-+;; The values are two tables: from the name of a constant to its value, where a pointer is an address, and from a symbol for
-+;; the linker to the file of its library. For a struct X, the first one also has X::size, and for each member
++;; The name for dlsym, and so for koffi. The `symbol` of a header for the linker is the raw one, which starts with a _ on macOS,
++;; as in mktime(...) __asm("_mktime"), and dlsym adds that itself
++(def (dl-name name symbol (darwin? (darwin?)))
++  (let (str (symbol->string symbol))
++    (if (and darwin? (not (eq? name symbol)) (string-prefix? "_" str))
++      (string->symbol (substring str 1 (string-length str)))
++      symbol)))
++
++;; The values are two tables: from the name of a constant to its value, where a pointer is an address, and from a name for
++;; dlsym to the file of its library. For a struct X, the first one also has X::size, and for each member
 +;; X-member with (offset size signed? start width), where start is #f if it isn't a bit-field, and width 0 if it can't be used. The functions and variables of `missing` are left out.
 +(def (probe (bindings : Bindings) headers flags link missing)
 +  (let* ((missing? (let (table (list->hash-table-eq (map (cut cons <> #t) missing))) (cut hash-key? table <>)))
-+         (symbols (append (filter-map (lambda (f) (and (not (missing? (Function-name f))) (Function-symbol f))) bindings.functions)
-+                          (filter-map (lambda (v) (and (not (missing? (Variable-name v))) (Variable-symbol v))) bindings.variables)))
++         (symbols (append (filter-map (lambda (f) (and (not (missing? (Function-name f))) (dl-name (Function-name f) (Function-symbol f)))) bindings.functions)
++                          (filter-map (lambda (v) (and (not (missing? (Variable-name v))) (dl-name (Variable-name v) (Variable-symbol v)))) bindings.variables)))
 +         (symbols (unique (filter (lambda (s) (not (eq? s 'inline))) symbols)))
 +         (source
 +          (string-append
@@ -2270,10 +2394,10 @@ index 27bad3624..edcd99a62 100644
      (def (add! str) (hash-put! table str #t))
 diff --git a/src/lang/c/import-js-test.ss b/src/lang/c/import-js-test.ss
 new file mode 100644
-index 000000000..92e14bd6d
+index 000000000..993868d12
 --- /dev/null
 +++ b/src/lang/c/import-js-test.ss
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,178 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; (import (c "header.h")) in Node: a program gives the same as here, in C
@@ -2427,6 +2551,10 @@ index 000000000..92e14bd6d
 +  (if user-path (setenv "GERBIL_PATH" user-path) (setenv "GERBIL_PATH"))
 +  (delete-file-or-directory directory #t))
 +
++;; its linker only looks for a .dylib
++(def (darwin?)
++  (and (string-contains (object->string (system-type)) "darwin") #t))
++
 +(def (runs? command)
 +  (with-catch false (lambda () (run-process command stderr-redirection: #t) #t)))
 +
@@ -2440,7 +2568,7 @@ index 000000000..92e14bd6d
 +    (if (and (file-exists? (path-expand "lib/js/std/ffi/pointer.ssi" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
 +             (runs? ["node" "-e" "require('koffi')"]))
 +      (test-case "the same as in C"
-+        (run-process ["cc" "-shared" "-fPIC" "-o" (file "libmine.so") (file "mine.c")])
++        (run-process ["cc" "-shared" "-fPIC" "-o" (file (if (darwin?) "libmine.dylib" "libmine.so")) (file "mine.c")])
 +        (gxc "-exe" "-o" (file "program") (file "program.ss"))
 +        (gxc "-target" "js" "-exe" "-o" (file "program.cjs") (file "program.ss"))
 +        (let (native (run-process [(file "program")]))
@@ -2449,21 +2577,22 @@ index 000000000..92e14bd6d
 +      (test-case "skipped: it needs a build with target js, and koffi for node"
 +        (check #t => #t)))))
 diff --git a/src/lang/c/import-test.ss b/src/lang/c/import-test.ss
-index 2245f11cb..25af055d9 100644
+index 2245f11cb..2a7598ced 100644
 --- a/src/lang/c/import-test.ss
 +++ b/src/lang/c/import-test.ss
-@@ -1,8 +1,8 @@
+@@ -1,8 +1,9 @@
  ;;; -*- Gerbil -*-
  ;;; © Gerbil contributors
 -;;; tests for :c/import and :c/pointer. It needs a C compiler and zlib.
 +;;; tests for :c/import. It needs a C compiler and zlib.
  (import :c/import
 -        :c/pointer
++        (only-in :c/header dl-name)
 +        :std/ffi/pointer
          :std/error
          :std/test
          (only-in :gerbil/expander current-compilation-target)
-@@ -73,7 +73,7 @@ END
+@@ -73,7 +74,7 @@ END
  
  ;; the value of `code` with a header of ours imported
  (def (with-header name code . options)
@@ -2472,7 +2601,7 @@ index 2245f11cb..25af055d9 100644
                  ['import ['c (path-expand name directory) options ...]]])
    (eval code))
  
-@@ -229,6 +229,59 @@ END
+@@ -229,6 +230,59 @@ END
        (let (p (allocate 8))
          (free-pointer p)
          (check (message (cut pointer-cast p 'int*)) => "this pointer was freed")))
@@ -2532,7 +2661,24 @@ index 2245f11cb..25af055d9 100644
      (test-case "options"
        (create-directory (path-expand "a dir" directory))
        (write-file "a dir/deep.h" "#define DEEP 1\n")
-@@ -281,11 +334,7 @@ END
+@@ -273,19 +327,22 @@ END
+         (library! "old" "int one(void) { return 1; }\n")
+         (library! "new" "int one(void) { return 1; }\nint two(void) { return 2; }\n")
+         (write-file "ages.h" "int one(void);\nint two(void);\n")
+-        (def (old code)
+-          (with-header "ages.h" code link: (string-append "-L" directory "/new -lages -Wl,-rpath," directory "/old")))
++        (def (old code . options)
++          (apply with-header "ages.h" code link: (string-append "-L" directory "/new -lages -Wl,-rpath," directory "/old") options))
+         (check (old '(one)) => 1)
++        ;; as gcc of Ubuntu does it
++        (check (old '(one) flags: "-Wl,--as-needed") => 1)
+         (check (message (cut old '(two))) ? (cut string-contains <> "don't have it")))))
++    (test-case "names for dlsym"
++      ;; what the headers of macOS give the linker has a _ that dlsym adds
++      (check (map (cut dl-name <> <> #t) '(mktime fopen _dyld_count getc) '(_mktime |_fopen$DARWIN_EXTSN| _dyld_count getc))
++             => '(mktime |fopen$DARWIN_EXTSN| _dyld_count getc))
++      (check (dl-name 'stat '__xstat64 #f) => '__xstat64))
+     (test-case "errors in the import"
        (check (message (cut eval '(import (c "there-is-no-such.h")))) ? (cut string-contains <> "can't be read"))
        (check (message (cut eval '(import (c zlib)))) ? (cut string-contains <> "expected the name of a header"))
        (check (message (cut eval '(import (c "zlib.h" linkk: "-lz")))) ? (cut string-contains <> "the options are"))
@@ -3450,12 +3596,15 @@ index a63938618..02282720d 100644
  
  For a tour through a working program, start with the
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 5282147d4..14ab8b647 100644
+index 5282147d4..5be9e755b 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
-@@ -55,6 +55,8 @@
+@@ -54,7 +54,11 @@
+     "net/address"
      "net/netip"
  
++    "ffi/struct"
++    "ffi/base"
      "ffi"
 +    "ffi/pointer"
 +    "ffi/pointer-test-support"
@@ -3579,11 +3728,32 @@ index 2baea0243..8519a4f94 100644
 +     (count-still-objects))
 +   (def (get-still-objects/refcount _)
 +     (count-still-objects))))
+diff --git a/src/std/ffi-test.ss b/src/std/ffi-test.ss
+index 4aeee0a1e..c012f38f6 100644
+--- a/src/std/ffi-test.ss
++++ b/src/std/ffi-test.ss
+@@ -4,11 +4,15 @@
+ (import :std/test
+         :std/error
+         :std/ffi
++        (prefix-in :std/ffi/base base-)
+         ./ffi-test-support)
+ (export ffi-test)
+ 
+ (def ffi-test
+-  (test-suite "foreign allocation errors"
++  (test-suite "C foreign function interface"
++    (test-case "the package and base module share the same types"
++      (check (eq? AllocationError::t base-AllocationError::t) => #t)
++      (check (eq? raw-c-struct::t base-raw-c-struct::t) => #t))
+     (test-case "null allocation is not premature input or retryable I/O"
+       (let (error (with-catch values (lambda () (check-pointer allocation-test #f))))
+         (check error ? AllocationError?)
 diff --git a/src/std/ffi.md b/src/std/ffi.md
-index f27637727..c92a575dd 100644
+index f27637727..c52f91853 100644
 --- a/src/std/ffi.md
 +++ b/src/std/ffi.md
-@@ -6,6 +6,14 @@ Bind C functions and expressions in modules compiled for the C target.
+@@ -6,6 +6,19 @@ Bind C functions and expressions in modules compiled for the C target.
  See the [FFI guide](../guide/ffi.md) for building and linking a module,
  and for the lifetime rules of storage passed to C.
  
@@ -3595,19 +3765,36 @@ index f27637727..c92a575dd 100644
 +| [`:std/ffi/pointer`](ffi/pointer.md) | Bindings by hand that check their arguments, for strings, buffers, pointers and structs from any caller. |
 +| `:std/ffi`, this module | C code of your own, and calls that have to be fast or that work on Gerbil's storage. The caller has checked the arguments. |
 +
++`:std/ffi` re-exports the low-level bindings from `:std/ffi/base`.
++Import [`:std/ffi/pointer`](ffi/pointer.md) alongside it for checked
++function declarations, pointer operations and output parameters.
++Both modules use [Gambit’s C interface](../gambit-doc/c-interface.md).
++
  For a small binding, start with the C declaration and the Gerbil types on
  either side of the call. If the result is a pointer, decide who owns the
  allocation before exposing it to callers.
-@@ -32,6 +40,8 @@ Save the import and these forms in `distance.ss`. Compile with
+@@ -32,6 +45,8 @@ Save the import and these forms in `distance.ss`. Compile with
  Use `def-C` when the boundary is expressed in Gerbil types. Use
  `def-C-lambda` when the natural declaration is a C prototype. Raw pointers
  into Gerbil storage must stay within the call for which they were obtained.
 +For functions that take strings, bytes and pointers from any caller,
-+[`def-C-function`](ffi/pointer.md) checks them first.
++[`def-C-fun`](ffi/pointer.md) checks them first.
  
  ## Exports
  
-@@ -132,7 +142,8 @@ The expression refers to converted arguments as `___arg1`, `___arg2` and so on.
+@@ -84,7 +99,10 @@ Pass literal C text at file scope. A single block makes declaration order explic
+ (C-ffi-macrology)
+ ```
+ 
+-Include once in a module that uses the byte-vector, system call or allocation helpers.
++Use before hand-written C that needs byte-vector access, errno handling,
++`ffi_free` or `GERBIL_POINTER`. Checked [pointer bindings](ffi/pointer.md)
++request this same preamble automatically. It is emitted only once per
++compilation unit.
+ 
+ #### C-include
+ 
+@@ -132,7 +150,8 @@ The expression refers to converted arguments as `___arg1`, `___arg2` and so on.
  (def-C-const name)
  ```
  
@@ -3617,7 +3804,7 @@ index f27637727..c92a575dd 100644
  
  #### def-C-const*
  
-@@ -159,6 +170,9 @@ The implementation string names a C function or contains code using `___return`.
+@@ -159,6 +178,9 @@ The implementation string names a C function or contains code using `___return`.
  
  With `(def-C-struct point)` the compiler derives `point::size` from `sizeof(struct point)`. The constructor allocates zero-filled bytes or accepts an existing buffer. Supply adequate storage.
  
@@ -3627,12 +3814,722 @@ index f27637727..c92a575dd 100644
  #### def-C-syscall
  
  ```scheme def
+diff --git a/src/std/ffi.ss b/src/std/ffi.ss
+index a9d79d843..a823b469d 100644
+--- a/src/std/ffi.ss
++++ b/src/std/ffi.ss
+@@ -1,335 +1,11 @@
+ ;;; -*- Gerbil -*-
+-;;; © vyzo
+-;;; ffi macrology
+-;;; Note: this will eventually replace :std/foreign
++;;; C foreign function interface
+ (require ,(compilation-target? C))
+-(import (for-syntax :gerbil/expander)
+-        :std/error)
+-(export #t)
++(import ./ffi/base)
++(export (except-out (import: ./ffi/base) %def-C-lambda)
++        C-struct)
+ 
++;; Keep the original submodule available to clients importing it directly.
+ (module C-struct
+-  (export #t)
+-  (defstruct raw-c-struct ((body :- :u8vector))
+-    acyclic: #t))
+-(import C-struct (for-syntax C-struct))
+-(export (import: C-struct))
+-
+-(module FFIMethods
+-  (import ClassMeta)
+-  (export #t)
+-
+-  (defmethod-for-meta :u8vector (expand-ffi-c-prepare self arg)
+-    arg)
+-
+-  (defmethod-for-meta :u8vector (expand-ffi-c-unwrap self raw-arg arg)
+-    (string-append "___U8* " arg " = ___U8VECTOR_AS(___U8*, " raw-arg ")"))
+-
+-  (defmethod-for-meta :fixnum (expand-ffi-c-prepare self arg)
+-    arg)
+-
+-  (defmethod-for-meta :fixnum (expand-ffi-c-unwrap self raw-arg arg)
+-    (string-append "int " arg " = ___INT(" raw-arg ")"))
+-
+-  (defmethod-for-meta :flonum (expand-ffi-c-prepare self arg)
+-    arg)
+-
+-  (defmethod-for-meta :flonum (expand-ffi-c-unwrap self raw-arg arg)
+-    (string-append "double " arg " = ___F64UNBOX(" raw-arg ")"))
+-
+-  (defmethod-for-meta :fixnum (expand-ffi-c-wrap self code)
+-    (string-append "___FIX(" code ")"))
+-
+-  (defmethod-for-meta :flonum (expand-ffi-c-wrap self code)
+-    (string-append "___F64BOX(" code ")"))
+-
+-  (defmethod-for-meta :void (expand-ffi-c-wrap self code)
+-    (string-append "({" code "; ___VOID;})"))
+-
+-  (defmethod-for-meta raw-c-struct (expand-ffi-c-prepare self arg)
+-    ['raw-c-struct-body arg])
+-
+-  (defmethod-for-meta raw-c-struct (expand-ffi-c-unwrap self raw-arg arg)
+-    (let (type (string-append "struct " (symbol->string (!class-type-name self)) "*"))
+-      (string-append type " " arg " = ___U8VECTOR_AS(" type ", " raw-arg ")"))))
+-
+-(import (for-syntax FFIMethods))
+-
+-(deferror-class AllocationError () foreign-allocation-error?)
+-(defraise/context (raise-allocation-error where irritants ...)
+-  (AllocationError "foreign memory allocation failure" irritants: [irritants ...]))
+-
+-(defrule (check-pointer where expr)
+-  (let (ptr expr)
+-    (if ptr
+-      (:- ptr :foreign)
+-      (raise-allocation-error where 'expr))))
+-
+-(defrule (C-ffi-macrology)
+-  (begin-foreign
+-    (c-declare
+-     #<<END-C
+-#ifndef ___GERBIL_FFI_MACROLOGY
+-#define ___GERBIL_FFI_MACROLOGY
+-#define ___U8VECTOR_AS(t, arg) ___CAST(t, ___BODY_AS (arg, ___tSUBTYPED))
+-#define ___TRAP_ERRNO(expr) ({int _r = expr; (_r<0) ? (-errno) : _r;})
+-
+-#define U8_DATA(o) ___U8VECTOR_AS(___U8*, o)
+-#define U8_LEN(o)  ___U8VECTORSIZE(o)
+-
+-#include <stdlib.h>
+-static ___SCMOBJ ffi_free (void *ptr)
+-{
+- free (ptr);
+- return ___FIX (___NO_ERR);
+-}
+-#endif
+-END-C
+-)))
+-
+-(defsyntax-case C-include ()
+-  ((_ path rest ...)
+-   (andmap stx-string? #'(path rest ...))
+-   (with-syntax ((include-string
+-                  (string-join (stx-map (lambda (path) (string-append "#include " (stx-e path)))
+-                                        #'(path rest ...))
+-                               "\n")))
+-     #'(begin-foreign (c-declare include-string)))))
+-
+-;; Embed local files so generated C can compile outside the source tree.
+-(defsyntax (C-include-file stx)
+-  (syntax-case stx ()
+-    ((_ path)
+-     (stx-string? #'path)
+-     (let* ((name (stx-e #'path))
+-            (len (string-length name)))
+-       (if (and (fx>= len 2)
+-                (char=? (string-ref name 0) #\<)
+-                (char=? (string-ref name (fx1- len)) #\>))
+-         #'(C-include path)
+-         (with-syntax ((code (read-file-string (core-resolve-path #'path (stx-source stx)))))
+-           #'(C-declare code)))))))
+-
+-(defsyntax-case C-declare ()
+-  ((_ code rest ...)
+-   (andmap stx-string? #'(code rest ...))
+-   (with-syntax ((code-string (string-join (stx-map stx-e #'(code rest ...)) "\n")))
+-     #'(begin-foreign (c-declare code-string)))))
+-
+-(defsyntax-case C-initialize ()
+-  ((_ code rest ...)
+-   (andmap stx-string? #'(code rest ...))
+-   (with-syntax ((code-string (string-join (stx-map stx-e #'(code rest ...)) "\n")))
+-     #'(begin-foreign (c-initialize code-string)))))
+-
+-(defsyntax-case def-C (=>)
+-  ((_ (proc (arg ~ type) ...) => return code)
+-   (and (identifier? #'proc)
+-        (andmap (lambda (sigil)
+-                  (and (identifier? sigil)
+-                       (member sigil '(: :-) free-identifier=?)))
+-                #'(~ ...))
+-        (andmap identifier? #'(arg ...))
+-        (andmap (cut syntax-local-runtime-type-info? <> meta-object?) #'(type ...))
+-        (syntax-local-runtime-type-info? #'return meta-object?)
+-        (stx-string? #'code))
+-   (let* ((args         #'(arg ...))
+-          (arg-iota     (iota (length args) 1))
+-          (arg-iota-str (map number->string arg-iota))
+-          (arg-klasses  (map syntax-local-value #'(type ...)))
+-          (return-klass (syntax-local-value #'return))
+-          (args-in     (map (lambda (klass arg)
+-                              (call-meta-object klass 'expand-ffi-c-prepare arg))
+-                            arg-klasses args))
+-          (raw-args     (map (lambda (n) (string-append "___ARG" n))
+-                             arg-iota-str))
+-          (c-args       (map (lambda (n) (string-append "___arg" n))
+-                             arg-iota-str))
+-          (c-unwrap     (map (lambda (klass raw-arg arg)
+-                               (call-meta-object klass 'expand-ffi-c-unwrap raw-arg arg))
+-                             arg-klasses raw-args c-args))
+-          (c-code      (stx-e #'code))
+-          (return-wrap (call-meta-object return-klass 'expand-ffi-c-wrap c-code)))
+-     (with-syntax ((code (string-append
+-                          (foldl (lambda (unwrap r)
+-                                   (string-append r unwrap ";"))
+-                                 "" c-unwrap)
+-                          "___RESULT = " return-wrap ";"
+-                          ))
+-                   ((arg-in ...) args-in))
+-       #'(def (proc (arg ~ type) ...)
+-           => return
+-           (:- (##c-code code arg-in ...)
+-               return))))))
+-
+-(defsyntax-case def-C-syscall ()
+-  ((_ head code)
+-   (stx-string? #'code)
+-   (with-syntax ((code-string (string-append "___TRAP_ERRNO(" (stx-e #'code) ")")))
+-     #'(def-C head => :fixnum
+-         code-string))))
+-
+-(defsyntax-case def-C-lambda (: =>)
+-  ((_ (name (arg : arg-type) ...) => return-type c-impl)
+-   (and (identifier? #'name)
+-        (andmap identifier? #'(arg ...))
+-        (andmap identifier? #'(arg-type ...))
+-        (identifier? #'return-type)
+-        (stx-string? #'c-impl))
+-   (with-syntax* ((full-name (stx-identifier #'name (or (core-context-namespace) "__ffi")
+-                                             "#" #'name))
+-                  (result
+-                   (case (stx-e #'return-type)
+-                     ((bool) #':boolean)
+-                     ((float double) #':flonum)
+-                     ((int8 unsigned-int8 int16 unsigned-int16 int32 unsigned-int32
+-                       int64 unsigned-int64 short unsigned-short int unsigned-int
+-                       long unsigned-long long-long unsigned-long-long size_t ssize_t ptrdiff_t)
+-                      #':integer)
+-                     (else #f)))
+-                  (binding
+-                   (if (stx-e #'result)
+-                     (with-syntax ((decl (procedure-type-repr #'(arg ...) #'result #f)))
+-                       #'(define-runtime name full-name type: decl))
+-                     #'(define-runtime name full-name))))
+-     #'(begin
+-         binding
+-         (begin-foreign
+-           (define full-name
+-             (c-lambda (arg-type ...) return-type c-impl))))))
+-  ((_ (name (arg : arg-type) ...) => return-type)
+-   (identifier? #'name)
+-   (with-syntax ((c-impl (symbol->string (stx-e #'name))))
+-     #'(def-C-lambda (name (arg : arg-type) ...) => return-type c-impl)))
+-  ((_ name (arg-type ...) return-type c-impl)
+-   (and (identifier? #'name)
+-        (andmap identifier? #'(arg-type ...))
+-        (identifier? #'return-type)
+-        (stx-string? #'c-impl))
+-   (with-syntax (((arg ...) (gentemps #'(arg-type ...))))
+-     #'(def-C-lambda (name (arg : arg-type) ...) => return-type c-impl)))
+-  ((_ name (arg-type ...) return-type)
+-   (and (identifier? #'name)
+-        (andmap identifier? #'(arg-type ...))
+-        (identifier? #'return-type))
+-   (with-syntax ((c-impl (symbol->string (stx-e #'name))))
+-     #'(def-C-lambda (name (arg : arg-type) ...) => return-type c-impl))))
+-
+-(defsyntax-case def-C-struct ()
+-  ((_ name)
+-   (identifier? #'name)
+-   (with-syntax ((:init!     (syntax-local-introduce ':init!))
+-                 (name::size (stx-identifier #'name #'name "::size"))
+-                 (size-c-code
+-                  (string-append
+-                   "___RESULT = ___FIX(sizeof(struct "
+-                   (symbol->string (stx-e #'name))
+-                   "));")))
+-     #'(begin
+-         (defstruct (name raw-c-struct) ()
+-           final: #t
+-           acyclic: #t
+-           constructor: :init!)
+-         (defmethod {:init! name}
+-           (lambda (self (buf #f))
+-             (set! (raw-c-struct-body self)
+-               (or buf (make-u8vector name::size 0)))))
+-         (def name::size
+-           (##c-code size-c-code))))))
+-
+-(defsyntax-case def-C-union ()
+-  ((_ name mixin ...)
+-   (identifier? #'name)
+-   (with-syntax ((:init!     (syntax-local-introduce ':init!))
+-                 (name::size (stx-identifier #'name #'name "::size"))
+-                 ((mixin-size ...)
+-                  (map (lambda (mixin)
+-                         (stx-identifier mixin mixin "::size"))
+-                       #'(mixin ...)))
+-                 ((name-as-mixin ...)
+-                  (map (lambda (mixin)
+-                         (stx-identifier #'name #'name "::" mixin))
+-                       #'(mixin ...))))
+-     #'(begin
+-         (defstruct (name raw-c-struct) ()
+-           final: #t
+-           acyclic: #t
+-           constructor: :init!)
+-         (defmethod {:init! name}
+-           (lambda (self (buf #f))
+-             (set! (raw-c-struct-body self)
+-               (or buf (make-u8vector name::size 0)))))
+-         (def name::size
+-           (max mixin-size ...))
+-         (def (name-as-mixin (u : name)) => mixin
+-           (mixin u.body))
+-         ...))))
+-
+-(defrule (def-C-const* const ...)
+-  (begin (def-C-const const) ...))
+-
+-(defsyntax-case def-C-const ()
+-  ((_ const)
+-   (identifier? #'const)
+-   (let (const-str (symbol->string (stx-e #'const)))
+-     (with-syntax ((c-code
+-                    (string-append
+-                     "___RESULT = ___FIX(\n"
+-                     "#ifdef " const-str "\n"
+-                      const-str "\n"
+-                     "#else\n"
+-                     "0\n"
+-                     "#endif\n"
+-                     ");")))
+-       #'(def const (##c-code c-code))))))
+-
+-(defsyntax-case def-C-type ()
+-  ((_ name c-type)
+-   (identifier? #'name)
+-   #'(begin-foreign (c-define-type name c-type)))
+-  ((_ name)
+-   (identifier? #'name)
+-   (with-syntax ((c-type (symbol->string (stx-e #'name))))
+-     #'(def-C-type name c-type))))
+-
+-(defsyntax-case def-C-type/pointer ()
+-  ((_ name c-type release: c-release)
+-   (and (identifier? #'name)
+-        (stx-string? #'c-type)
+-        (or (stx-string? #'c-release)
+-            (not (stx-e #'c-release))))
+-   (with-identifiers ((name* #'name #'name "*")
+-                      (name? #'name #'name "?")
+-                      (provide-name #'name "provide-" #'name))
+-     (with-syntax (((release ...)
+-                    (if (stx-e #'c-release)
+-                      #'(c-release)
+-                      [])))
+-       #'(begin
+-           (def (name? o)
+-             (and (foreign? o)
+-                  (memq 'name* (foreign-tags o))))
+-           (begin-foreign
+-             (cond-expand
+-               (provide-name)
+-               (else
+-                (define-cond-expand-feature provide-name)
+-                (c-define-type name c-type)
+-                (c-define-type name* (pointer name (name*) release ...)))))))))
+-  ((_ name c-type)
+-   (and (identifier? #'name)
+-        (stx-string? #'c-type))
+-   #'(def-C-type/pointer name c-type release: #f))
+-  ((_ name release: c-release)
+-   (and (identifier? #'name)
+-        (or (stx-string? #'c-release)
+-            (not (stx-e #'c-release))))
+-   (with-syntax ((c-type (symbol->string (stx-e #'name))))
+-     #'(def-C-type/pointer name c-type release: c-release)))
+-  ((_ name)
+-   (identifier? #'name)
+-   (with-syntax ((c-type (symbol->string (stx-e #'name))))
+-     #'(def-C-type/pointer name c-type release: #f))))
+-
+-(def (string->c-string (str : :string))
+-  => :u8vector
+-  (##u8vector-append (##string->utf8 str) '#u8(0)))
++  (import :std/ffi/struct)
++  (export (import: :std/ffi/struct)))
+diff --git a/src/std/ffi/base.ss b/src/std/ffi/base.ss
+new file mode 100644
+index 000000000..e987cb566
+--- /dev/null
++++ b/src/std/ffi/base.ss
+@@ -0,0 +1,357 @@
++;;; -*- Gerbil -*-
++;;; © vyzo
++;;; Base C bindings for the native target.
++;; Share the package namespace with the pointer and struct bindings.
++namespace: std/ffi
++
++(require ,(compilation-target? C))
++(import (for-syntax :gerbil/expander ./struct)
++        :std/error ./struct)
++(export #t (import: ./struct))
++
++(module FFIMethods
++  (import ClassMeta)
++  (export #t)
++
++  (defmethod-for-meta :u8vector (expand-ffi-c-prepare self arg)
++    arg)
++
++  (defmethod-for-meta :u8vector (expand-ffi-c-unwrap self raw-arg arg)
++    (string-append "___U8* " arg " = ___U8VECTOR_AS(___U8*, " raw-arg ")"))
++
++  (defmethod-for-meta :fixnum (expand-ffi-c-prepare self arg)
++    arg)
++
++  (defmethod-for-meta :fixnum (expand-ffi-c-unwrap self raw-arg arg)
++    (string-append "int " arg " = ___INT(" raw-arg ")"))
++
++  (defmethod-for-meta :flonum (expand-ffi-c-prepare self arg)
++    arg)
++
++  (defmethod-for-meta :flonum (expand-ffi-c-unwrap self raw-arg arg)
++    (string-append "double " arg " = ___F64UNBOX(" raw-arg ")"))
++
++  (defmethod-for-meta :fixnum (expand-ffi-c-wrap self code)
++    (string-append "___FIX(" code ")"))
++
++  (defmethod-for-meta :flonum (expand-ffi-c-wrap self code)
++    (string-append "___F64BOX(" code ")"))
++
++  (defmethod-for-meta :void (expand-ffi-c-wrap self code)
++    (string-append "({" code "; ___VOID;})"))
++
++  (defmethod-for-meta raw-c-struct (expand-ffi-c-prepare self arg)
++    ['raw-c-struct-body arg])
++
++  (defmethod-for-meta raw-c-struct (expand-ffi-c-unwrap self raw-arg arg)
++    (let (type (string-append "struct " (symbol->string (!class-type-name self)) "*"))
++      (string-append type " " arg " = ___U8VECTOR_AS(" type ", " raw-arg ")"))))
++
++(import (for-syntax FFIMethods))
++
++(deferror-class AllocationError () foreign-allocation-error?)
++(defraise/context (raise-allocation-error where irritants ...)
++  (AllocationError "foreign memory allocation failure" irritants: [irritants ...]))
++
++(defrule (check-pointer where expr)
++  (let (ptr expr)
++    (if ptr
++      (:- ptr :foreign)
++      (raise-allocation-error where 'expr))))
++
++;; Track the declaration in the expanding module and phase. A private
++;; feature stays local even under (export #t). A C guard alone would copy
++;; the whole preamble into the intermediate Scheme for every binding.
++(begin-syntax
++  (def ffi-helpers (gensym 'ffi-helpers)))
++
++(defsyntax-case C-ffi-macrology ()
++  ((_)
++   (let (ctx (core-context-shift (current-expander-context) (current-expander-phi)))
++     (if (core-context-get ctx ffi-helpers)
++       #'(begin)
++       (begin
++         (parameterize ((current-expander-marks []))
++           (core-bind-feature! ffi-helpers #t))
++         #'(begin-foreign
++             (c-declare
++              #<<END-C
++#ifndef ___GERBIL_FFI_MACROLOGY
++#define ___GERBIL_FFI_MACROLOGY
++#define ___U8VECTOR_AS(t, arg) ___CAST(t, ___BODY_AS (arg, ___tSUBTYPED))
++#define ___TRAP_ERRNO(expr) ({int _r = expr; (_r<0) ? (-errno) : _r;})
++
++#define U8_DATA(o) ___U8VECTOR_AS(___U8*, o)
++#define U8_LEN(o)  ___U8VECTORSIZE(o)
++
++#include <stdlib.h>
++static ___SCMOBJ ffi_free (void *ptr)
++{
++ free (ptr);
++ return ___FIX (___NO_ERR);
++}
++
++/* Checked pointers arrive as #f, a foreign object or a borrowed byte vector. */
++#define GERBIL_POINTER(o) \
++  ((o) == ___FAL ? ___CAST(void*, 0) : \
++   (___HD_SUBTYPE(___SUBTYPED_HEADER(o)) == ___sFOREIGN \
++    ? ___CAST(void*, ___FOREIGN_PTR_FIELD(o)) \
++    : ___CAST(void*, ___BODY_AS(o, ___tSUBTYPED))))
++
++#endif
++END-C
++              )))))))
++
++(defsyntax-case C-include ()
++  ((_ path rest ...)
++   (andmap stx-string? #'(path rest ...))
++   (with-syntax ((include-string
++                  (string-join (stx-map (lambda (path) (string-append "#include " (stx-e path)))
++                                        #'(path rest ...))
++                               "\n")))
++     #'(begin-foreign (c-declare include-string)))))
++
++;; Embed local files so generated C can compile outside the source tree.
++(defsyntax (C-include-file stx)
++  (syntax-case stx ()
++    ((_ path)
++     (stx-string? #'path)
++     (let* ((name (stx-e #'path))
++            (len (string-length name)))
++       (if (and (fx>= len 2)
++                (char=? (string-ref name 0) #\<)
++                (char=? (string-ref name (fx1- len)) #\>))
++         #'(C-include path)
++         (with-syntax ((code (read-file-string (core-resolve-path #'path (stx-source stx)))))
++           #'(C-declare code)))))))
++
++(defsyntax-case C-declare ()
++  ((_ code rest ...)
++   (andmap stx-string? #'(code rest ...))
++   (with-syntax ((code-string (string-join (stx-map stx-e #'(code rest ...)) "\n")))
++     #'(begin-foreign (c-declare code-string)))))
++
++(defsyntax-case C-initialize ()
++  ((_ code rest ...)
++   (andmap stx-string? #'(code rest ...))
++   (with-syntax ((code-string (string-join (stx-map stx-e #'(code rest ...)) "\n")))
++     #'(begin-foreign (c-initialize code-string)))))
++
++(defsyntax-case def-C (=>)
++  ((_ (proc (arg ~ type) ...) => return code)
++   (and (identifier? #'proc)
++        (andmap (lambda (sigil)
++                  (and (identifier? sigil)
++                       (member sigil '(: :-) free-identifier=?)))
++                #'(~ ...))
++        (andmap identifier? #'(arg ...))
++        (andmap (cut syntax-local-runtime-type-info? <> meta-object?) #'(type ...))
++        (syntax-local-runtime-type-info? #'return meta-object?)
++        (stx-string? #'code))
++   (let* ((args         #'(arg ...))
++          (arg-iota     (iota (length args) 1))
++          (arg-iota-str (map number->string arg-iota))
++          (arg-klasses  (map syntax-local-value #'(type ...)))
++          (return-klass (syntax-local-value #'return))
++          (args-in     (map (lambda (klass arg)
++                              (call-meta-object klass 'expand-ffi-c-prepare arg))
++                            arg-klasses args))
++          (raw-args     (map (lambda (n) (string-append "___ARG" n))
++                             arg-iota-str))
++          (c-args       (map (lambda (n) (string-append "___arg" n))
++                             arg-iota-str))
++          (c-unwrap     (map (lambda (klass raw-arg arg)
++                               (call-meta-object klass 'expand-ffi-c-unwrap raw-arg arg))
++                             arg-klasses raw-args c-args))
++          (c-code      (stx-e #'code))
++          (return-wrap (call-meta-object return-klass 'expand-ffi-c-wrap c-code)))
++     (with-syntax ((code (string-append
++                          (foldl (lambda (unwrap r)
++                                   (string-append r unwrap ";"))
++                                 "" c-unwrap)
++                          "___RESULT = " return-wrap ";"
++                          ))
++                   ((arg-in ...) args-in))
++       #'(def (proc (arg ~ type) ...)
++           => return
++           (:- (##c-code code arg-in ...)
++               return))))))
++
++(defsyntax-case def-C-syscall ()
++  ((_ head code)
++   (stx-string? #'code)
++   (with-syntax ((code-string (string-append "___TRAP_ERRNO(" (stx-e #'code) ")")))
++     #'(def-C head => :fixnum
++         code-string))))
++
++;; Both direct and checked bindings use Gambit's c-lambda. The latter supply a
++;; private name and can return compound foreign types such as (pointer ...).
++(defsyntax-case %def-C-lambda ()
++  ((_ name full-name ((arg arg-type) ...) return-type c-impl)
++   (with-syntax* ((result
++                   (case (stx-e #'return-type)
++                     ((bool) #':boolean)
++                     ((float double) #':flonum)
++                     ((int8 unsigned-int8 int16 unsigned-int16 int32 unsigned-int32
++                       int64 unsigned-int64 short unsigned-short int unsigned-int
++                       long unsigned-long long-long unsigned-long-long size_t ssize_t ptrdiff_t)
++                      #':integer)
++                     (else #f)))
++                  (binding
++                   (if (stx-e #'result)
++                     (with-syntax ((decl (procedure-type-repr #'(arg ...) #'result #f)))
++                       #'(define-runtime name full-name type: decl))
++                     #'(define-runtime name full-name))))
++     #'(begin
++         binding
++         (begin-foreign
++           (define full-name
++             (c-lambda (arg-type ...) return-type c-impl)))))))
++
++(defsyntax-case def-C-lambda (: =>)
++  ((_ (name (arg : arg-type) ...) => return-type c-impl)
++   (and (identifier? #'name)
++        (andmap identifier? #'(arg ...))
++        (andmap identifier? #'(arg-type ...))
++        (identifier? #'return-type)
++        (stx-string? #'c-impl))
++   (with-syntax ((full-name (stx-identifier #'name (or (core-context-namespace) "__ffi")
++                                            "#" #'name)))
++     #'(%def-C-lambda name full-name ((arg arg-type) ...) return-type c-impl)))
++  ((_ (name (arg : arg-type) ...) => return-type)
++   (identifier? #'name)
++   (with-syntax ((c-impl (symbol->string (stx-e #'name))))
++     #'(def-C-lambda (name (arg : arg-type) ...) => return-type c-impl)))
++  ((_ name (arg-type ...) return-type c-impl)
++   (and (identifier? #'name)
++        (andmap identifier? #'(arg-type ...))
++        (identifier? #'return-type)
++        (stx-string? #'c-impl))
++   (with-syntax (((arg ...) (gentemps #'(arg-type ...))))
++     #'(def-C-lambda (name (arg : arg-type) ...) => return-type c-impl)))
++  ((_ name (arg-type ...) return-type)
++   (and (identifier? #'name)
++        (andmap identifier? #'(arg-type ...))
++        (identifier? #'return-type))
++   (with-syntax ((c-impl (symbol->string (stx-e #'name))))
++     #'(def-C-lambda (name (arg : arg-type) ...) => return-type c-impl))))
++
++(defsyntax-case def-C-struct ()
++  ((_ name)
++   (identifier? #'name)
++   (with-syntax ((:init!     (syntax-local-introduce ':init!))
++                 (name::size (stx-identifier #'name #'name "::size"))
++                 (size-c-code
++                  (string-append
++                   "___RESULT = ___FIX(sizeof(struct "
++                   (symbol->string (stx-e #'name))
++                   "));")))
++     #'(begin
++         (defstruct (name raw-c-struct) ()
++           final: #t
++           acyclic: #t
++           constructor: :init!)
++         (defmethod {:init! name}
++           (lambda (self (buf #f))
++             (set! (raw-c-struct-body self)
++               (or buf (make-u8vector name::size 0)))))
++         (def name::size
++           (##c-code size-c-code))))))
++
++(defsyntax-case def-C-union ()
++  ((_ name mixin ...)
++   (identifier? #'name)
++   (with-syntax ((:init!     (syntax-local-introduce ':init!))
++                 (name::size (stx-identifier #'name #'name "::size"))
++                 ((mixin-size ...)
++                  (map (lambda (mixin)
++                         (stx-identifier mixin mixin "::size"))
++                       #'(mixin ...)))
++                 ((name-as-mixin ...)
++                  (map (lambda (mixin)
++                         (stx-identifier #'name #'name "::" mixin))
++                       #'(mixin ...))))
++     #'(begin
++         (defstruct (name raw-c-struct) ()
++           final: #t
++           acyclic: #t
++           constructor: :init!)
++         (defmethod {:init! name}
++           (lambda (self (buf #f))
++             (set! (raw-c-struct-body self)
++               (or buf (make-u8vector name::size 0)))))
++         (def name::size
++           (max mixin-size ...))
++         (def (name-as-mixin (u : name)) => mixin
++           (mixin u.body))
++         ...))))
++
++(defrule (def-C-const* const ...)
++  (begin (def-C-const const) ...))
++
++(defsyntax-case def-C-const ()
++  ((_ const)
++   (identifier? #'const)
++   (let (const-str (symbol->string (stx-e #'const)))
++     (with-syntax ((c-code
++                    (string-append
++                     "___RESULT = ___FIX(\n"
++                     "#ifdef " const-str "\n"
++                      const-str "\n"
++                     "#else\n"
++                     "0\n"
++                     "#endif\n"
++                     ");")))
++       #'(def const (##c-code c-code))))))
++
++(defsyntax-case def-C-type ()
++  ((_ name c-type)
++   (identifier? #'name)
++   #'(begin-foreign (c-define-type name c-type)))
++  ((_ name)
++   (identifier? #'name)
++   (with-syntax ((c-type (symbol->string (stx-e #'name))))
++     #'(def-C-type name c-type))))
++
++(defsyntax-case def-C-type/pointer ()
++  ((_ name c-type release: c-release)
++   (and (identifier? #'name)
++        (stx-string? #'c-type)
++        (or (stx-string? #'c-release)
++            (not (stx-e #'c-release))))
++   (with-identifiers ((name* #'name #'name "*")
++                      (name? #'name #'name "?")
++                      (provide-name #'name "provide-" #'name))
++     (with-syntax (((release ...)
++                    (if (stx-e #'c-release)
++                      #'(c-release)
++                      [])))
++       #'(begin
++           (def (name? o)
++             (and (foreign? o)
++                  (memq 'name* (foreign-tags o))))
++           (begin-foreign
++             (cond-expand
++               (provide-name)
++               (else
++                (define-cond-expand-feature provide-name)
++                (c-define-type name c-type)
++                (c-define-type name* (pointer name (name*) release ...)))))))))
++  ((_ name c-type)
++   (and (identifier? #'name)
++        (stx-string? #'c-type))
++   #'(def-C-type/pointer name c-type release: #f))
++  ((_ name release: c-release)
++   (and (identifier? #'name)
++        (or (stx-string? #'c-release)
++            (not (stx-e #'c-release))))
++   (with-syntax ((c-type (symbol->string (stx-e #'name))))
++     #'(def-C-type/pointer name c-type release: c-release)))
++  ((_ name)
++   (identifier? #'name)
++   (with-syntax ((c-type (symbol->string (stx-e #'name))))
++     #'(def-C-type/pointer name c-type release: #f))))
++
++(def (string->c-string (str : :string))
++  => :u8vector
++  (##u8vector-append (##string->utf8 str) '#u8(0)))
 diff --git a/src/std/ffi/c/pointer.ss b/src/std/ffi/c/pointer.ss
 new file mode 100644
-index 000000000..223a0fe2a
+index 000000000..13990bcea
 --- /dev/null
 +++ b/src/std/ffi/c/pointer.ss
-@@ -0,0 +1,457 @@
+@@ -0,0 +1,403 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; the C target of :std/ffi/pointer, which includes this
@@ -3642,66 +4539,12 @@ index 000000000..223a0fe2a
 +;;; A pointer goes to C as the Scheme object, which `convert-argument` has checked: #f, a foreign
 +;;; object, or a u8vector. Nothing is allocated between here and the call, so a u8vector can't move.
 +
-+(defrules C-pointer-macrology ()
-+  ((_)
-+   (C-declare
-+    #<<END-C
-+#ifndef GERBIL_C_POINTER
-+#define GERBIL_C_POINTER
-+#define GERBIL_POINTER(o) \
-+  ((o) == ___FAL ? ___CAST(void*, 0) : \
-+   (___HD_SUBTYPE(___SUBTYPED_HEADER(o)) == ___sFOREIGN \
-+    ? ___CAST(void*, ___FOREIGN_PTR_FIELD(o)) \
-+    : ___CAST(void*, ___BODY_AS(o, ___tSUBTYPED))))
-+
-+#include <stdlib.h>
-+#include <string.h>
-+/* Text of C can be in any encoding, and a string from bytes that aren't UTF-8 would end there. So what isn't is U+FFFD,
-+   in a copy that is there until the next one. */
-+static char *gerbil_c_text(const char *text) {
-+  static char *copy = 0;
-+  const unsigned char *s = (const unsigned char *)text;
-+  size_t i = 0, n = 0, bad = 0;
-+  int pass;
-+  if (!text) return 0;
-+  for (pass = 0; pass < 2; pass++) {
-+    for (i = 0, n = 0; s[i];) {
-+      unsigned char c = s[i];
-+      int size = c < 0x80 ? 1 : c >= 0xc2 && c < 0xe0 ? 2 : c >= 0xe0 && c < 0xf0 ? 3 : c >= 0xf0 && c < 0xf5 ? 4 : 0, k;
-+      for (k = 1; k < size; k++)
-+        if ((s[i + k] & 0xc0) != 0x80) size = 0;
-+      if ((c == 0xe0 && s[i + 1] < 0xa0) || (c == 0xed && s[i + 1] >= 0xa0) ||
-+          (c == 0xf0 && s[i + 1] < 0x90) || (c == 0xf4 && s[i + 1] >= 0x90)) size = 0;
-+      if (size) {
-+        if (pass) memcpy(copy + n, s + i, size);
-+        n += size;
-+        i += size;
-+      } else {
-+        if (pass) memcpy(copy + n, "\xef\xbf\xbd", 3);
-+        n += 3;
-+        i++;
-+        bad = 1;
-+      }
-+    }
-+    if (pass) copy[n] = 0;
-+    else {
-+      if (!bad) return (char *)text;
-+      free(copy);
-+      if (!(copy = malloc(n + 1))) return 0;
-+    }
-+  }
-+  return copy;
-+}
-+#endif
-+END-C
-+    )))
-+
-+(C-pointer-macrology)
++(C-ffi-macrology)
 +(C-declare "#include <stdlib.h>" "#include <string.h>"
 +           "static ___SCMOBJ gerbil_c_free(void *p) { free(p); return ___FIX(___NO_ERR); }")
 +
 +(begin-foreign
-+  (namespace ("std/ffi/pointer#" %allocate %free %address %copy-out %copy-in %string %at %tag %make-tags))
++  (namespace ("std/ffi#" %allocate %free %address %copy-out %copy-in %string %at %tag %make-tags))
 +  (define %allocate
 +    (c-lambda (size_t) (pointer "void" (void*) "gerbil_c_free") "___return(calloc(1, ___arg1 ? ___arg1 : 1));"))
 +  (define %address
@@ -3713,7 +4556,7 @@ index 000000000..223a0fe2a
 +    (c-lambda (scheme-object scheme-object size_t size_t) void
 +      "memcpy((char*)GERBIL_POINTER(___arg1) + ___arg3, GERBIL_POINTER(___arg2), ___arg4); ___return;"))
 +  (define %string
-+    (c-lambda (scheme-object) UTF-8-string "___return(gerbil_c_text((char*)GERBIL_POINTER(___arg1)));"))
++    (c-lambda (scheme-object) UTF-8-string "___return((char*)GERBIL_POINTER(___arg1));"))
 +  (define %at
 +    (c-lambda (unsigned-int64) (pointer "void" (void*)) "___return((void*)___arg1);"))
 +  (define %tag
@@ -3721,7 +4564,7 @@ index 000000000..223a0fe2a
 +      "___FOREIGN_TAGS_FIELD(___arg1) = ___arg2; ___return(___arg1);"))
 +  (define %make-tags
 +    (c-lambda (scheme-object) scheme-object "___return(___EXT(___make_pair)(0, ___arg1, ___NUL));")))
-+(extern namespace: "std/ffi/pointer" %allocate %address %copy-out %copy-in %string %at %tag %make-tags)
++(extern namespace: "std/ffi" %allocate %address %copy-out %copy-in %string %at %tag %make-tags)
 +
 +;;; pointers: foreign objects of Gambit
 +
@@ -3804,10 +4647,10 @@ index 000000000..223a0fe2a
 +;;; cells
 +
 +(begin-foreign
-+  (namespace ("std/ffi/pointer#" %long-size %size-size))
++  (namespace ("std/ffi#" %long-size %size-size))
 +  (define %long-size ((c-lambda () int "___return(sizeof(long));")))
 +  (define %size-size ((c-lambda () int "___return(sizeof(void*));"))))
-+(extern namespace: "std/ffi/pointer" %long-size %size-size)
++(extern namespace: "std/ffi" %long-size %size-size)
 +
 +(def (long-size) %long-size)
 +(def (pointer-size) %size-size)
@@ -3841,7 +4684,7 @@ index 000000000..223a0fe2a
 +  (def (return-code spec code)
 +    (cond
 +     ((pointer-spec? spec) (string-append "___return((void*)(" code "));"))
-+     ((string-spec? spec) (string-append "___return(gerbil_c_text((const char*)(" code ")));"))
++     ((string-spec? spec) (string-append "___return((char*)(" code "));"))
 +     ((eq? (stx-e spec) 'void) (string-append code "; ___return;"))
 +     (else (string-append "___return(" code ");"))))
 +
@@ -3872,35 +4715,42 @@ index 000000000..223a0fe2a
 +    (full-name (stx-car stx) (string-append "%table" (number->string table-counter) "-")))
 +  (def table-counter 0))
 +
-+;; (def-C-function name (type ...) result ["code"])
-+;; (def-C-function (name (argument : type) ...) => result ["code"])
++;; (def-C-fun name (type ...) result ["code"])
++;; (def-C-fun (name (argument : type) ...) => result ["code"])
 +;; The code is the name of the function in C, if that isn't the same, or the body as for c-lambda.
-+(defsyntax (def-C-function stx)
++(defsyntax (def-C-fun stx)
 +  (def (generate name args specs result code)
-+    (with-syntax* ((proc name)
-+                   (full (full-name name))
-+                   (raw (car (gentemps [name])))
-+                   ((arg ...) args)
-+                   ((type ...) (map argument-type specs))
-+                   (return-type (result-type result))
-+                   (body (if (c-name? code) (return-code result (call-code code specs)) code))
-+                   ((value ...)
-+                    (map (lambda (spec arg index)
-+                           (with-syntax ((arg arg) (index index))
-+                             (cond
-+                              ((argument-kind spec)
-+                               => (lambda (kind+tags)
-+                                    (with-syntax (((kind . tags) kind+tags))
-+                                      #'(convert-argument arg 'proc index 'kind 'tags))))
-+                              ((memq (stx-e spec) '(double float)) #'(real->flonum arg))
-+                              ((eq? (stx-e spec) 'char) #'(convert-char arg 'proc index))
-+                              (else #'arg))))
-+                         specs args (iota (length args) 1))))
-+      #'(begin
-+          (define-runtime raw full)
-+          (begin-foreign
-+            (define full (c-lambda (type ...) return-type body)))
-+          (def (proc arg ...) (raw value ...)))))
++    ;; #f means Gambit already accepts the argument as supplied. Only
++    ;; introduce a Gerbil procedure if a conversion has to run before C.
++    (def (conversion spec arg index)
++      (with-syntax ((proc name) (arg arg) (index index))
++        (cond
++         ((argument-kind spec)
++          => (lambda (kind+tags)
++               (with-syntax (((kind . tags) kind+tags))
++                 #'(convert-argument arg 'proc index 'kind 'tags))))
++         ((memq (stx-e spec) '(double float)) #'(real->flonum arg))
++         ((eq? (stx-e spec) 'char) #'(convert-char arg 'proc index))
++         (else #f))))
++    (let (conversions (map conversion specs args (iota (length args) 1)))
++      (with-syntax ((proc name)
++                    ((arg ...) args)
++                    ((type ...) (map argument-type specs))
++                    (return-type (result-type result))
++                    (helpers (if (ormap argument-kind specs) #'(C-ffi-macrology) #'(begin)))
++                    (body (if (c-name? code) (return-code result (call-code code specs)) code)))
++        (if (ormap values conversions)
++          (with-syntax ((full (full-name name))
++                        (raw (car (gentemps [name])))
++                        ((value ...) (map (lambda (expr arg) (or expr arg)) conversions args)))
++            #'(begin
++                helpers
++                (%def-C-lambda raw full ((arg type) ...) return-type body)
++                (def (proc arg ...) (raw value ...))))
++          (with-syntax ((full (full-name name "")))
++            #'(begin
++                helpers
++                (%def-C-lambda proc full ((arg type) ...) return-type body)))))))
 +
 +  (syntax-case (without-options stx) (=> :)
 +    ((_ (name (arg : spec) ...) => result code)
@@ -3910,7 +4760,7 @@ index 000000000..223a0fe2a
 +    ((_ (name (arg : spec) ...) => result)
 +     (identifier? #'name)
 +     (with-syntax ((code (symbol->string (stx-e #'name))))
-+       #'(def-C-function (name (arg : spec) ...) => result code)))
++       #'(def-C-fun (name (arg : spec) ...) => result code)))
 +    ((_ name (spec ...) result code)
 +     (and (identifier? #'name) (stx-andmap argument-spec? #'(spec ...))
 +          (result-spec? #'result) (stx-string? #'code))
@@ -3918,7 +4768,7 @@ index 000000000..223a0fe2a
 +    ((_ name (spec ...) result)
 +     (identifier? #'name)
 +     (with-syntax ((code (symbol->string (stx-e #'name))))
-+       #'(def-C-function name (spec ...) result code)))))
++       #'(def-C-fun name (spec ...) result code)))))
 +
 +;; (def-C-variable name type ["expression"]): a variable of C, which is read each time it's used
 +(defsyntax (def-C-variable stx)
@@ -3930,9 +4780,7 @@ index 000000000..223a0fe2a
 +                   (return-type (result-type #'type))
 +                   (body (return-code #'type (stx-e #'code))))
 +       #'(begin
-+           (define-runtime raw full)
-+           (begin-foreign
-+             (define full (c-lambda () return-type body)))
++           (%def-C-lambda raw full () return-type body)
 +           (defsyntax name
 +             (lambda (stx)
 +               (syntax-case stx ()
@@ -3974,19 +4822,15 @@ index 000000000..223a0fe2a
 +                                   (switch #'(code ...) (lambda (c) (string-append "___return((0 ? (" c ") : -1) < 0);")))
 +                                   "___return(0);")))
 +           #'(begin
-+               (define-runtime get value-name)
-+               (define-runtime signed-value? sign-name)
-+               (begin-foreign
-+                 (define value-name (c-lambda (int) long-long value-code))
-+                 (define sign-name (c-lambda (int) bool sign-code)))
++               (%def-C-lambda get value-name ((index int)) long-long value-code)
++               (%def-C-lambda signed-value? sign-name ((index int)) bool sign-code)
 +               (def name (unsigned-value (get i) (signed-value? i))) ...))
 +         (with-syntax ((return-type (result-type #'type))
 +                       (value-code (string-append
 +                                    (switch #'(code ...) (cut return-code #'type <>))
 +                                    "___return(0);")))
 +           #'(begin
-+               (define-runtime get value-name)
-+               (begin-foreign (define value-name (c-lambda (int) return-type value-code)))
++               (%def-C-lambda get value-name ((index int)) return-type value-code)
 +               (def name (get i)) ...)))))))
 +
 +(begin-syntax
@@ -4036,8 +4880,7 @@ index 000000000..223a0fe2a
 +                                    #'(def (proc p) (get i (struct-argument p 'proc 'tags))))))))
 +                           members (iota (length members)))))
 +        #'(begin
-+            (define-runtime get full)
-+            (begin-foreign (define full (c-lambda (int scheme-object) return-type code)))
++            (%def-C-lambda get full ((index int) (p scheme-object)) return-type code)
 +            definition ...)))
 +    (def (setters type members)
 +      (with-syntax* ((full (table-name stx))
@@ -4067,8 +4910,7 @@ index 000000000..223a0fe2a
 +                                    #'(def (proc p value) (put i (struct-argument p 'proc 'tags) value)))))))
 +                           members (iota (length members)))))
 +        #'(begin
-+            (define-runtime put full)
-+            (begin-foreign (define full (c-lambda (int scheme-object c-type) void code)))
++            (%def-C-lambda put full ((index int) (p scheme-object) (value c-type)) void code)
 +            definition ...)))
 +    (with-syntax ((size (stx-identifier name name "::size"))
 +                  (make (stx-identifier name "make-" name))
@@ -4077,6 +4919,7 @@ index 000000000..223a0fe2a
 +                  ((get ...) (by-type getter-type members getters))
 +                  ((put ...) (by-type setter-type (filter (lambda (m) (not (Member-read-only? m))) members) setters)))
 +      #'(begin
++          (C-ffi-macrology)
 +          (def-C-value size int size-code)
 +          (def (make) (allocate-struct size 'tags))
 +          get ... put ...)))
@@ -4092,10 +4935,10 @@ index 000000000..223a0fe2a
 +                 (if tags (syntax->datum tags) [(string->symbol (string-append str "*"))]))))))
 diff --git a/src/std/ffi/js/pointer.ss b/src/std/ffi/js/pointer.ss
 new file mode 100644
-index 000000000..8bc72549e
+index 000000000..1168312fd
 --- /dev/null
 +++ b/src/std/ffi/js/pointer.ss
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,382 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; the js target of :std/ffi/pointer, which includes this
@@ -4357,9 +5200,6 @@ index 000000000..8bc72549e
 +
 +;;; the forms
 +
-+(defrules C-pointer-macrology ()
-+  ((_) (begin)))
-+
 +(begin-syntax
 +  ;; the value of an option, or #f
 +  (def (option stx key)
@@ -4382,10 +5222,10 @@ index 000000000..8bc72549e
 +  ;; the type for koffi and convert-result
 +  (def (type-datum spec) (syntax->datum spec)))
 +
-+;; (def-C-function name (type ...) result ["symbol"] [library: "libz.so.1"])
-+;; (def-C-function (name (argument : type) ...) => result ["symbol"] [library: "libz.so.1"])
++;; (def-C-fun name (type ...) result ["symbol"] [library: "libz.so.1"])
++;; (def-C-fun (name (argument : type) ...) => result ["symbol"] [library: "libz.so.1"])
 +;; Without a library, it's looked for in the program itself, which has the C library.
-+(defsyntax (def-C-function stx)
++(defsyntax (def-C-fun stx)
 +  (def (generate name args specs result code)
 +    (with-syntax ((proc name)
 +                  (get (car (gentemps [name])))
@@ -4483,10 +5323,10 @@ index 000000000..8bc72549e
 +                 (if tags (syntax->datum tags) [(string->symbol (string-append (symbol->string (stx-e #'name)) "*"))]))))))
 diff --git a/src/std/ffi/pointer-test-support.ss b/src/std/ffi/pointer-test-support.ss
 new file mode 100644
-index 000000000..14a861d1f
+index 000000000..6805b8ed9
 --- /dev/null
 +++ b/src/std/ffi/pointer-test-support.ss
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,87 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; Compiled native support for pointer-test: bindings for some C code.
@@ -4516,21 +5356,20 @@ index 000000000..14a861d1f
 +static void bump(void) { counter++; }
 +END-C
 +)
-+(C-pointer-macrology)
 +
-+(def-C-function add (int int) int)
-+(def-C-function (half (x : double)) => double)
-+(def-C-function code (char) int)
-+(def-C-function shared () (pointer point*))
-+(def-C-function (get-x (p : (pointer point*))) => int "point_x")
-+(def-C-function fill ((memory int*) (memory double*)) void)
-+(def-C-function sum ((bytes |unsigned char*|) size_t) int)
-+(def-C-function name (int) string)
-+(def-C-function bump () void)
-+(def-C-function string-size (string) size_t "strlen")
-+(def-C-function find-text (string string) (pointer char*) "strstr")
++(def-C-fun add (int int) int)
++(def-C-fun (half (x : double)) => double)
++(def-C-fun code (char) int)
++(def-C-fun shared () (pointer point*))
++(def-C-fun (get-x (p : (pointer point*))) => int "point_x")
++(def-C-fun fill ((memory int*) (memory double*)) void)
++(def-C-fun sum ((bytes |unsigned char*|) size_t) int)
++(def-C-fun name (int) string)
++(def-C-fun bump () void)
++(def-C-fun string-size (string) size_t "strlen")
++(def-C-fun find-text (string string) (pointer char*) "strstr")
 +;; code instead of a name
-+(def-C-function (get-y (p : (pointer point*))) => int
++(def-C-fun (get-y (p : (pointer point*))) => int
 +  "struct point *p = GERBIL_POINTER(___arg1); ___return(p->y);")
 +
 +(def-C-variable counter int)
@@ -4572,15 +5411,15 @@ index 000000000..14a861d1f
 +   (next (pointer person*)) (whole int path: "mixed.whole") (parts (address |unsigned char*|) path: "mixed.parts")
 +   (fixed int read-only: #t) (large unsigned-long-long))
 +  c-type: "person")
-+(def-C-function remember ((pointer person*)) void)
-+(def-C-function (remembered-name) => string "remembered_name")
-+(def-C-function (sum-x (p : (pointer person*))) => int "sum_x")
++(def-C-fun remember ((pointer person*)) void)
++(def-C-fun (remembered-name) => string "remembered_name")
++(def-C-fun (sum-x (p : (pointer person*))) => int "sum_x")
 diff --git a/src/std/ffi/pointer-test.ss b/src/std/ffi/pointer-test.ss
 new file mode 100644
-index 000000000..17857ac06
+index 000000000..7f715f75b
 --- /dev/null
 +++ b/src/std/ffi/pointer-test.ss
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,111 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; :std/ffi/pointer unit-tests
@@ -4630,6 +5469,10 @@ index 000000000..17857ac06
 +      (check (c-string-size "héllo") => 6)
 +      (check (message-has? "#\\nul" (cut c-string-size "a\x0;b")) => #t)
 +      (check [(c-name 0) (c-name 1)] => [#f "caf\xfffd;"])
++      (let (p (bytes->pointer #u8(65 255 66 0)))
++        (unwind-protect
++          (check (pointer->string p) => "A\xfffd;B")
++          (free-pointer p)))
 +      (let (text (string->pointer "a needle"))
 +        (check (pointer->string (c-find-text text "need")) => "needle")
 +        (free-pointer text)
@@ -4690,10 +5533,10 @@ index 000000000..17857ac06
 +        (check (message (cut c-point-x at)) => "this pointer was freed")))))
 diff --git a/src/std/ffi/pointer.md b/src/std/ffi/pointer.md
 new file mode 100644
-index 000000000..e405424af
+index 000000000..b2d321bca
 --- /dev/null
 +++ b/src/std/ffi/pointer.md
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,350 @@
 +# C functions with checked arguments
 +
 +## Overview
@@ -4721,10 +5564,9 @@ index 000000000..e405424af
 +(import :std/ffi :std/ffi/pointer)
 +(export main)
 +(C-include "<string.h>" "<stdint.h>")
-+(C-pointer-macrology)
 +
-+(def-C-function strlen (string) size_t)
-+(def-C-function (find-text (text : string) (part : string)) => (pointer char*) "strstr")
++(def-C-fun strlen (string) size_t)
++(def-C-fun (find-text (text : string) (part : string)) => (pointer char*) "strstr")
 +(def-C-value UINT64_MAX integer)
 +
 +(def (main . args)
@@ -4735,15 +5577,17 @@ index 000000000..e405424af
 +  (displayln UINT64_MAX))
 +```
 +
-+Use `def-C` and `def-C-lambda` of [`:std/ffi`](../ffi.md) where the caller is your own code and has checked its arguments. They do
-+less for each call.
++If Gambit accepts all the arguments directly, `def-C-fun` binds a
++`c-lambda` without a forwarding procedure. A Gerbil wrapper is needed for
++additional conversions, such as accepting a byte vector for a C pointer.
++Use [`:std/ffi`](../ffi.md) directly for inline C expressions or when you
++want Gambit’s own argument conventions.
 +
 +## Exports
 +
 +| Binding | Purpose |
 +| --- | --- |
-+| [`C-pointer-macrology`](#c-pointer-macrology) | Install the C support macros. |
-+| [`def-C-function`](#def-c-function) | Bind a function with checked arguments. |
++| [`def-C-fun`](#def-c-fun) | Bind a function with checked arguments. |
 +| [`def-C-variable`](#def-c-variable) | Read a variable each time it is used. |
 +| [`def-C-value`](#def-c-value), [`def-C-values`](#def-c-values) | Bind constants, of any size and type. |
 +| [`def-C-struct/pointer`](#def-c-structpointer) | Make a struct, and read and set its members. |
@@ -4783,13 +5627,13 @@ index 000000000..e405424af
 +
 +| Form | Options |
 +| --- | --- |
-+| `def-C-function` | `library: "libz.so.1"`, the file of the library. Without it, the function is looked for in the program itself, which has the C library |
++| `def-C-fun` | `library: "libz.so.1"`, the file of the library. Without it, the function is looked for in the program itself, which has the C library |
 +| `def-C-variable` | `library:`, and `array: #t` for an array, whose value is its address |
 +| `def-C-struct/pointer` | `size:` for the struct, and `offset:` for each member, in bytes. For a bit-field also `bits: (start . width)`, in bits from the offset |
 +
 +```scheme
-+(def-C-function strlen (string) size_t)
-+(def-C-function zlibVersion () string library: "libz.so.1")
++(def-C-fun strlen (string) size_t)
++(def-C-fun zlibVersion () string library: "libz.so.1")
 +(def-C-struct/pointer point ((x double offset: 0) (y double offset: 8)) size: 16)
 +```
 +
@@ -4817,19 +5661,11 @@ index 000000000..e405424af
 +
 +### Macros
 +
-+#### C-pointer-macrology
++#### def-C-fun
 +
 +```scheme def
-+(C-pointer-macrology)
-+```
-+
-+Include once in a module that uses the forms below, after its headers.
-+
-+#### def-C-function
-+
-+```scheme def
-+(def-C-function name (type ...) result "code")
-+(def-C-function (name (argument : type) ...) => result "code")
++(def-C-fun name (type ...) result "code")
++(def-C-fun (name (argument : type) ...) => result "code")
 +```
 +
 +The code is optional. It's the name of the function in C, if that isn't `name`, or C code that ends with `___return`, as for
@@ -5053,10 +5889,10 @@ index 000000000..e405424af
 +Store a value. It has to be in the range of the type.
 diff --git a/src/std/ffi/pointer.ss b/src/std/ffi/pointer.ss
 new file mode 100644
-index 000000000..be640675e
+index 000000000..b254e9b49
 --- /dev/null
 +++ b/src/std/ffi/pointer.ss
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,385 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; C functions, variables and values with checked arguments, and memory of C for their callers
@@ -5065,11 +5901,13 @@ index 000000000..be640675e
 +;;;
 +;;; What depends on the target is in c/pointer.ss and js/pointer.ss. In JavaScript, C is called through koffi, https://koffi.dev,
 +;;; which needs Node, Bun or Deno.
++namespace: std/ffi
++
 +(import (for-syntax :gerbil/expander)
 +        :std/error)
 +(cond-expand
 +  (,(compilation-target? C)
-+   (import (only-in :std/ffi C-declare raise-allocation-error))
++   (import (only-in ./base %def-C-lambda C-ffi-macrology C-declare raise-allocation-error))
 +   (export unsigned-value))
 +  (,(compilation-target? js)
 +   (import :std/js)
@@ -5077,7 +5915,7 @@ index 000000000..be640675e
 +           %address-at %pointer-at %pointer-put!))
 +  (else
 +   (syntax-error "unsupported compilation target")))
-+(export C-pointer-macrology def-C-function def-C-variable def-C-value def-C-values def-C-struct/pointer
++(export def-C-fun def-C-variable def-C-value def-C-values def-C-struct/pointer
 +        allocate free-pointer pointer? pointer-tags pointer-address pointer-cast
 +        pointer+ pointer->bytes pointer->string pointer-copy! bytes->pointer string->pointer
 +        make-cell cell? cell-ref cell-set!
@@ -5094,7 +5932,7 @@ index 000000000..be640675e
 +
 +(def (pointer-address p)
 +  => :integer
-+  (if p (:- (%address (check-pointer 'pointer-address p)) :integer) 0))
++  (if p (:- (%address (require-pointer 'pointer-address p)) :integer) 0))
 +
 +(def (star-type? tag)
 +  (let (str (symbol->string tag))
@@ -5103,12 +5941,12 @@ index 000000000..be640675e
 +;; `p` as another type, as in C. It's a new object, which keeps `p` alive
 +(def (pointer-cast p (tag : :symbol))
 +  => (Maybe :foreign)
-+  (and p (part-of (%at (%address (check-pointer 'pointer-cast p))) p (permanent-tags tag))))
++  (and p (part-of (%at (%address (require-pointer 'pointer-cast p))) p (permanent-tags tag))))
 +
 +;; `offset` bytes after `p`, with the same type if there's no `tag`. It keeps `p` alive too
 +(def (pointer+ p (offset : :fixnum) (tag : (Maybe :symbol) := #f))
 +  => :foreign
-+  (part-of (%at (+ (%address (check-pointer 'pointer+ p)) offset)) p
++  (part-of (%at (+ (%address (require-pointer 'pointer+ p)) offset)) p
 +           (if tag (permanent-tags tag) (or (pointer-tags p) '(void*)))))
 +
 +;; `size` bytes, which are 0. They are freed when nothing has the pointer any more, or by free-pointer
@@ -5135,7 +5973,7 @@ index 000000000..be640675e
 +
 +(def (pointer->bytes p (size : :fixnum) (offset : :fixnum := 0))
 +  => :u8vector
-+  (check-pointer 'pointer->bytes p)
++  (require-pointer 'pointer->bytes p)
 +  (unless (fx>= size 0) (raise-bad-argument pointer->bytes "a size" size))
 +  (let (bytes (make-u8vector size))
 +    (%copy-out p bytes offset size)
@@ -5144,15 +5982,15 @@ index 000000000..be640675e
 +;; Copy `bytes` to `p` plus `offset`. Nothing checks that there is room
 +(def (pointer-copy! p (bytes : :u8vector) (offset : :fixnum := 0))
 +  => :void
-+  (%copy-in (check-pointer 'pointer-copy! p) bytes offset (u8vector-length bytes))
++  (%copy-in (require-pointer 'pointer-copy! p) bytes offset (u8vector-length bytes))
 +  (void))
 +
 +;; The text up to a 0, in UTF-8, from a pointer of any type
 +(def (pointer->string p)
 +  => (Maybe :string)
-+  (and p (:- (%string (check-pointer 'pointer->string p)) (Maybe :string))))
++  (and p (:- (%string (require-pointer 'pointer->string p)) (Maybe :string))))
 +
-+(def (check-pointer who p)
++(def (require-pointer who p)
 +  (if (pointer? p) (check-live p)
 +      (raise (ContractViolation "expected a pointer" where: who irritants: [p]))))
 +
@@ -5440,6 +6278,22 @@ index 000000000..be640675e
 +   (include "js/pointer.ss"))
 +  (else
 +   (syntax-error "unsupported compilation target")))
+diff --git a/src/std/ffi/struct.ss b/src/std/ffi/struct.ss
+new file mode 100644
+index 000000000..a5c1b1946
+--- /dev/null
++++ b/src/std/ffi/struct.ss
+@@ -0,0 +1,10 @@
++;;; -*- Gerbil -*-
++;;; © vyzo
++;;; The base type is needed at runtime and while expanding FFI declarations.
++
++namespace: std/ffi
++(require ,(compilation-target? C))
++(export (struct-out raw-c-struct) &raw-c-struct-body &raw-c-struct-body-set!)
++
++(defstruct raw-c-struct ((body :- :u8vector))
++  acyclic: #t)
 diff --git a/src/std/net/mime/struct.ss b/src/std/net/mime/struct.ss
 index c1a560168..1397ae4ba 100644
 --- a/src/std/net/mime/struct.ss
@@ -5609,47 +6463,109 @@ index 8fc6cf108..c9f83cba6 100644
 +     __execvpe-syscall __fexecve-syscall)
 +   (def-js-missing "JavaScript can't duplicate file descriptors"
 +     __dup2-syscall)))
+diff --git a/src/std/os/hostname-test.ss b/src/std/os/hostname-test.ss
+new file mode 100644
+index 000000000..d65700bfd
+--- /dev/null
++++ b/src/std/os/hostname-test.ss
+@@ -0,0 +1,19 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++(import :std/test
++        ./hostname)
++(export hostname-test)
++
++(def hostname-test
++  (test-suite "Host identification"
++    (test-case "cached name and decimal host ID"
++      (let* ((name (hostname))
++             (prefix (string-append name "+"))
++             (id (hostid)))
++        (check (eq? name (hostname)) => #t)
++        (check (eq? id (hostid)) => #t)
++        (check (string-contains name (string #\nul)) => #f)
++        (check (string-prefix? prefix id) => #t)
++        (check (exact-integer?
++                (string->number (substring id (string-length prefix) (string-length id))))
++               => #t)))))
+diff --git a/src/std/os/hostname.md b/src/std/os/hostname.md
+index 5e46a9a1e..0f57be9a5 100644
+--- a/src/std/os/hostname.md
++++ b/src/std/os/hostname.md
+@@ -40,3 +40,5 @@ Join the cached hostname, `+` and the decimal system host ID. Later calls reuse
+ ```
+ 
+ Read the system hostname on the first call and cache the resulting string.
++If the system call fails or fills the buffer without a terminating zero,
++`hostname` raises an `IOError`. A later call retries the lookup.
 diff --git a/src/std/os/hostname.ss b/src/std/os/hostname.ss
-index b4dd8946e..5c826f5a2 100644
+index b4dd8946e..61d0400e7 100644
 --- a/src/std/os/hostname.ss
 +++ b/src/std/os/hostname.ss
-@@ -1,7 +1,6 @@
+@@ -1,8 +1,8 @@
  ;;; -*- Gerbil -*-
  ;;; © vyzo
- ;;; actor server hostnames
+-;;; actor server hostnames
 -(import :std/ffi)
- (export hostname hostid)
+-(export hostname hostid)
++;;; Host identification
++(export hostname
++        hostid)
  
  (def +hostname+ #f)
-@@ -25,9 +24,12 @@
+ (def +hostid+   #f)
+@@ -11,7 +11,7 @@
+   => :string
+   (if +hostname+
+     (: +hostname+ :string)
+-    (let (name (gethostname) :- :string)
++    (let (name (read-hostname))
+       (set! +hostname+ name)
+       name)))
+ 
+@@ -25,17 +25,35 @@
        (set! +hostid+ hid)
        hid)))
  
 -(C-ffi-macrology)
 -(C-include "<unistd.h>")
 -(C-declare #<<END-C
+-__thread char hostname_buf[1024];
+-static char* ffi_gethostname() {
+-  gethostname(hostname_buf, sizeof(hostname_buf));
+-  return hostname_buf;
+-}
 +(cond-expand
 +  (,(compilation-target? C)
-+   (import :std/ffi)
-+   (C-ffi-macrology)
-+   (C-include "<unistd.h>")
-+   (C-declare #<<END-C
- __thread char hostname_buf[1024];
- static char* ffi_gethostname() {
-   gethostname(hostname_buf, sizeof(hostname_buf));
-@@ -35,7 +37,14 @@ static char* ffi_gethostname() {
- }
++   (import (only-in :std/error raise-io-error)
++           (only-in :std/ffi C-include)
++           (only-in :std/ffi/pointer def-C-fun))
  
- END-C
+-END-C
 -)
-+   )
++   (C-include "<unistd.h>")
  
 -(def-C-lambda gethostname () char-string "ffi_gethostname")
 -(def-C-lambda gethostid () long)
-+   (def-C-lambda gethostname () char-string "ffi_gethostname")
-+   (def-C-lambda gethostid () long))
++   (def-C-fun gethostname ((bytes char*) size_t) int)
++   (def-C-fun gethostid () long)
++
++   (def (read-hostname)
++     => :string
++     (let (buf (make-u8vector 1024 0))
++       (unless (zero? (gethostname buf (u8vector-length buf)))
++         (raise-io-error hostname "gethostname failed"))
++       ;; Some systems report success even when the name was truncated.
++       (let loop ((i 0))
++         (cond
++          ((= i (u8vector-length buf))
++           (raise-io-error hostname "Hostname was truncated"))
++          ((zero? (u8vector-ref buf i))
++           (utf8->string buf 0 i))
++          (else (loop (+ i 1))))))))
 +  (,(compilation-target? js)
-+   (def (gethostname)
++   (def (read-hostname)
++     => :string
 +     (or (##inline-host-expression
 +          "@host2scm@(globalThis.process?.getBuiltinModule?.('os')?.hostname() ?? false)")
 +         (error "JavaScript has no host name here")))
