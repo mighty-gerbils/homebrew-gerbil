@@ -50,7 +50,6 @@ if ls "$out"/bin/libssl-*.dll > /dev/null 2>&1; then
   mkdir -p "$out/etc/ssl" "$out/licenses/ca-certificates"
   cp /usr/ssl/cert.pem "$out/etc/ssl/cert.pem"
   pacman -Q ca-certificates > "$out/licenses/ca-certificates/PACKAGE"
-  pacman -Ql ca-certificates | sed -n 's/^[^ ]* //p' | grep -i '/licenses/.*[^/]$' | xargs -r -I{} cp {} "$out/licenses/ca-certificates/"
   echo "Mozilla's list of certificate authorities, under the MPL 2.0: https://www.mozilla.org/MPL/2.0/" >> "$out/licenses/ca-certificates/PACKAGE"
 fi
 cat > "$out/README.txt" <<R

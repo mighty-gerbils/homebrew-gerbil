@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 22:22:17 -0700
+Date: Sat, 26 Dec 2026 22:27:52 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -40,7 +40,7 @@ Subject: [PATCH] The changes for Windows
  src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
  src/std/net/ssl/libssl.ss                     |  36 +-
- src/std/net/ssl/mutual-tls-test.ss            |   8 +-
+ src/std/net/ssl/mutual-tls-test.ss            |  18 +-
  src/std/os/device.md                          |   3 +
  src/std/os/device.ss                          | 139 ++++++++
  src/std/os/error.md                           |   3 +
@@ -67,7 +67,7 @@ Subject: [PATCH] The changes for Windows
  src/std/os/winsock.h                          | 322 ++++++++++++++++++
  src/std/time/date.ss                          |  14 +-
  src/tools/build-spec.ss                       |   9 +-
- 63 files changed, 2238 insertions(+), 256 deletions(-)
+ 63 files changed, 2245 insertions(+), 259 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
@@ -2062,7 +2062,7 @@ index 72b338092..11923dae8 100644
    (,(compilation-target? js)
     (export #t)
 diff --git a/src/std/net/ssl/mutual-tls-test.ss b/src/std/net/ssl/mutual-tls-test.ss
-index 1671972df..ed759d01d 100644
+index 1671972df..cf1923ff1 100644
 --- a/src/std/net/ssl/mutual-tls-test.ss
 +++ b/src/std/net/ssl/mutual-tls-test.ss
 @@ -14,6 +14,10 @@
@@ -2087,6 +2087,35 @@ index 1671972df..ed759d01d 100644
                                "default_md = sha256\npolicy = names\n"
                                "[names]\ncommonName = supplied\n")
                 port)))
+@@ -112,13 +116,16 @@
+                              (test-file (string-append name ".key")))))
+ 
+ ;; Connect two peers: what the client and the server say, accepted or refused. With TLS 1.3
+-;; the client is done before the server checks its certificate, so each is on its own.
++;; the client is done before the server checks its certificate, so each is on its own. The client
++;; closes when the server is done: OpenSSL on Windows doesn't accept a client that has gone before it
++;; got the session tickets, which are the last step of the server.
+ (def (connect client server host: (host "peer.test"))
+   (using (listener (ssl-listen (string->address "inet4:127.0.0.1:0") server) : ServerSocket)
+     (def deadline (timeout->deadline 5))
+-    (def (outcome connect)
++    (def (outcome connect (before-close void))
+       (try
+         (using (sock (connect) : StreamSocket)
++          (before-close)
+           (sock.close)
+           'accepted)
+         (catch (ssl-error? e) 'refused)))
+@@ -126,7 +133,8 @@
+            (client-outcome
+             (outcome (lambda ()
+                        (ssl-connect (listener.address) timeout: deadline
+-                                    context: client host: host))))
++                                    context: client host: host))
++                     (lambda () (thread-join! thread 5 'timeout))))
+            (server-outcome (thread-join! thread 5 'timeout)))
+       (listener.close)
+       [client-outcome server-outcome])))
 diff --git a/src/std/os/device.md b/src/std/os/device.md
 index 7940f3067..e41046d15 100644
 --- a/src/std/os/device.md
