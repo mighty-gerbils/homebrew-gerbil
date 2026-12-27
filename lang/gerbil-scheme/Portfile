@@ -20,9 +20,9 @@ homepage                https://cons.io
 master_sites            https://git.cons.io/mighty-gerbils/gerbil/releases/download/v${version}/
 distname                gerbil-v${version}
 
-checksums               rmd160  0 \
-                        sha256  0 \
-                        size    0
+checksums               rmd160  97f4c668731fb38069531a1405dcf8c8a81f8434 \
+                        sha256  be3a05dca0c354d45171256ae23c87b23911a350b17f1ee8fe0cca1e74a592de \
+                        size    24937645
 
 depends_lib-append      port:sqlite3 \
                         port:zlib
