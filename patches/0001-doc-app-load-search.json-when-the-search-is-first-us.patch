@@ -1,4 +1,4 @@
-From f68d159d4a5676d9e9d774718bf04460c607806a Mon Sep 17 00:00:00 2001
+From 3d67380d90e67d257e6be8ed6b22531b2f6efea5 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 18:03:32 -0700
 Subject: [PATCH 1/3] doc app: load search.json when the search is first used
