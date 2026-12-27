@@ -1,0 +1,96 @@
+# gxc and std/make replace their output files instead of writing them in place:
+#   base     v0.19.1-staging
+#   atomic   with patches/atomic
+# Both build everything, compare the compiled output (artifact), run several
+# compilers of one module at once, and run the tests of the compiler and std/make.
+name: check gxc-atomic-output
+on:
+  push:
+    branches: ["check/gxc-atomic-output"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: e1582ae144d0d447c6b174d62adf1875b44670f2
+  LANG: C.UTF-8
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, atomic]
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      LOGS: ${{ github.workspace }}/logs
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: check }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 12.4.1 }
+      - name: Source
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
+          mkdir -p "$LOGS"
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git gerbil
+          cd gerbil
+          git checkout -q "$COMMIT"
+          for p in "$GITHUB_WORKSPACE"/check/patches/${{ matrix.variant }}/*.patch; do
+            if [ -f "$p" ]; then git apply "$p"; fi
+          done
+          git status --short
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= --enable-targets=js > "$LOGS/configure.log" 2>&1
+      - name: Build
+        working-directory: gerbil
+        run: |
+          run() { "$@" > "$LOGS/build.log" 2>&1 || { tail -100 "$LOGS/build.log"; exit 1; }; }
+          run make -j"$(nproc)" boot
+          run make -j"$(nproc)" stage0
+          run make -j"$(nproc)" stage1
+          run make -j"$(nproc)"
+          echo "RESULT built"
+      - name: Compiled output
+        working-directory: gerbil
+        run: |
+          (cd build/lib && find . -type f \( -name '*.scm' -o -name '*.ssi' -o -name '*.ssxi*' -o -name '*.ldd' \) | sort | xargs -d '\n' sha256sum) > "$LOGS/output.txt"
+          (cd build/lib && find . -type f \( -name '*.scm' -o -name '*.ssi' -o -name '*.ssxi*' -o -name '*.ldd' \) -printf '%m %p\n' | sort -k2) > "$LOGS/modes.txt"
+          echo "RESULT $(wc -l < "$LOGS/output.txt") files, $(find build -regextype posix-extended -regex '.*\.[0-9]+\.[0-9]+\.?[0-9]*(e[0-9]+)?' | grep -vc '\.so\.' || true) temporary files left"
+          tar czf "$LOGS/scheme.tgz" -C build/lib gerbil/compiler std/make.ssi std/make.ssxi.ss || true
+      - name: Several compilers of one module
+        working-directory: gerbil
+        run: |
+          status=0
+          ./run.sh sh "$GITHUB_WORKSPACE/check/race/run.sh" 2>&1 | tee "$LOGS/race.txt" || status=1
+          # the base is expected to fail
+          if [ "${{ matrix.variant }}" = atomic ]; then [ "$status" = 0 ]; fi
+      - name: Tests
+        if: ${{ !cancelled() }}
+        working-directory: gerbil
+        run: |
+          failed=""
+          for t in gerbil/test/... std/make-test.ss std/shell-test.ss tools/...; do
+            n=$(echo "$t" | tr / _)
+            if timeout 3600 ./build.sh test "$t" > "$LOGS/test-$n.log" 2>&1; then echo "RESULT $t passed"
+            else echo "RESULT $t FAILED"; grep -a '^\*\*\* ERROR' "$LOGS/test-$n.log" | sort | uniq -c | head -20 || true; tail -20 "$LOGS/test-$n.log"; failed="$failed $t"; fi
+          done
+          [ -z "$failed" ]
+      - name: Gerbil in JavaScript
+        if: ${{ !cancelled() }}
+        working-directory: gerbil
+        run: |
+          ./run.sh src/gerbil/js/build.sh "$PWD/build-js" > "$LOGS/build-js.log" 2>&1 || { tail -100 "$LOGS/build-js.log"; exit 1; }
+          cd src/gerbil/js
+          pnpm install --frozen-lockfile > "$LOGS/pnpm-install.log" 2>&1
+          BUILD_DIR="$GITHUB_WORKSPACE/gerbil/build-js" pnpm build > "$LOGS/pnpm-build.log" 2>&1 || { tail -100 "$LOGS/pnpm-build.log"; exit 1; }
+          timeout 1200 node test/run.mjs node 2>&1 | tee "$LOGS/run-mjs.log"
+          echo "RESULT JavaScript passed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "logs-${{ matrix.variant }}", path: logs, retention-days: 7 }

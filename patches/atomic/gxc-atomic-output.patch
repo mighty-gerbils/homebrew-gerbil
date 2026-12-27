@@ -1,0 +1,281 @@
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index ddc2c74cd..077b67cfc 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -18,6 +18,7 @@ namespace: gxc
+         compile-dependency-graph dependency-graph-modules
+         (struct-out ModuleDependencies)
+         module-build-dependencies module-dependencies->datum datum->module-dependencies
++        replace-output-file
+         module-source-file? module-source-changed? module-stale-source module-file-id
+         gambit-c-compiler preserve-dyld-command)
+ 
+@@ -47,8 +48,24 @@ namespace: gxc
+   (when (current-compile-output-collector)
+     ((current-compile-output-collector) path)))
+ 
++;; Publish a complete file by renaming a temporary file beside it. Readers never
++;; see a partial file, a failure keeps the old one, and a link at the path is
++;; replaced, not written through.
++(def (replace-output-file (path : :string) (write-file : :procedure))
++  => :void
++  (let (tmp (string-append path "." (number->string (##os-getpid))
++                           "." (number->string (##current-time-point))))
++    (unwind-protect
++      (begin
++        (write-file tmp)
++        (rename-file tmp path #t))
++      (when (file-exists? tmp)
++        (delete-file tmp))))
++  (void))
++
+ (def (with-output-to-scheme-file path fun)
+-  (with-output-to-file [path: path . scheme-file-settings] fun)
++  (replace-output-file path
++    (lambda (tmp) (with-output-to-file [path: tmp . scheme-file-settings] fun)))
+   (collect-compile-output! path))
+ 
+ ;; gambit doesn't implement copy-file in js
+@@ -946,7 +963,12 @@ namespace: gxc
+     (let (path (compile-output-file ctx #f ".ssxi"))
+       (hash-remove! compiled-ssxi-sources (path-expand path))
+       (when (file-exists? path)
+-        (delete-file path)))
++        (with-catch
++         (lambda (exn)
++           ;; another compiler of this module can delete it first
++           (unless (no-such-file-or-directory-exception? exn)
++             (raise exn)))
++         (cut delete-file path))))
+     (compile-meta-code ctx)
+ 
+     (compile-ssxi-code ctx ['begin (apply-generate-ssxi (module-context-code ctx)) source-records ...])))
+@@ -1031,11 +1053,11 @@ namespace: gxc
+             runtime-code)))
+       (parameterize ((current-compile-gsc-options #f))
+         (compile-scm-file scmrt loader-code))
+-      (when (file-exists? scms)
+-        (delete-file scms))
+-      (if runtime-code?
+-        (copy-scheme-file scm0 scms)
+-        (call-with-output-file scms void))
++      (replace-output-file scms
++        (lambda (tmp)
++          (if runtime-code?
++            (copy-scheme-file scm0 tmp)
++            (call-with-output-file tmp void))))
+       (collect-compile-output! scms)))
+ 
+   (let (all-modules (cons ctx (lift-nested-modules ctx)))
+@@ -1102,22 +1124,17 @@ namespace: gxc
+     (compile-ssi ssi-code)
+     (for-each compile-phi phi-code)))
+ 
+-;; Publish the complete sidecar by renaming a temporary file. Associate it with
+-;; this expansion only after the rename succeeds.
++;; Associate the sidecar with this expansion only after it is published.
+ (def (compile-ssxi-code (ctx :- module-context) records)
+-  (let* ((path (compile-output-file ctx #f ".ssxi"))
+-         (tmp (string-append path "." (number->string (##current-time-point)))))
++  (let (path (compile-output-file ctx #f ".ssxi"))
+     (verbose "compile " path)
+-    (unwind-protect
+-      (begin
++    (replace-output-file path
++      (lambda (tmp)
+         (call-with-output-file [path: tmp . scheme-file-settings]
+           (lambda (port)
+-            (write-ssxi (expander-context-id ctx) records port)))
+-        (rename-file tmp path #t)
+-        (hash-put! compiled-ssxi-sources (path-expand path) ctx)
+-        (collect-compile-output! path))
+-      (when (file-exists? tmp)
+-        (delete-file tmp)))))
++            (write-ssxi (expander-context-id ctx) records port)))))
++    (hash-put! compiled-ssxi-sources (path-expand path) ctx)
++    (collect-compile-output! path)))
+ 
+ (def (generate-meta-code ctx)
+   ;; => ssi-code [[phi-ctx phi n phi-code] ...]
+diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
+index 69d012298..cba71c010 100644
+--- a/src/gerbil/test/compiler-test.ss
++++ b/src/gerbil/test/compiler-test.ss
+@@ -11,7 +11,8 @@
+                  Error-message Error-where Error-irritants)
+         :gerbil/expander/ast
+         :gerbil/runtime/init)
+-(export compiler-object-lock-test
++(export compiler-output-file-test
++        compiler-object-lock-test
+         compiler-exe-isolation-test
+         compiler-meta-jobs-test
+         compiler-specializer-test
+@@ -20,6 +21,67 @@
+         compiler-syntax-test
+         compiler-builtins-test)
+ 
++(def (file-contents file)
++  (call-with-input-file file (cut read-line <> #f)))
++
++(def compiler-output-file-test
++  (test-suite "compiler output files"
++    (test-case "recompilation replaces links and leaves their targets unchanged"
++      (call-with-temporary-directory "gxc-output-link"
++        (lambda (dir)
++          (def src (path-expand "sample.ss" dir))
++          (def store (path-expand "store" dir))
++          (def (compile! outdir answer)
++            (call-with-output-file src
++              (lambda (port)
++                (display "package: test\n(export answer)\n" port)
++                (write ['def 'answer answer] port)))
++            (import-module src #t)
++            (compile-module src [output-dir: outdir invoke-gsc: #f]))
++          (def outputs
++            '("test/sample.scm" "test/sample~0.scm" "test/sample.ssi" "test/sample.ssxi"
++              "static/test__sample.scm"))
++          (compile! store "old")
++          (def stored (map (lambda (file) (file-contents (path-expand file store))) outputs))
++          (for-each
++            (lambda (link)
++              (let (out (path-expand (car link) dir))
++                (for-each
++                  (lambda (file)
++                    (create-directory* (path-directory (path-expand file out)))
++                    ((cdr link) (path-expand file store) (path-expand file out)))
++                  outputs)
++                (compile! out "changed")
++                (check (map (lambda (file) (file-contents (path-expand file store))) outputs) => stored)
++                (for-each
++                  (lambda (file)
++                    (check (file-info-type (file-info (path-expand file out) #f)) => 'regular))
++                  outputs)
++                (for-each
++                  (lambda (file)
++                    (check (equal? (file-contents (path-expand file out))
++                                   (file-contents (path-expand file store)))
++                           => #f))
++                  '("test/sample~0.scm" "static/test__sample.scm"))
++                ;; no temporary files remain
++                (check (length (directory-files (path-expand "test" out))) => 4)
++                (check (length (directory-files (path-expand "static" out))) => 1)))
++            [(cons "symbolic" create-symbolic-link) (cons "hard" create-link)]))))
++    (test-case "a failed write keeps the old file and removes the temporary one"
++      (call-with-temporary-directory "gxc-output-failure"
++        (lambda (dir)
++          (def path (path-expand "sample.ssi" dir))
++          (gxc#with-output-to-scheme-file path (cut display "good"))
++          (check-exception
++           (gxc#with-output-to-scheme-file path
++             (lambda ()
++               (display "partial")
++               (force-output)
++               (error "write failed")))
++           error-object?)
++          (check (file-contents path) => "good")
++          (check (directory-files dir) => '("sample.ssi")))))))
++
+ (def compiler-object-lock-test
+   (test-suite "compiler object locks"
+     (test-case "contenders recheck freshness under the same lock"
+diff --git a/src/std/make-test.ss b/src/std/make-test.ss
+index d26c15efe..5121c20ce 100644
+--- a/src/std/make-test.ss
++++ b/src/std/make-test.ss
+@@ -253,12 +253,17 @@
+        (write-file-string source "(export answer) (def answer 1)")
+        (build [gxc: "linked" "-ld-options" (string-append "-L" directory " -lm")])
+        (check (call-with-input-file ldd read) => [(string-append "-L" directory) "-lm"])
++       ;; a rebuild replaces a link and leaves its target unchanged
++       (def stored (path-expand "stored.ldd" directory))
++       (rename-file ldd stored)
++       (create-symbolic-link stored ldd)
+        (thread-sleep! 1.1) ; build timestamps can have one-second resolution
+        ;; the C flags follow the linker arguments, for whole-program builds
+        (write-file-string source "(export answer) (def answer 3)")
+        (build [gxc: "linked" "-cc-options" "-DLINKED_FLAG=1"])
+        (check (call-with-input-file ldd (lambda (port) (let* ((libs (read port)) (cc (read port))) [libs cc])))
+               => [[] "-DLINKED_FLAG=1"])
++       (check (call-with-input-file stored read) => [(string-append "-L" directory) "-lm"])
+        (thread-sleep! 1.1)
+        (write-file-string source "(export answer) (def answer 2)")
+        (build "linked")
+diff --git a/src/std/make.ss b/src/std/make.ss
+index 59f5939b5..10d80775c 100644
+--- a/src/std/make.ss
++++ b/src/std/make.ss
+@@ -8,7 +8,7 @@
+           module-id->path-string pending-compile-jobs raise-compile-error)
+         (only-in :gerbil/compiler/driver
+           source-build-outputs source-build-native-jobs
+-          execute-native-compile-job! preserve-dyld-command)
++          execute-native-compile-job! preserve-dyld-command replace-output-file)
+         :gerbil/expander
+         :std/sync/completion
+         :std/list/list
+@@ -1274,12 +1274,13 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+       (cond
+        ((or (pair? options) (not (string-empty? cc)))
+         (create-directory* (path-directory path))
+-        (call-with-output-file [path: path create: 'maybe truncate: #t]
+-          (lambda (port)
+-            (write options port)
+-            (unless (string-empty? cc)
+-              (newline port)
+-              (write cc port)))))
++        (replace-output-file path
++          (cut call-with-output-file <>
++            (lambda (port)
++              (write options port)
++              (unless (string-empty? cc)
++                (newline port)
++                (write cc port))))))
+        ((file-exists? path)
+         (delete-file path))))))
+ 
+@@ -1368,10 +1369,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+     (unless (zero? status)
+       (error "Compilation error; gsc exited with nonzero status" status)))
+   ;; just copy to libdir/static/ with properly mangled module name
+-  (let (statpath (static-path mod config))
+-    (when (file-exists? statpath)
+-      (delete-file statpath))
+-    (copy-file srcpath statpath)))
++  (replace-output-file (static-path mod config) (cut copy-file srcpath <>)))
+ 
+ (def (gerbil-gsc)
+   (getenv "GERBIL_GSC" default-gambit-gsc))
+@@ -1455,9 +1453,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+                   (config : settings))
+   (def spath (static-file-path file config))
+   (message "... copy static include " file)
+-  (when (file-exists? spath)
+-    (delete-file spath))
+-  (copy-file file spath))
++  (replace-output-file spath (cut copy-file file <>)))
+ 
+ (def (copy-target (file : :string)
+                   (config : settings))
+@@ -1467,9 +1463,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+          (tpath (path-expand file libdir)))
+     (message "... copy static include to target directory " file)
+     (create-directory* (path-directory tpath))
+-    (when (file-exists? tpath)
+-      (delete-file tpath))
+-    (copy-file spath tpath)))
++    (replace-output-file tpath (cut copy-file spath <>))))
+ 
+ (def (copy-compiled (file : :string)
+                     (config : settings))
+@@ -1477,9 +1471,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+   (def libpath (library-path file #f config))
+   (message "... copy std/" file)
+   (create-directory* (path-directory libpath))
+-  (when (file-exists? libpath)
+-    (delete-file libpath))
+-  (copy-file srcpath libpath))
++  (replace-output-file libpath (cut copy-file srcpath <>)))
+ 
+ (def (source-path (mod : :string)
+                   (ext :? :string)
