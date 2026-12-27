@@ -1,0 +1,217 @@
+From a77dc5285397183dac6f97798763de3d9a1fe26b Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sun, 27 Dec 2026 10:53:05 -0700
+Subject: [PATCH 2/2] httpd: a client that leaves as the proxy sends an
+ answer's head is nothing to report
+
+Only the body was covered: a connection reset as the head or the end of the
+answer was sent was logged as an unhandled exception.
+---
+ src/std/net/http/server/handlers/proxy.ss | 56 ++++++++-------
+ src/std/net/http/server/proxy-tls-test.ss | 84 +++++++++++++++++++++++
+ 2 files changed, 115 insertions(+), 25 deletions(-)
+
+diff --git a/src/std/net/http/server/handlers/proxy.ss b/src/std/net/http/server/handlers/proxy.ss
+index 0c167d76e..f54639196 100644
+--- a/src/std/net/http/server/handlers/proxy.ss
++++ b/src/std/net/http/server/handlers/proxy.ss
+@@ -217,9 +217,13 @@
+ 
+ (def (client-write! (out : BufferedWriter) (buffer : :u8vector) (n : :fixnum))
+   => :boolean
++  (unless-client-gone (out.write buffer 0 n) (out.flush) #t))
++
++;; what is sent to the client: the last value, or #f when the client has left
++(defrule (unless-client-gone body ...)
+   (with-catch
+    (lambda (e) (if (client-gone? e) #f (raise e)))
+-   (lambda () (out.write buffer 0 n) (out.flush) #t)))
++   (lambda () body ...)))
+ 
+ (def (client-gone? e)
+   => :boolean
+@@ -401,32 +405,34 @@
+                     (else
+                      (let (framing (response-framing (Request-method req) code up-headers))
+                        (set-box! acted #t)
+-                       (using (out (res.relay! status (proxy-response-headers up-headers)
+-                                               (cond
+-                                                ((eqv? framing 0) (given-length up-headers))
+-                                                ((fixnum? framing) framing)
+-                                                (else #f)))
+-                                   : BufferedWriter)
++                       (let (out (unless-client-gone
++                                  (res.relay! status (proxy-response-headers up-headers)
++                                              (cond
++                                               ((eqv? framing 0) (given-length up-headers))
++                                               ((fixnum? framing) framing)
++                                               (else #f)))))
+                          ;; a failure of the server behind is raised before out is
+                          ;; closed: the server cuts the response, its framing unfinished
+-                         (if (or (eqv? framing 0)
+-                                 (relay-body! (if (eq? framing 'chunked)
+-                                                (open-buffered-reader (open-chunked-reader up-in))
+-                                                (if (fixnum? framing) (up-in.delimit framing) up-in))
+-                                              out conn.buffer))
+-                           (begin
+-                             (out.close)
+-                             ;; the answer was whole: the connection may serve the next request
+-                             (when (and (not (eq? framing 'close))
+-                                        (fx> self.keep-alive 0)
+-                                        (string-prefix? "HTTP/1.1 " line)
+-                                        (not (member "close" (field-tokens up-headers "Connection"))))
+-                               ;; after chunks, the trailer section
+-                               (when (eq? framing 'chunked)
+-                                 (read-headers! up-in (box 65536) conn.head))
+-                               (set! keep? #t)))
+-                           ;; the client left: a counted body closed short ends its connection
+-                           (ignore-errors (out.close)))))))))))))))
++                         (when out
++                           (using (out :- BufferedWriter)
++                             (if (or (eqv? framing 0)
++                                     (relay-body! (if (eq? framing 'chunked)
++                                                    (open-buffered-reader (open-chunked-reader up-in))
++                                                    (if (fixnum? framing) (up-in.delimit framing) up-in))
++                                                  out conn.buffer))
++                               (begin
++                                 (unless-client-gone (out.close))
++                                 ;; the answer was whole: the connection may serve the next request
++                                 (when (and (not (eq? framing 'close))
++                                            (fx> self.keep-alive 0)
++                                            (string-prefix? "HTTP/1.1 " line)
++                                            (not (member "close" (field-tokens up-headers "Connection"))))
++                                   ;; after chunks, the trailer section
++                                   (when (eq? framing 'chunked)
++                                     (read-headers! up-in (box 65536) conn.head))
++                                   (set! keep? #t)))
++                               ;; the client left: a counted body closed short ends its connection
++                               (ignore-errors (out.close)))))))))))))))))
+      (finally
+       ;; The upload ends with the exchange, however it ends. An answer that
+       ;; came before its end (a 413), or a failure, leaves the worker reading
+diff --git a/src/std/net/http/server/proxy-tls-test.ss b/src/std/net/http/server/proxy-tls-test.ss
+index 9c02e2dd5..7ff7574aa 100644
+--- a/src/std/net/http/server/proxy-tls-test.ss
++++ b/src/std/net/http/server/proxy-tls-test.ss
+@@ -4,13 +4,16 @@
+ (import :std/crypto/pkey
+         :std/error
+         :std/ffi
++        :std/interface
+         :std/io
+         :std/log
+         :std/net/address
+         :std/net/http/server
+         :std/net/ssl
++        (only-in :std/net/url URL-path)
+         (only-in :std/net/ssl/error ssl-connection-lost?)
+         (only-in :std/net/ssl/libssl make-self-signed-tls-context)
++        (only-in :std/log/level ERROR INFO)
+         (only-in :std/os/error EPIPE)
+         :std/test
+         :std/time/timeout)
+@@ -19,6 +22,19 @@
+ (def upstream-address "inet4:127.0.0.1:20023")
+ (def proxy-address "inet4:127.0.0.1:20024")
+ 
++;; a sink that keeps the errors logged
++(defstruct (ErrorSink BasicLogger) ((errors :- :list)))
++(implement
++  (Logger
++   (ErrorSink
++    (log (lambda (self record)
++           (when (fx<= record.level ERROR)
++             (set! self.errors (cons record.data self.errors)))))))
++  (LogSink
++   (ErrorSink
++    (start! void)
++    (stop! void))))
++
+ ;; The server behind: an answer much larger than the sockets' buffers, so that the client leaves before its end
+ (def (large-answer (req : Request) (res : ResponseHandler))
+   (let (part (make-u8vector 65536 97))
+@@ -80,6 +96,71 @@
+         (Server-stop! behind)
+         (for-each foreign-release! [server-context client-context key.key])))))
+ 
++;; a mutex locked until another thread opens it
++(def (gate)
++  (let (mutex (make-mutex 'gate))
++    (mutex-lock! mutex #f #f)
++    mutex))
++
++;; What the proxy's server logs as errors when its client leaves before the head of an answer. Two requests come at once
++;; and the client reads neither answer, so its close resets the connection; the server behind holds the second answer
++;; until then.
++(def (errors-of-leaving-before-the-head tls?)
++  (using (key (generate-ed25519-key) :- PrivKey)
++    (let* ((context (lambda ((name : :string))
++                      (check-pointer errors-of-leaving-before-the-head (make-self-signed-tls-context key.key name))))
++           (server-context (context "localhost"))
++           (client-context (context "client.test"))
++           (sink (ErrorSink "/test/errors" INFO []))
++           (asked (gate))
++           (left (gate))
++           (answered (gate))
++           (proxy (new-proxy-handler upstream-address))
++           (server
++            (lambda (address log handler)
++              (new-http-server
++               (ServerConfig log: log
++                             listen: [address]
++                             mux: (new-static-mux rest: "" (new-closure-handler handler))))))
++           (behind
++            (server upstream-address (stderr-log-sink)
++                    (lambda ((req : Request) (res : ResponseHandler))
++                      (when (equal? (URL-path req.url) "/second")
++                        (mutex-unlock! asked)
++                        (mutex-lock! left 10))
++                      (res.write! OK [] (string->utf8 "an answer")))))
++           (front
++            (server (if tls? [ssl: (string->address proxy-address) server-context] proxy-address)
++                    (LogSink sink)
++                    (lambda ((req : Request) res)
++                      (let (second? (equal? (URL-path req.url) "/second"))
++                        (unwind-protect
++                          (RequestHandler-handle-request! proxy req res)
++                          (when second? (mutex-unlock! answered))))))))
++      (Server-start! behind)
++      (Server-start! front)
++      (unwind-protect
++        (begin
++          (using (sock (if tls?
++                         (ssl-connect (string->address proxy-address) timeout: (timeout->deadline 5)
++                                      context: client-context host: "localhost")
++                         (tcp-connect (string->address proxy-address) (timeout->deadline 5)))
++                       :- StreamSocket)
++            (let (w (open-buffered-writer (sock.writer)))
++              (w.write-string-utf8 "GET /first HTTP/1.1\r\nHost: a\r\n\r\nGET /second HTTP/1.1\r\nHost: a\r\n\r\n")
++              (w.flush))
++            (check (mutex-lock! asked 10) => #t)
++            (sock.close))
++          (thread-sleep! 0.1)
++          (mutex-unlock! left)
++          (check (mutex-lock! answered 10) => #t)
++          ;; the server ends the connection, and logs what it has to, after the handler
++          (thread-sleep! 0.3))
++        (Server-stop! front)
++        (Server-stop! behind)
++        (for-each foreign-release! [server-context client-context key.key]))
++      (ErrorSink-errors sink))))
++
+ ;; as raise-ssl-error makes them: the result, SSL_get_error's code, and OpenSSL's last error
+ (def (tls-failure code last)
+   (SSLError "SSL error" irritants: ['ssl-socket-send "" [-1 code last]]))
+@@ -88,6 +169,9 @@
+   (test-suite "reverse proxy handler behind TLS"
+     (test-case "a client that leaves in the middle of an answer is nothing to report"
+       (check (outcome-of-leaving) => 'quiet))
++    (test-case "a client that leaves before the head of an answer is nothing to report, with TLS or without"
++      (check (errors-of-leaving-before-the-head #t) => [])
++      (check (errors-of-leaving-before-the-head #f) => []))
+     (test-case "a lost connection told from the other failures of TLS"
+       (check (ssl-connection-lost? (tls-failure 5 (+ #x80000000 EPIPE))) => #t)
+       ;; another error of the system, the protocol's, and errors that aren't TLS's
+-- 
+2.56.1
+

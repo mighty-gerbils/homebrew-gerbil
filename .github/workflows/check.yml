@@ -1,0 +1,64 @@
+# Full build (targets C and js) and the full test suite on ubuntu-24.04 for
+# https://git.cons.io/mighty-gerbils/gerbil/pulls/1856 (proxy-client-gone-head),
+# applied as patches on v0.19.1-staging $COMMIT, with a staging base job alongside.
+name: check proxy-client-gone
+on:
+  push:
+    branches: ["check/proxy-client-gone"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: e1582ae144d0d447c6b174d62adf1875b44670f2
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, pr-1856]
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      SRC: ${{ github.workspace }}/gerbil
+      LOGS: ${{ github.workspace }}/logs
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: check }
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
+          mkdir -p "$LOGS"
+          nproc; free -g; openssl version; gcc --version | head -1
+      - name: Source
+        run: |
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
+          cd "$SRC"
+          git checkout -q "$COMMIT"
+          for p in "$GITHUB_WORKSPACE"/check/patches/${{ matrix.variant }}/*.patch; do
+            [ -f "$p" ] && git -c user.name=check -c user.email=check@localhost am -q "$p"
+          done
+          git log --oneline -4 | tee "$LOGS/source.txt"
+      - name: Build
+        working-directory: gerbil
+        run: |
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= --enable-targets=js > "$LOGS/configure.log" 2>&1
+          make -j"$(nproc)" > "$LOGS/make.log" 2>&1 || { tail -200 "$LOGS/make.log"; exit 1; }
+          tail -5 "$LOGS/make.log"
+      - name: Gerbil tests
+        if: ${{ !cancelled() }}
+        working-directory: gerbil
+        run: |
+          ./build.sh test --parallel "$(nproc)" gerbil/test/... std/... lang/... tools/... > "$LOGS/test.log" 2>&1 \
+            || { grep -E '^(ERROR|FAIL)|ERROR MODULE|exit status' "$LOGS/test.log" | tail -80; exit 1; }
+          tail -20 "$LOGS/test.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-${{ matrix.variant }}
+          path: logs
+          retention-days: 14
