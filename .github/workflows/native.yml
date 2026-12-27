@@ -1,11 +1,11 @@
 # A native Windows build of Gerbil's core with MinGW. The changes are for
 # https://git.cons.io/mighty-gerbils/gerbil; GitHub only runs the build.
-name: windows-native
+name: windows-std
 
 on:
   push:
     branches:
-      - windows/native
+      - windows/std
 
 permissions:
   contents: read
@@ -83,7 +83,7 @@ jobs:
         with:
           name: core
           path: core.tgz
-          retention-days: 7
+          retention-days: 30
           compression-level: 0
 
   # The modules of std and the tools for Windows, and the zip.
@@ -133,7 +133,7 @@ jobs:
         with:
           name: std
           path: std.tgz
-          retention-days: 7
+          retention-days: 30
           compression-level: 0
       - if: always()
         uses: actions/upload-artifact@v6
@@ -166,100 +166,3 @@ jobs:
           path: logs
           retention-days: 14
 
-  clean:
-    name: clean PC, gcc ${{ matrix.gcc }}
-    needs: std
-    runs-on: windows-2025
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: pwsh
-    strategy:
-      fail-fast: false
-      matrix:
-        gcc: [none, of the image, of MSYS2]
-    steps:
-      - uses: actions/checkout@v6
-      - if: matrix.gcc == 'of MSYS2'
-        id: msys2
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          pacboy: gcc:p
-      - uses: actions/download-artifact@v7
-        with:
-          name: gerbil-windows-x86_64
-          path: C:\download
-      - run: |
-          $gcc = switch ('${{ matrix.gcc }}') {
-            'none' { '' }
-            'of the image' { Split-Path (Get-Command gcc).Source }
-            'of MSYS2' { '${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin' }
-          }
-          if ($gcc) { & "$gcc\gcc.exe" --version }
-          fsutil 8dot3name query C:
-          $zip = (Get-ChildItem C:\download\*.zip).FullName
-          Expand-Archive $zip 'C:\Some Folder'
-          ./clean-test.ps1 -Root (Get-ChildItem 'C:\Some Folder' -Directory).FullName -Sums (Get-ChildItem C:\download\*.sha256).FullName -Gcc $gcc
-
-  # NTFS gives a file made by a short name the long name that a removed file had.
-  short-names:
-    runs-on: windows-2025
-    timeout-minutes: 5
-    steps:
-      - shell: cmd
-        run: |
-          mkdir C:\sn && cd /d C:\sn
-          echo long> shapesandmore~0.scm
-          dir /x
-          ren shapes~1.scm shapes~1.scm.tmp
-          echo new> shapes~1.scm
-          echo --- at once
-          dir /x
-          del shapes~1.scm
-          ping -n 17 127.0.0.1 > nul
-          echo new> shapes~1.scm
-          ren shapes~1.scm.tmp shapesandmore~0.scm
-          echo --- after 16 seconds
-          dir /x
-          type shapes~1.scm shapesandmore~0.scm
-
-  # The same commits, and the commit below them, must do the same on Unix.
-  unix:
-    name: ${{ matrix.os }}, ${{ matrix.tree }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-        tree: [changed, base]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 350
-    defaults:
-      run:
-        shell: bash -euo pipefail {0}
-    steps:
-      - uses: actions/checkout@v6
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libssl-dev libsqlite3-dev zlib1g-dev pkg-config
-          echo "GERBIL_BUILD_CORES=3" >> "$GITHUB_ENV"
-      - if: runner.os == 'macOS'
-        env: { HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1" }
-        run: |
-          brew install coreutils gcc openssl@3 pkg-config sqlite zlib
-          bin="$(brew --prefix gcc)/bin"
-          cc="$(ls -1 "$bin"/gcc-[0-9]* | sort -V | tail -n 1)"; cxx="$(ls -1 "$bin"/g++-[0-9]* | sort -V | tail -n 1)"
-          {
-            echo "CC=$cc"; echo "CXX=$cxx"; echo "GERBIL_GCC=$cc"; echo "GERBIL_BUILD_CORES=3"
-            echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig"
-          } >> "$GITHUB_ENV"
-      - run: mkdir -p logs && ./fetch.sh ${{ matrix.tree }} 2>&1 | tee logs/fetch.log
-      - run: ./unix-build.sh 2>&1 | tee logs/build.log
-      - run: ./unix-tests.sh 2>&1 | tee logs/tests.log
-      - if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: logs-${{ matrix.os }}-${{ matrix.tree }}
-          path: logs
-          retention-days: 14

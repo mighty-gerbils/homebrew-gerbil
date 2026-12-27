@@ -1,13 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 17:11:02 -0700
-Subject: [PATCH] Native Windows: windows-native merged with staging
+Date: Sat, 26 Dec 2026 21:36:14 -0700
+Subject: [PATCH] Native Windows, with raw devices
 
 ---
  configure                         |  16 +++-
  src/build.sh                      |  65 +++++++++++----
  src/build/build-bach.ss           |   2 +
  src/build/build-libgerbil.ss      |   2 +-
+ src/gambit                        |   2 +-
  src/gerbil/boot-gxi.c             |  17 ++++
  src/gerbil/compiler/driver.ss     | 131 ++++++++++++++++++++++++------
  src/gerbil/expander/root.ss       |   2 +
@@ -26,7 +27,7 @@ Subject: [PATCH] Native Windows: windows-native merged with staging
  src/std/os/process.ss             |   5 +-
  src/std/time/date.ss              |  14 ++--
  src/tools/build-spec.ss           |   8 +-
- 22 files changed, 541 insertions(+), 102 deletions(-)
+ 23 files changed, 542 insertions(+), 103 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/os/process-signal-test.ss
@@ -245,6 +246,13 @@ index fcf413a27..fcd0a6863 100755
           (gsc-gx-macros
            (if (gerbil-runtime-smp?)
              ["-e" "(define-cond-expand-feature|enable-smp|)"
+diff --git a/src/gambit b/src/gambit
+index 500b4a4e5..7847d6a89 160000
+--- a/src/gambit
++++ b/src/gambit
+@@ -1 +1 @@
+-Subproject commit 500b4a4e583511cb72654cb02bad2f0d645012fd
++Subproject commit 7847d6a892a853d39267d7676bed57c617c055a0
 diff --git a/src/gerbil/boot-gxi.c b/src/gerbil/boot-gxi.c
 index c10d8484a..235643758 100644
 --- a/src/gerbil/boot-gxi.c
