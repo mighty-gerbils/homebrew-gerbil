@@ -11,7 +11,7 @@ export PATH=$PWD/build/bin:$PATH
 find src/std src/gerbil -type f -exec touch -d 2001-01-01 {} +
 (find src/std src/gerbil -type f | sort | xargs sha1sum) > sums.new
 if [ -e build/sums ]; then
-  diff build/sums sums.new | sed -n 's/^> [^ ]* .//p' | xargs -r touch
+  { diff build/sums sums.new || true; } | sed -n 's/^> [^ ]* .//p' | xargs -r touch
 else
   git status --porcelain -uall src/std | cut -c4- | xargs -r touch
 fi
