@@ -2,10 +2,11 @@
 # Build gxhttpd, configure it and read its pages with curl.exe.
 set -uxo pipefail
 here=$(cygpath -m "$PWD"); curl=/c/Windows/System32/curl.exe
+export PATH=$PWD/gerbil/build/bin:$PATH
 cd gerbil; . ./build-env.sh; export GERBIL_BUILD_CORES=$(nproc)
 (cd src/tools && time gxi ./build.ss) || exit 1
 gcc -O2 -s -o build/bin/gxhttpd.exe src/gerbil/launcher.c || exit 1
-cd ..; export GERBIL_BUILD_PREFIX=$here/gerbil/build PATH=$PWD/gerbil/build/bin:$PATH
+cd ..; git -C gerbil status --short | head -3; export GERBIL_BUILD_PREFIX=$here/gerbil/build PATH=$PWD/gerbil/build/bin:$PATH
 rm -rf h; mkdir -p h/lib; c=$here/gerbil/src/tools/gxhttpd-test; ls -R $c
 gxc.exe -d $here/h/lib $c/site/handler.ss
 gxhttpd.exe config -c $here/h/config --root $c/content --listen '("inet4:127.0.0.1:18081")' \

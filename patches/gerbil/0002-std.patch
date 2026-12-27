@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 23:06:00 -0700
+Date: Sat, 26 Dec 2026 23:41:06 -0700
 Subject: [PATCH] The std on Windows: files, sockets, SSL
 
 ---
@@ -10,30 +10,35 @@ Subject: [PATCH] The std on Windows: files, sockets, SSL
  src/std/crypto/kdf.md                         |   6 +-
  src/std/crypto/kdf.ss                         |  39 +-
  src/std/crypto/libcrypto.ss                   | 179 ++++++---
+ src/std/encoding/protobuf/protobuf-test.ss    |   3 +-
  src/std/interactive-test.ss                   |   4 +-
  src/std/io.md                                 |   4 +-
  src/std/io/api.ss                             |  24 +-
- src/std/io/bio/api.ss                         |  13 +-
+ src/std/io/bio/api.md                         |   2 +-
+ src/std/io/bio/api.ss                         |   4 +-
+ src/std/io/bio/port.ss                        |   7 +-
+ src/std/io/bio/types.md                       |  10 +
+ src/std/io/bio/types.ss                       |   8 +
  src/std/io/interface.ss                       |  12 +-
  src/std/io/socket/api.ss                      |  11 +-
  src/std/io/socket/socket-test.ss              |   5 +-
  src/std/io/tempfile.md                        |   3 +
  src/std/io/tempfile.ss                        |  10 +-
  src/std/net/http/common/filename.ss           |  45 +++
- src/std/net/http/http-test.ss                 |  13 +-
+ src/std/net/http/http-test.ss                 |  23 +-
  src/std/net/http/server.md                    |   8 +-
  src/std/net/http/server/file-test.ss          |   8 +-
  src/std/net/http/server/handlers/directory.ss |   2 +
  src/std/net/http/server/mux/dynamic-test.ss   |   8 +-
  src/std/net/http/server/mux/dynamic.ss        |   5 +-
  src/std/net/http/server/proxy-tls-test.ss     |   7 +-
- src/std/net/ssl.md                            |   6 +
+ src/std/net/ssl.md                            |   8 +
  src/std/net/ssl/authority-test.ss             |  16 +-
  src/std/net/ssl/authority.md                  |   2 +
  src/std/net/ssl/authority.ss                  | 139 ++++++-
  src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
- src/std/net/ssl/libssl.ss                     |  36 +-
+ src/std/net/ssl/libssl.ss                     |  44 ++-
  src/std/net/ssl/mutual-tls-test.ss            |  18 +-
  src/std/os/device.md                          |   3 +
  src/std/os/device.ss                          | 139 +++++++
@@ -57,8 +62,9 @@ Subject: [PATCH] The std on Windows: files, sockets, SSL
  src/std/os/sockopt.md                         |   6 +
  src/std/os/sockopt.ss                         |  33 +-
  src/std/os/winsock.h                          | 353 ++++++++++++++++++
+ src/std/text/markup/sink.ss                   |   2 +-
  src/tools/build-spec.ss                       |   5 +-
- 54 files changed, 1820 insertions(+), 210 deletions(-)
+ 60 files changed, 1856 insertions(+), 217 deletions(-)
  create mode 100644 src/std/net/http/common/filename.ss
  create mode 100644 src/std/os/winsock.h
 
@@ -578,6 +584,22 @@ index bf6a40297..f5c4c06ef 100644
   return job;
  }
  
+diff --git a/src/std/encoding/protobuf/protobuf-test.ss b/src/std/encoding/protobuf/protobuf-test.ss
+index 33437ed96..b700255f0 100644
+--- a/src/std/encoding/protobuf/protobuf-test.ss
++++ b/src/std/encoding/protobuf/protobuf-test.ss
+@@ -398,9 +398,10 @@
+           (def lib (path-expand "lib" dir))
+           (def (write-file! name text)
+             (call-with-output-file (path-expand name src) (cut display text <>)))
++          (def separator (cond-expand (windows ";") (else ":")))
+           ;; stderr goes into the result, so that a failed check shows it
+           (def (run! . args)
+-            (run-process ["env" (string-append "GERBIL_LOADPATH=" lib ":" (getenv "GERBIL_LOADPATH" ""))
++            (run-process ["env" (string-append "GERBIL_LOADPATH=" lib separator (getenv "GERBIL_LOADPATH" ""))
+                           args ...]
+                          stderr-redirection: #t check-status: #f))
+           (create-directory src)
 diff --git a/src/std/interactive-test.ss b/src/std/interactive-test.ss
 index 13e5ccc78..f3d1a6069 100644
 --- a/src/std/interactive-test.ss
@@ -665,42 +687,103 @@ index eec2c0bf9..85b7b3286 100644
 -              ./tempfile))))
 +           ./util
 +           ./tempfile))
+diff --git a/src/std/io/bio/api.md b/src/std/io/bio/api.md
+index 634fde542..89df4ab6f 100644
+--- a/src/std/io/bio/api.md
++++ b/src/std/io/bio/api.md
+@@ -126,7 +126,7 @@ See [`open-memory-buffered-writer`](../../io.md#open-memory-buffered-reader) in
+ 
+ For textual ports, wraps via string-port-output-buffer so that complete
+ UTF-8 sequences are flushed as chars to the port. For binary ports, wraps
+-directly via port-output-buffer.
++directly via port-output-buffer. The console of Windows counts as textual.
+ 
+ See [`open-output-port-buffered-writer`](../../io.md#open-input-port-buffered-reader) in the Buffered byte streams reference.
+ 
 diff --git a/src/std/io/bio/api.ss b/src/std/io/bio/api.ss
-index d97785302..0e952912b 100644
+index d97785302..d77387ba1 100644
 --- a/src/std/io/bio/api.ss
 +++ b/src/std/io/bio/api.ss
-@@ -63,12 +63,21 @@
-   (BufferedWriter
-    (make-memory-output-buffer buffer #f cached? 0)))
- 
-+;; The console of Windows has characters of 16 bits: bytes given to its port are taken as halves of characters.
-+(cond-expand
-+  ((and ,(compilation-target? C) windows)
-+   (def (byte-port? port)
-+     => :boolean
-+     (and (binary-port? port) (not (tty? port)))))
-+  (else
-+   (defrule (byte-port? port) (binary-port? port))))
-+
- ;; Gambit disallows byte reads while decoded characters or a peeked EOF
- ;; are pending. Keep reading such a port as text for the reader's lifetime
+@@ -68,7 +68,7 @@
  ;; so we don't mix a UTF-8 prefix with bytes in the port's original encoding.
  (def (open-input-port-buffered-reader (port : :port) (buffer-or-size default-buffer-size))
    => BufferedReader
 -  (if (and (binary-port? port) (zero? (input-port-characters-buffered port)))
-+  (if (and (byte-port? port) (zero? (input-port-characters-buffered port)))
++  (if (and (port-of-bytes? port) (zero? (input-port-characters-buffered port)))
      (BufferedReader (make-port-input-buffer port #f #f 0 0))
      (open-string-port-buffered-reader port buffer-or-size)))
  
-@@ -77,7 +86,7 @@
+@@ -77,7 +77,7 @@
  ;; For binary ports, wraps directly via port-output-buffer.
  (def (open-output-port-buffered-writer (port : :port) (buffer-or-size default-buffer-size))
    => BufferedWriter
 -  (if (binary-port? port)
-+  (if (byte-port? port)
++  (if (port-of-bytes? port)
      (BufferedWriter (make-port-output-buffer port #f))
      (open-string-port-buffered-writer port buffer-or-size)))
  
+diff --git a/src/std/io/bio/port.ss b/src/std/io/bio/port.ss
+index d7e0027b3..b5a3a8d0b 100644
+--- a/src/std/io/bio/port.ss
++++ b/src/std/io/bio/port.ss
+@@ -541,7 +541,12 @@
+ (def (string-port-flush (spob : string-port-output-buffer))
+   => :void
+   (__check-buffer-open! string-port-flush spob)
+-  (__bio-flush-output spob __string-port-drain!))
++  (__bio-flush-output spob __string-port-drain!)
++  ;; the console is a port of bytes elsewhere, and port-flush forces its output
++  (cond-expand
++    ((and ,(compilation-target? C) windows)
++     (when (tty? spob.port) (force-output spob.port)))
++    (else (void))))
+ 
+ (defrule (string-port-output-close-impl! output-buffer)
+   (using (spob output-buffer :- string-port-output-buffer)
+diff --git a/src/std/io/bio/types.md b/src/std/io/bio/types.md
+index 4071b3530..d6a0d7a4d 100644
+--- a/src/std/io/bio/types.md
++++ b/src/std/io/bio/types.md
+@@ -25,6 +25,7 @@ bytes, and unused capacity. Only the middle interval belongs to the next read.
+ | [`message-input-buffer`](#message-input-buffer) | Tracks a framed message received from an underlying reader. |
+ | [`message-output-buffer`](#message-output-buffer) | Accumulates one message before sending its length and contents. |
+ | [`port-input-buffer`](#port-input-buffer) | Adapts a byte input port and tracks bytes put back by the reader. |
++| [`port-of-bytes?`](#port-of-bytes) | Test whether a port takes and gives bytes. |
+ | [`port-output-buffer`](#port-output-buffer) | Adapt a byte port's output buffer to `BufferedWriter`. |
+ | [`reader-input-buffer`](#reader-input-buffer) | Refills its byte buffer through a `Reader`. |
+ | [`sink-output-buffer`](#sink-output-buffer) | Drains buffered bytes through a `Sink`. |
+@@ -140,6 +141,15 @@ Accumulates one message before sending its length and contents.
+ 
+ Adapts a byte input port and tracks bytes put back by the reader.
+ 
++#### port-of-bytes?
++
++```scheme def
++(def (port-of-bytes? (port : :port)) => :boolean)
++```
++
++Test whether a port takes and gives bytes. It is false for the console on
++Windows, which has characters only.
++
+ #### port-output-buffer
+ 
+ ```scheme def
+diff --git a/src/std/io/bio/types.ss b/src/std/io/bio/types.ss
+index a923a03ff..5ec658608 100644
+--- a/src/std/io/bio/types.ss
++++ b/src/std/io/bio/types.ss
+@@ -83,3 +83,11 @@
+ (defstruct (string-port-output-buffer basic-output-buffer)
+   ((port :- :port))   ; the underlying textual port
+   final: #t)
++
++;; Does the port take and give bytes? On Windows the console has UTF-16 characters,
++;; though Gambit counts it as a binary port.
++(def (port-of-bytes? (port : :port)) => :boolean
++  (and (binary-port? port)
++       (cond-expand
++         ((and ,(compilation-target? C) windows) (not (tty? port)))
++         (else #t))))
 diff --git a/src/std/io/interface.ss b/src/std/io/interface.ss
 index 19bd1e4b0..18ac99850 100644
 --- a/src/std/io/interface.ss
@@ -848,10 +931,10 @@ index 000000000..aef2d0c29
 +     => :boolean
 +     (equal? ".ss" (path-extension path)))))
 diff --git a/src/std/net/http/http-test.ss b/src/std/net/http/http-test.ss
-index edb97a7e2..10af4306f 100644
+index edb97a7e2..e7b6f81af 100644
 --- a/src/std/net/http/http-test.ss
 +++ b/src/std/net/http/http-test.ss
-@@ -16,6 +16,8 @@
+@@ -16,12 +16,18 @@
  (def assets-dir (path-expand "assets" log-dir))
  (def test-file-path (path-expand "resource.txt" log-dir))
  (def private-dir (path-expand "assets-private" log-dir))
@@ -859,8 +942,21 @@ index edb97a7e2..10af4306f 100644
 +(def links? (cond-expand (windows #f) (else #t)))
  
  ;; the same directory as path, relative to the current directory
++;; (on Windows, only when they are on the same drive)
  (def (relative-path path)
-@@ -69,7 +71,8 @@
+-  (let (up (filter (lambda (name) (not (string-empty? name)))
+-                   (string-split (current-directory) #\/)))
+-    (string-append "." (apply string-append (map (lambda (_) "/..") up)) path)))
++  (let* ((local (lambda (path) (string-append "/" (path-strip-volume path))))
++         (cwd (list->string (map (lambda (c) (if (eqv? c (cond-expand (windows #\\) (else #\/))) #\/ c))
++                                 (string->list (local (current-directory))))))
++         (up (filter (lambda (name) (not (string-empty? name)))
++                     (string-split cwd #\/))))
++    (string-append "." (apply string-append (map (lambda (_) "/..") up)) (local path))))
+ 
+ (def server
+   (delay
+@@ -69,7 +75,8 @@
               (path-expand "site/page.txt" private-dir)])
    (call-with-output-file (path-expand "private.txt" private-dir)
      (cut display "private" <>))
@@ -870,7 +966,7 @@ index edb97a7e2..10af4306f 100644
    (using (server (force server) : Server)
      (server.start!)))
  
-@@ -194,15 +197,17 @@
+@@ -194,15 +201,17 @@
                "/home/../private.txt"])
           (check (get* paths) => (map (lambda (path) [path 404]) paths)))
         (let (expected
@@ -1043,10 +1139,10 @@ index 9c02e2dd5..e176d61e1 100644
        (check (ssl-connection-lost? (IOError "SSL error" irritants: [])) => #f)
        (check (ssl-connection-lost? 'something) => #f))))
 diff --git a/src/std/net/ssl.md b/src/std/net/ssl.md
-index f53cdb7bb..34e66bc99 100644
+index f53cdb7bb..744cee805 100644
 --- a/src/std/net/ssl.md
 +++ b/src/std/net/ssl.md
-@@ -105,6 +105,12 @@ and the `TLS` peer certificate. A TLS listener implements `ServerSocket`.
+@@ -105,6 +105,14 @@ and the `TLS` peer certificate. A TLS listener implements `ServerSocket`.
  
  Returns the default SSL client context, which uses the system's PKI certificates.
  
@@ -1054,7 +1150,9 @@ index f53cdb7bb..34e66bc99 100644
 +that the environment variable `SSL_CERT_FILE` names, or else `cert.pem` in the
 +directory of its configuration. With the OpenSSL of MSYS2 that is `..\etc\ssl`
 +beside the directory of `libcrypto-4-x64.dll`. Without such a file every
-+connection is refused.
++connection is refused. OpenSSL doesn't find it either when the name of that
++directory has letters outside the code page of the system, such as Greek ones on
++an English Windows.
 +
  This context is appropriate for making http requests.
  
@@ -1389,7 +1487,7 @@ index e85c92a2c..5aa40677b 100644
  
  (defrule (raise-ssl-error where result)
 diff --git a/src/std/net/ssl/libssl.ss b/src/std/net/ssl/libssl.ss
-index 72b338092..11923dae8 100644
+index 72b338092..8bee5d857 100644
 --- a/src/std/net/ssl/libssl.ss
 +++ b/src/std/net/ssl/libssl.ss
 @@ -65,7 +65,17 @@
@@ -1411,7 +1509,24 @@ index 72b338092..11923dae8 100644
             "<openssl/ssl.h>"
             "<openssl/conf.h>"
             "<openssl/err.h>"
-@@ -215,7 +225,20 @@ static ___SCMOBJ ffi_ssl_set_host(SSL *ssl, char* hostname, ___SCMOBJ detail)
+@@ -114,8 +124,16 @@ static ___SCMOBJ ffi_release_X509 (void *ptr)
+ 
+ static ___SCMOBJ ffi_ssl_error(SSL *ssl, int r, ___SCMOBJ detail)
+ {
++#ifdef _WIN32
++ int sys = WSAGetLastError();
++#endif
+  int err = SSL_get_error(ssl, r);
+  unsigned long last = ERR_peek_last_error();
++#ifdef _WIN32
++ /* OpenSSL can leave its queue empty; the flag is the one it has for system errors */
++ if (err == SSL_ERROR_SYSCALL && last == 0 && sys != 0)
++  last = ERR_SYSTEM_FLAG | (unsigned long) sys;
++#endif
+  switch (err) {
+   case SSL_ERROR_WANT_READ:
+    return ___CHR(114);
+@@ -215,7 +233,20 @@ static ___SCMOBJ ffi_ssl_set_host(SSL *ssl, char* hostname, ___SCMOBJ detail)
  
  static ___SCMOBJ ffi_ssl_set_fd(SSL *ssl, int fd, ___SCMOBJ detail)
  {
@@ -1432,7 +1547,7 @@ index 72b338092..11923dae8 100644
   if (r > 0) {
    return ___FIX(r);
   }
-@@ -756,6 +779,11 @@ END-C
+@@ -756,6 +787,11 @@ END-C
    TLS1_2_VERSION
    TLS1_3_VERSION)
  
@@ -1444,7 +1559,7 @@ index 72b338092..11923dae8 100644
  (def-C-type/pointer SSL_METHOD)
  (def-C-type/pointer SSL_CTX release: "ffi_release_SSL_CTX")
  (def-C-type/pointer SSL     release: "ffi_release_SSL")
-@@ -795,7 +823,7 @@ END-C
+@@ -795,7 +831,7 @@ END-C
  
  (def-C-lambda make-client-ssl-context/v (int) SSL_CTX* "ffi_client_ssl_ctx")
  (def-C-lambda make-insecure-client-ssl-context () SSL_CTX* "ffi_insecure_ssl_ctx")
@@ -1453,7 +1568,7 @@ index 72b338092..11923dae8 100644
  (def-C-lambda ssl-context-add-server-name/c (SSL_CTX* char-string SSL_CTX*) int "ffi_ssl_ctx_add_server_name")
  (def-C-lambda ssl-context-dns-name-count/c (SSL_CTX*) int "ffi_ssl_ctx_dns_name_count")
  (def-C-lambda ssl-context-dns-name/c (SSL_CTX* int) UTF-8-string "ffi_ssl_ctx_dns_name")
-@@ -803,7 +831,7 @@ END-C
+@@ -803,7 +839,7 @@ END-C
  
  ;; Mutual TLS for clients and servers. Trust the root in caroot and the
  ;; authorities in ca-file and ca-path. Both peers must present certificates.
@@ -1462,7 +1577,7 @@ index 72b338092..11923dae8 100644
  
  ;; aliased from libcrypto
  (def-C-type/pointer EVP_PKEY release: "ffi_release_EVP_PKEY")
-@@ -813,7 +841,7 @@ END-C
+@@ -813,7 +849,7 @@ END-C
  (def-C-lambda X509_get_pubkey (X509*) EVP_PKEY*)
  (def-C-lambda X509_get_common_name (X509*) UTF-8-string "ffi_X509_get_common_name")
  (def-C-lambda X509_get_san_uris (X509*) char-string "ffi_X509_get_san_uris")
@@ -3211,6 +3326,19 @@ index 000000000..373259b51
 +#define setsockopt(fd, level, name, value, len) gerbil_setsockopt (fd, level, name, value, len)
 +
 +#endif
+diff --git a/src/std/text/markup/sink.ss b/src/std/text/markup/sink.ss
+index 958821fa8..f32db1bd0 100644
+--- a/src/std/text/markup/sink.ss
++++ b/src/std/text/markup/sink.ss
+@@ -49,7 +49,7 @@
+     (using (out (make-memory-output) :- memory-output-buffer)
+       (emit! out)
+       (using (writer (open-output-port-buffered-writer sink) :- BufferedWriter)
+-        (if (binary-port? sink)
++        (if (port-of-bytes? sink)
+           (writer.write out.buf 0 out.whi)
+           (through-temporary-buffer! writer
+                                      (lambda (_) (writer.write out.buf 0 out.whi))))))
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
 index ae532dfa9..11dff3f5e 100644
 --- a/src/tools/build-spec.ss

@@ -7,5 +7,5 @@
   (w.flush))
 (fprintf ##console-port "fprintf %d %s\n" 42 "three")
 (add-system-sink! (console-log-sink))
-(using (log (get-logger "/demo") : Logger) (void))
+(using (log (get-logger "/demo" INFO) : Logger) (void))
 (thread-sleep! 1)

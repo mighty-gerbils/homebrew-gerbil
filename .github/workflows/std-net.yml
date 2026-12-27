@@ -43,6 +43,13 @@ jobs:
         timeout-minutes: 3
       - run: ./demo.sh 2>&1 | tee logs/demo.log
         timeout-minutes: 15
+      - run: tar -C gerbil -czf net.tgz build build-env.sh src/gerbil/runtime/version.ss
+      - uses: actions/upload-artifact@v6
+        with:
+          name: net
+          path: net.tgz
+          retention-days: 5
+          compression-level: 0
       - run: ./gxhttpd.sh 2>&1 | tee logs/gxhttpd.log
         timeout-minutes: 15
       - if: always()
@@ -51,10 +58,3 @@ jobs:
           name: logs
           path: logs
           retention-days: 14
-      - run: tar -C gerbil -czf net.tgz build build-env.sh src/gerbil/runtime/version.ss
-      - uses: actions/upload-artifact@v6
-        with:
-          name: net
-          path: net.tgz
-          retention-days: 5
-          compression-level: 0
