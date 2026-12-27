@@ -15,5 +15,5 @@ if [ -e build/sums ]; then
 else
   git status --porcelain -uall src/std | cut -c4- | xargs -r touch
 fi
-MODULES=$(cat "$here/modules.txt") gxi.exe "$here/partial.ss"
 mv sums.new build/sums
+MODULES=$(cat "$here/modules.txt") gxi.exe "$here/partial.ss"
