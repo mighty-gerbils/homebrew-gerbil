@@ -105,10 +105,10 @@ index 08b977d9c..3fb422c87 100644
    => :string
 diff --git a/src/std/os/process-windows-test.ss b/src/std/os/process-windows-test.ss
 new file mode 100644
-index 000000000..a4fb6ecfe
+index 000000000..a3cfba2a0
 --- /dev/null
 +++ b/src/std/os/process-windows-test.ss
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,306 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; ./process on Windows. The children are Gerbil programs, as there is no /bin/sh.
@@ -207,8 +207,9 @@ index 000000000..a4fb6ecfe
 +      (call-with-temporary-directory "process args-"
 +        (lambda (dir)
 +          (def script (path-expand "show args.ss" dir))
++          ;; Gambit reads a character over #xFFFF in its arguments as two, so there is none here
 +          (def args ["plain" "" "a b" "a\"b" "\"" "\\" "a\\" "a b\\" "a\\\"b" "a b\\\\" "\\\\server\\share x\\"
-+                     "λ é 日本 😀" "*" "?" "%PATH%" "a&b|c<d>e^f" "'single'" "tab\there" "two\nlines" "--x=1"])
++                     "λ é 日本" "*" "?" "%PATH%" "a&b|c<d>e^f" "'single'" "tab\there" "two\nlines" "--x=1"])
 +          (write-file-string script
 +            "(write (cdr (command-line)) (current-output-port)) (force-output)")
 +          (with-child (child (start-process! gxi (cons* "gxi" script args)))
@@ -311,6 +312,29 @@ index 000000000..a4fb6ecfe
 +        (child.stop)
 +        (check-exit child signal SIGTERM)
 +        (child.close)))
++
++    (test-case "SIGINT is a Ctrl-Break for a job, which a handler gets"
++      (with-child (child (start-process! gxi
++                           (program '(import :std/os/signal :std/os/signal-handler)
++                                    '(begin
++                                       (add-signal-handler! 21 ; SIGBREAK
++                                         (lambda () (display "break\n") (force-output) (exit 7)))
++                                       (display "ready\n")
++                                       (force-output)
++                                       (thread-sleep! 60)))
++                           gxexec: #t))
++        (check (read-line-from (child.stdout)) => "ready")
++        (child.signal SIGINT)
++        (check (read-line-from (child.stdout)) => "break")
++        (check-exit child code 7))
++      ;; without a handler it ends the program
++      (with-child (child (start-process! gxi sleeper gxexec: #t))
++        (check (read-line-from (child.stdout)) => "ready")
++        (child.signal 21)
++        (check-exit child signal SIGINT))
++      ;; and a process that isn't in a job of its own can't get it
++      (with-child (child (start-process! gxi sleeper))
++        (check-exception (child.signal SIGINT) os-error?)))
 +
 +    (test-case "a job ends with its leader, its signal and its owner"
 +      ;; prints the pid of a grandchild, and then waits or ends
@@ -1773,18 +1797,6 @@ index ee37da334..1abe3a9de 100644
 +    (windows
 +     32)
      (else #f)))
-diff --git a/src/std/partial-build.ss b/src/std/partial-build.ss
-new file mode 100644
-index 000000000..99f05a1c0
---- /dev/null
-+++ b/src/std/partial-build.ss
-@@ -0,0 +1,6 @@
-+(import "build-config" "make")
-+(export build)
-+(include "build-spec.ss")
-+(def (build mods srcdir libdir)
-+  (def spec (filter (lambda (i) (member (if (pair? i) (cadr i) i) mods)) (build-spec)))
-+  (make spec srcdir: srcdir libdir: libdir debug: #t target: 'C))
 diff --git a/src/std/shell.ss b/src/std/shell.ss
 index c479b0cdf..b2b918107 100644
 --- a/src/std/shell.ss

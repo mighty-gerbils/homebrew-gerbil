@@ -40,8 +40,16 @@ static void run (const char *program, char **argv, int terminal, int monitored, 
 int main (int argc, char **argv)
 {
   char *cmd = "C:/Windows/System32/cmd.exe";
+  if (argc > 2 && !strcmp (argv[1], "wide"))
+    {
+      char line[200];
+      WideCharToMultiByte (CP_UTF8, 0, GetCommandLineW (), -1, line, sizeof line, NULL, NULL);
+      fputs (line, stdout);
+      return 3;
+    }
   if (argc > 1) { for (int i = 1; i < argc; i++) printf ("<%s>", argv[i]); return 3; }
   setvbuf (stdout, NULL, _IONBF, 0);
+  run (argv[0], (char*[]){"x", "wide", "\u03bb \u65e5\u672c \U0001F600", NULL}, 0, 0, 0, 7, 3, "\"x\" wide \"\u03bb \u65e5\u672c \U0001F600\"");
   run (argv[0], (char*[]){"x", "a b", "", "a\"b", "a\\\"b", "c\\", "c d\\", "*", "%PATH%", NULL}, 0, 0, 0, 7, 3, "<a b><><a\"b><a\\\"b><c\\><c d\\><*><%PATH%>");
   run (cmd, (char*[]){"cmd", "/c", "exit", "-5", NULL}, 0, 0, 0, 7, -5, "");
   run (cmd, (char*[]){"cmd", "/c", "echo", "hi", NULL}, 0, 1, 0, 7, 0, "hi\r\n");
