@@ -1,0 +1,75 @@
+# Characters above U+FFFF in the arguments, the environment and the paths of Gambit. The change is
+# for https://git.cons.io/mighty-gerbils/gambit; GitHub only runs the builds and the tests.
+name: gambit-utf16
+
+on:
+  push:
+    branches:
+      - windows/gambit-utf16
+
+permissions:
+  contents: read
+
+env:
+  CI_OPTS: --enable-c-opt=-O0 --enable-c-opt-rts=-O0 --enable-debug --enable-debug-c-backtrace --disable-multiple-threaded-vms
+
+jobs:
+  windows:
+    name: Windows, ${{ matrix.cc }}, ${{ matrix.tree }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [mingw, msvc]
+        tree: [base, all]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - if: matrix.cc == 'msvc'
+        uses: ilammy/msvc-dev-cmd@v1
+      - if: matrix.cc == 'msvc'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          path-type: inherit
+          install: git make diffutils patch tar
+      - if: matrix.cc == 'mingw'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: git make diffutils
+          pacboy: gcc:p
+      - if: matrix.cc == 'mingw'
+        run: UNDEF_CLOCK=1 ./run.sh ${{ matrix.tree }} $CI_OPTS
+      - if: matrix.cc == 'msvc'
+        run: ./run.sh ${{ matrix.tree }} ${CI_OPTS//-O0/-Od} CC=cl
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ matrix.cc }}-${{ matrix.tree }}
+          path: logs
+          retention-days: 14
+
+  unix:
+    name: ${{ matrix.os }}, ${{ matrix.tree }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        tree: [base, all]
+    steps:
+      - uses: actions/checkout@v6
+      - run: ./run.sh ${{ matrix.tree }} $CI_OPTS
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ matrix.os }}-${{ matrix.tree }}
+          path: logs
+          retention-days: 14
