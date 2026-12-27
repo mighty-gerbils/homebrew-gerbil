@@ -1,9 +1,9 @@
 # Test gerbil-loader on Windows with the packages of a commit of
 # https://git.cons.io/mighty-gerbils/gerbil and the patch here. GitHub only builds and tests.
-name: loader-windows-staging
+name: js-main-module
 on:
   push:
-    branches: ["windows/loader-staging"]
+    branches: ["js/main-module"]
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: build-js.tgz
-          key: build-js-7c097183055c54a8f7f5f091ece4cc871c8115f8
+          key: build-js-main-7c097183055c54a8f7f5f091ece4cc871c8115f8
       - run: |
           sudo apt-get update
           sudo apt-get install -y libssl-dev libsqlite3-dev zlib1g-dev pkg-config
@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: build-js.tgz
-          key: build-js-7c097183055c54a8f7f5f091ece4cc871c8115f8
+          key: build-js-main-7c097183055c54a8f7f5f091ece4cc871c8115f8
       - run: |
           cd gerbil
           rm -rf build-js && tar -xzf ../build-js.tgz
@@ -64,37 +64,3 @@ jobs:
         run: |
           cd gerbil/src/gerbil/js/gerbil-loader
           pnpm test
-  use:
-    needs: packages
-    if: ${{ !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: windows-2025, node: 22 }
-          - { os: windows-2025, node: 24 }
-          - { os: windows-11-arm, node: 24 }
-          - { os: ubuntu-24.04, node: 24 }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with: { node-version: "${{ matrix.node }}" }
-      - uses: actions/download-artifact@v7
-        with: { name: packages, path: out }
-      - run: |
-          corepack enable
-          corepack prepare pnpm@12.4.1 --activate
-      - run: |
-          $env:PACKAGES = "out"
-          # some machines only have C:
-          if ($IsWindows -and (Split-Path -Qualifier $env:RUNNER_TEMP) -eq (Split-Path -Qualifier $env:TEMP)) {
-              New-Item -ItemType Directory C:\other-drive
-              subst Q: C:\other-drive
-              $env:OTHER_DRIVE = "Q:\"
-          }
-          node npm-check.mjs "$env:RUNNER_TEMP/a directory" out/loader
