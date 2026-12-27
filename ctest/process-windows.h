@@ -461,7 +461,7 @@ static int gerbil_spawn (gerbil_process *p, struct process_fds *fds, const char 
   PROCESS_INFORMATION pi;
   DWORD attribute, flags = CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
   /* an error of Windows ends the function through the label "failed" */
-#define GERBIL_TRY(expr) if (!(expr)) goto failed
+#define GERBIL_TRY(expr) do { if (!(expr)) goto failed; } while (0)
 
   cwd = gerbil_wide (directory, &error);
   if (!cwd) goto done;

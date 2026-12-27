@@ -373,7 +373,7 @@ index 000000000..3c280541f
 +      (check-exception (add-signal-handler! SIGCHLD void) ContractViolation?))))
 diff --git a/src/std/os/process-windows.h b/src/std/os/process-windows.h
 new file mode 100644
-index 000000000..f954873d8
+index 000000000..a466cc430
 --- /dev/null
 +++ b/src/std/os/process-windows.h
 @@ -0,0 +1,600 @@
@@ -840,7 +840,7 @@ index 000000000..f954873d8
 +  PROCESS_INFORMATION pi;
 +  DWORD attribute, flags = CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
 +  /* an error of Windows ends the function through the label "failed" */
-+#define GERBIL_TRY(expr) if (!(expr)) goto failed
++#define GERBIL_TRY(expr) do { if (!(expr)) goto failed; } while (0)
 +
 +  cwd = gerbil_wide (directory, &error);
 +  if (!cwd) goto done;

@@ -45,8 +45,8 @@ int main (int argc, char **argv)
   run (argv[0], (char*[]){"x", "a b", "", "a\"b", "a\\\"b", "c\\", "c d\\", "*", "%PATH%", NULL}, 0, 0, 0, 7, 3, "<a b><><a\"b><a\\\"b><c\\><c d\\><*><%PATH%>");
   run (cmd, (char*[]){"cmd", "/c", "exit", "-5", NULL}, 0, 0, 0, 7, -5, "");
   run (cmd, (char*[]){"cmd", "/c", "echo", "hi", NULL}, 0, 1, 0, 7, 0, "hi\r\n");
-  run (cmd, (char*[]){"cmd", "/c", "ping -n 30 127.0.0.1 >nul", NULL}, 0, 0, SIGTERM, 2, -15, NULL);
-  run (cmd, (char*[]){"cmd", "/c", "ping -n 30 127.0.0.1 >nul", NULL}, 0, 1, 9, 2, -9, NULL);
+  run (cmd, (char*[]){"cmd", "/c", "C:\\Windows\\System32\\ping.exe -n 30 127.0.0.1 >nul", NULL}, 0, 0, SIGTERM, 2, -15, NULL);
+  run (cmd, (char*[]){"cmd", "/c", "C:\\Windows\\System32\\ping.exe -n 30 127.0.0.1 >nul", NULL}, 0, 1, 9, 2, -9, NULL);
   run (cmd, (char*[]){"cmd", "/c", "echo", "terminal", NULL}, 1, 1, 0, 7, 0, "terminal");
   printf ("Ctrl-Break: console %d\n", GetConsoleCP ());
   if (GetConsoleCP ()) run ("C:/Windows/System32/ping.exe", (char*[]){"ping", "-n", "10", "127.0.0.1", NULL}, 0, 1, SIGBREAK, 7, 0, NULL);
