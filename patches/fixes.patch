@@ -1,8 +1,8 @@
 diff --git a/AGENTS.md b/AGENTS.md
-index 05ed4a0b5..9995bf46d 100644
+index 0bf7d45eb..9ad90f6e2 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -54,6 +54,13 @@ If you made changes in stdlib:
+@@ -60,6 +60,13 @@ If you made changes in stdlib:
  GERBIL_BUILD_CORES=<number-of-cores> make stdlib
  ```
  
@@ -13,14 +13,14 @@ index 05ed4a0b5..9995bf46d 100644
 +make js
 +```
 +
- A stage1 rebuild may require rebuilding stdlib and tools before testing. Run
- dependent builds sequentially: stage1, then stdlib, then tools. Never run concurrent
- builders in the same build tree; check that no previous builder is still running
+ To measure a code generation change on the core itself, first build the changed
+ compiler with `make stage1`. That build still uses the bootstrap compiler for the
+ core. Save any local changes in `src/bootstrap` before regenerating it. Run
 diff --git a/Makefile b/Makefile
-index c261c8a0f..3ba71eae5 100644
+index 94e723c08..c260b4653 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -36,6 +36,10 @@ libgerbil:
+@@ -40,6 +40,10 @@ libgerbil:
  tools:
  	$(BUILD) tools
  
@@ -31,17 +31,17 @@ index c261c8a0f..3ba71eae5 100644
  rebootstrap:
  	$(BUILD) env ./bootstrap.sh
  
-@@ -104,4 +108,4 @@ real-clean:
+@@ -111,4 +115,4 @@ real-clean:
  	rm -rf bootstrap
  	cd src/gambit && make real-clean
  
--.PHONY: all build alpine-image install boot stage0 stage1 stdlib tools rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
-+.PHONY: all build alpine-image install boot stage0 stage1 stdlib tools js rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
+-.PHONY: all build alpine-image release install boot stage0 stage1 stdlib tools rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
++.PHONY: all build alpine-image release install boot stage0 stage1 stdlib tools js rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
 diff --git a/src/build.sh b/src/build.sh
-index da47978da..d3a963583 100755
+index 61b7c78c5..d1e91de1f 100755
 --- a/src/build.sh
 +++ b/src/build.sh
-@@ -335,6 +335,14 @@ build_tools () {
+@@ -408,6 +408,14 @@ build_tools () {
    link_tools
  }
  
@@ -56,7 +56,7 @@ index da47978da..d3a963583 100755
  link_tools () {
    gxi ./build/build-libgerbil.ss tools || die
    for tool in tools/gx*.ss; do
-@@ -392,6 +400,7 @@ build_gerbil() {
+@@ -465,6 +473,7 @@ build_gerbil() {
    build_libgerbil  || die
    build_lang       || die
    build_tools      || die
@@ -64,7 +64,7 @@ index da47978da..d3a963583 100755
  }
  
  ## handling command line
-@@ -447,6 +456,9 @@ else
+@@ -520,6 +529,9 @@ else
        "tools")
           build_tools || die
           ;;
@@ -74,7 +74,7 @@ index da47978da..d3a963583 100755
        "tags")
           build_tags || die
           ;;
-@@ -469,7 +481,7 @@ else
+@@ -542,7 +554,7 @@ else
        *)
           feedback_err "Unknown command."
           feedback_err \
@@ -618,10 +618,10 @@ index e3124080a..6e3837bbb 100644
      (cond
       ((pgetq dependencies: opts)
 diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
-index 58ba90693..913fc89a9 100644
+index 889732d82..f87f266cf 100644
 --- a/src/gerbil/js/AGENTS.md
 +++ b/src/gerbil/js/AGENTS.md
-@@ -111,6 +111,7 @@ Give it a branch for each target:
+@@ -120,6 +120,7 @@ Give it a branch for each target:
  - The error numbers are those of Gambit's JavaScript runtime, which are like those of macOS
    (EAGAIN is 35).
  - For what JavaScript doesn't have, such as file locks on a disk, raise an error that says so.
@@ -629,7 +629,7 @@ index 58ba90693..913fc89a9 100644
  
  To check a change, compile it for both targets, with the modules that it imports first, in the
  environment of `./run.sh`. That sets `GERBIL_LOADPATH` itself, so change it inside:
-@@ -197,6 +198,10 @@ the proxy does the TLS. `test/proxy.mjs` runs the same tests in node, Chromium a
+@@ -206,6 +207,10 @@ the proxy does the TLS. `test/proxy.mjs` runs the same tests in node, Chromium a
  run the proxy with a list that lets everybody connect to everything: it refuses `*:443`, so don't
  get around that.
  
@@ -640,7 +640,7 @@ index 58ba90693..913fc89a9 100644
  Things to know:
  
  - `os/device.js` has the devices that aren't files, with their own numbers from 2^20.
-@@ -242,7 +247,7 @@ Each process releases its expansion state on exit. Then gsc compiles each `.scm`
+@@ -251,7 +256,7 @@ Each process releases its expansion state on exit. Then gsc compiles each `.scm`
    that has loaded the C version of a module can't compile the js one: the expander mixes them,
    with errors like `Unbound variable |std/struct/queue[:0:]#...|`. So `std.ss` imports only
    the compiler.
@@ -649,7 +649,7 @@ index 58ba90693..913fc89a9 100644
    one: those after it are modules that import it.
  
  ### The REPL
-@@ -266,7 +271,7 @@ page has no `@sqlite.org/sqlite-wasm`.
+@@ -275,7 +280,7 @@ page has no `@sqlite.org/sqlite-wasm`.
  3. SQLite in bun, deno and browsers, and saving databases.
  4. Make the first import of `:std` in the REPL faster. It takes 4 to 7 seconds, the ones after it
     less than one.
@@ -659,7 +659,7 @@ index 58ba90693..913fc89a9 100644
  6. Before the PR: `make check` with both musl and glibc, a clean build of everything,
     the REPL in a browser, `configure` support, and the rebootstrap.
 diff --git a/src/gerbil/js/README.md b/src/gerbil/js/README.md
-index 61d8b1252..415b081b4 100644
+index 6f2ad1b0a..9a8fc0e13 100644
 --- a/src/gerbil/js/README.md
 +++ b/src/gerbil/js/README.md
 @@ -27,6 +27,10 @@ BUILD_DIR="$OLDPWD/build-js" pnpm build
@@ -672,7 +672,7 @@ index 61d8b1252..415b081b4 100644
 +
  ## Versions
  
- The major and minor version are those of Gambit or Gerbil. The patch is their patch times
+ `gerbil-scheme` has the version of Gerbil: `0.19.0` for v0.19, and `0.19.1` for v0.19.1.
 diff --git a/src/gerbil/js/build.sh b/src/gerbil/js/build.sh
 index e3d90b407..936e34023 100755
 --- a/src/gerbil/js/build.sh
