@@ -11,7 +11,6 @@ defaults:
 env:
   COMMIT: b4d82ba8f3dacf615349c609f7aeb2d7e0e3d0c9
   GERBIL_BUILD_CORES: 3
-  LC_ALL: ${{ matrix.locale }}
 jobs:
   gxc:
     strategy:
@@ -28,6 +27,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     timeout-minutes: 350
+    env:
+      LC_ALL: ${{ matrix.locale }}
     steps:
       - uses: actions/checkout@v4
       - name: Packages for Linux
