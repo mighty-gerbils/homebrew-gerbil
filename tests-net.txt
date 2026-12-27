@@ -31,3 +31,11 @@ std/net/http/server/proxy-tls-test.ss
 std/net/http/server/waf-test.ss
 std/log/rotate-test.ss
 std/log/system-test.ss
+std/io/bio/bio-test.ss
+std/io/bio/output-test.ss
+std/io/bio/port-test.ss
+std/io/bio/writer-test.ss
+std/log/macros-test.ss
+std/net/waf-test.ss
+std/net/sasl-test.ss
+std/net/mime/mime-test.ss

@@ -16,6 +16,6 @@ run() {
   cat out.txt; head -c 3000 err.txt
 }
 echo "== interpreted"; run gxi.exe demo.ss
-echo "== compiled"; time gxc.exe -exe -o demo.exe demo.ss && ls -l demo.exe && run ./demo.exe
+#echo "== compiled"; time gxc.exe -exe -o demo.exe demo.ss && ls -l demo.exe && run ./demo.exe
 netstat -an | grep 18080 | head -3
 true

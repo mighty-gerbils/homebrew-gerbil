@@ -1,0 +1,11 @@
+;; text through the writers of std, on the real console
+(import :std/io :std/format :std/log)
+(using (w (open-buffered-writer ##console-port) : BufferedWriter)
+  (w.write-string-utf8 "one\n")
+  (w.write-string-utf8 "odd é λ €\n")
+  (w.write-u8 65) (w.write-u8 10)
+  (w.flush))
+(fprintf ##console-port "fprintf %d %s\n" 42 "three")
+(add-system-sink! (console-log-sink))
+(using (log (get-logger "/demo") : Logger) (void))
+(thread-sleep! 1)
