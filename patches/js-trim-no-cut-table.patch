@@ -1,0 +1,112 @@
+From 71f77d7d485d4fb11337fe1a00b5302e0fbda4be Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sun, 27 Dec 2026 10:38:06 -0700
+Subject: [PATCH] gerbil-scheme/trim: no list of what was left out in a checked
+ build
+
+With checked: true, runtime.js never searches the bundle's code, yet
+gerbil.js listed every procedure left out, about 120 KB before
+compression. Such a build now has cut: true, and runtime.js loads
+gerbil-rest.js for any code that the build didn't check: a module from
+the library option, or one passed to gerbil.load or gerbil.import.
+---
+ src/gerbil/js/AGENTS.md                    | 3 ++-
+ src/gerbil/js/gerbil-loader/test/test.mjs  | 4 ++--
+ src/gerbil/js/gerbil-scheme/README.md      | 3 ++-
+ src/gerbil/js/gerbil-scheme/src/runtime.js | 5 ++++-
+ src/gerbil/js/gerbil-scheme/src/trim.js    | 7 +++++--
+ 5 files changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
+index f39f8f3a4..ad76c5bc8 100644
+--- a/src/gerbil/js/AGENTS.md
++++ b/src/gerbil/js/AGENTS.md
+@@ -56,7 +56,8 @@ Don't reopen these without asking.
+   after it, and `_m` binds it in `_g` and `_e` by name. Kept: every other statement, and the
+   procedures that kept code names by label or by a string, or that the roots name. The rest
+   goes to `gerbil-rest.js`, a function of the main file's variables (`RTS.trimmed.scope`),
+-  which `runtime.js` loads before code that names one of `RTS.trimmed.cut`. The plugin loads
++  which `runtime.js` loads before code that names one of `RTS.trimmed.cut` (`true` in a checked
++  build: before any code that it didn't check). The plugin loads
+   `gerbil.js` and `gerbil-rest.js` as stubs and puts the trimmed code in their place in
+   `renderChunk`, when every module's code is known (`getModuleIds`) but before the chunks
+   are minified and named by their hash; it checks the code (`missingNames`) and sets
+diff --git a/src/gerbil/js/gerbil-loader/test/test.mjs b/src/gerbil/js/gerbil-loader/test/test.mjs
+index 32e155f21..f28efa9d3 100644
+--- a/src/gerbil/js/gerbil-loader/test/test.mjs
++++ b/src/gerbil/js/gerbil-loader/test/test.mjs
+@@ -332,8 +332,8 @@ for (const [mode, { dir }] of Object.entries(late)) {
+ 
+ // trim-check reads what the bundler made of RTS.trimmed, /* @__PURE__ */ and all
+ const { cutNames } = await import('gerbil-scheme/trim');
+-await test('trim, cutNames of the minified bundle', true, () =>
+-  cutNames(evalTrimmed.output.find((c) => /trimmed=/.test(c.code ?? '')).code).has('fxabs'));
++await test('trim, a checked bundle has no list of what was left out', true, () =>
++  /trimmed=\{cut:!0,/.test(main(trimmed)));
+ await test('trim, cutNames past an annotation', ['a', 'b'], () =>
+   [...cutNames('RTS.trimmed={cut:/* @__PURE__ */ "a,b".split(","),checked:!0}')]);
+ 
+diff --git a/src/gerbil/js/gerbil-scheme/README.md b/src/gerbil/js/gerbil-scheme/README.md
+index 4a98a9e50..6692e4cfe 100644
+--- a/src/gerbil/js/gerbil-scheme/README.md
++++ b/src/gerbil/js/gerbil-scheme/README.md
+@@ -111,7 +111,8 @@ Then `gerbil.js` has only what the bundle's code names, and the rest is in a fil
+ `gerbil-rest.js`, which is only loaded if something may need it: the first `eval`, or a
+ module that names a procedure left out and comes from the `library` option or is passed to
+ `gerbil.load` or `gerbil.import`. The build checks the bundle's compiled code, and fails if
+-it names something left out, so the runtime doesn't search that code again. Without `gerbil-rest.js`, the bundle's own code still runs, and so
++it names something left out, so the runtime doesn't search that code again; nor does it have
++the list of what was left out, so any other module loads `gerbil-rest.js`. Without `gerbil-rest.js`, the bundle's own code still runs, and so
+ does `eval` of code that needs nothing left out. For the ECM's bundle the runtime is 4.4 MB
+ instead of 7.1 MB, minified. Trimming needs `@swc/core`.
+ 
+diff --git a/src/gerbil/js/gerbil-scheme/src/runtime.js b/src/gerbil/js/gerbil-scheme/src/runtime.js
+index ad40d0a33..d1aecccc3 100644
+--- a/src/gerbil/js/gerbil-scheme/src/runtime.js
++++ b/src/gerbil/js/gerbil-scheme/src/runtime.js
+@@ -45,13 +45,16 @@ export async function createGerbil({ library, ...options } = {}) {
+   // isn't searched again here, as searching costs time on every load; it comes in through
+   // [bundled]. What the library gives, or load and import, still is: code the build never saw. Code for eval isn't searched: it is Scheme, which this can't read, and its
+   // macros can expand to calls of procedures that it doesn't name. So eval loads the rest.
+-  const cut = RTS.trimmed && new Set(RTS.trimmed.cut);
++  // A build that checked its code doesn't list them (cut: true): code that it didn't check
++  // loads the rest.
++  const cut = RTS.trimmed && (RTS.trimmed.cut === true || new Set(RTS.trimmed.cut));
+   const checked = Boolean(RTS.trimmed?.checked);
+   let rest;                             // a promise, once it is loading
+   // the names in compiled JavaScript: in strings and templates, after a dot, or by
+   // themselves. The text of comments and regular expressions isn't code, and a quote in it
+   // doesn't start a string; gambit-scheme/lex tells them apart.
+   const namesCut = (text) => {
++    if (cut === true) return true;
+     for (const { kind, text: token } of tokens(text)) {
+       const name = kind === 'name' ? token
+         : kind === 'string' ? token.slice(1, -1)
+diff --git a/src/gerbil/js/gerbil-scheme/src/trim.js b/src/gerbil/js/gerbil-scheme/src/trim.js
+index 07bc3d49e..44be2c923 100644
+--- a/src/gerbil/js/gerbil-scheme/src/trim.js
++++ b/src/gerbil/js/gerbil-scheme/src/trim.js
+@@ -42,7 +42,8 @@ export function namesIn(text, names = new Set()) {
+  * @param {string} source gerbil.js as build.sh makes it, not minified
+  * @param {Set<string>} names what the roots name, from namesIn
+  * @param {{checked?: boolean}} [options] checked: the build checked all the compiled code that
+- *   will run on it, so runtime.js needn't look for names that were left out
++ *   will run on it, so runtime.js needn't look for names that were left out, and gerbil.js
++ *   doesn't list them: it loads gerbil-rest.js for any other code
+  * @returns {{ code: string, kept: string[], removed: string[] }} the code, not minified,
+  *   and the names of the procedures kept and left out
+  */
+@@ -166,7 +167,9 @@ export function trim(source, names, { checked = false } = {}) {
+                                          s.declarations[0]?.id.value === 'RTS');
+   if (rtsStmt < 0) throw new Error('trim: no RTS');
+   const scope = [...imports].sort();
+-  const hook = `RTS.trimmed = { cut: ${JSON.stringify([...new Set(removed)])},${checked ? ' checked: true,' : ''}\n` +
++  // a build that checked its code needs no list: runtime.js loads the rest for any other code
++  const cut = checked ? 'true' : JSON.stringify([...new Set(removed)]);
++  const hook = `RTS.trimmed = { cut: ${cut},${checked ? ' checked: true,' : ''}\n` +
+                `scope: () => ({ ${scope.join(', ')} }) };`;
+   const body = stmts.flatMap((s, i) => i === varStmt || !keep.has(i) ? []
+     : i === rtsStmt ? [text(s), hook] : [text(s)]).join('\n\n');
+-- 
+2.56.1
+
