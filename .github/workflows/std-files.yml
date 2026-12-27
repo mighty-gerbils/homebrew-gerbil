@@ -17,6 +17,7 @@ defaults:
 
 jobs:
   c:
+    if: ${{ !contains(github.event.head_commit.message, '[unix]') }}
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -72,5 +73,44 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: logs-files
+          path: logs
+          retention-days: 14
+
+  unix:
+    if: ${{ contains(github.event.head_commit.message, '[unix]') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v6
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=3" >> "$GITHUB_ENV"
+      - if: runner.os == 'macOS'
+        env: { HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1" }
+        run: |
+          brew install coreutils gcc openssl@3 pkg-config sqlite zlib
+          bin="$(brew --prefix gcc)/bin"
+          cc="$(ls -1 "$bin"/gcc-[0-9]* | sort -V | tail -n 1)"; cxx="$(ls -1 "$bin"/g++-[0-9]* | sort -V | tail -n 1)"
+          {
+            echo "CC=$cc"; echo "CXX=$cxx"; echo "GERBIL_GCC=$cc"; echo "GERBIL_BUILD_CORES=3"
+            echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig"
+          } >> "$GITHUB_ENV"
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+      - run: mkdir -p logs && ./fetch.sh > logs/fetch.log 2>&1 && git -C gerbil apply ../patches/files.diff
+      - run: ./unix-build.sh > logs/build.log 2>&1 || { tail -60 logs/build.log; exit 1; }
+      - run: ./unix-files.sh
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ matrix.os }}
           path: logs
           retention-days: 14
