@@ -1,0 +1,647 @@
+diff --git a/src/gerbil/compiler/README.md b/src/gerbil/compiler/README.md
+index a115d574f..8d857f217 100644
+--- a/src/gerbil/compiler/README.md
++++ b/src/gerbil/compiler/README.md
+@@ -75,6 +75,17 @@ information belong to the same build. Rebuild the provider when one is
+ missing or stale. Copying an old sidecar can give clients a description
+ of a different program.
+ 
++The initialization of a phase section is long, but it runs once: it makes the
++quoted identifiers, type descriptions and expanders that the module exports
++to later phases. Each call in it would be a return point in one C function, and
++the C compiler needs memory in proportion. When `gxc` compiles a phase section
++to native code, it therefore writes such expressions as constant vectors, which
++`gx#phase-quotes` and `gx#phase-value` in the expander evaluate in place.
++Procedures, conditionals and anything else that it doesn't recognize remain
++Scheme. `gxc -S` and the JavaScript target always show ordinary Scheme.
++`phase-value-code` in [compile.ss](compile.ss) describes the encoding. Compiled
++modules depend on it, so a changed encoding needs new procedure names.
++
+ ## Verification and optimization
+ 
+ The [expander](../expander/README.md) has already determined which binding
+diff --git a/src/gerbil/compiler/base.ss b/src/gerbil/compiler/base.ss
+index 6f7299d1e..8a0c588f9 100644
+--- a/src/gerbil/compiler/base.ss
++++ b/src/gerbil/compiler/base.ss
+@@ -97,6 +97,9 @@ namespace: gxc
+   (make-parameter #f))
+ (def current-compile-identifiers
+   (make-parameter #f))
++;; The globals that can change, of those that a phase section reads
++(def current-compile-mutable-globals
++  (make-parameter #f))
+ (def current-compile-boolean-context
+   (make-parameter #f))
+ 
+diff --git a/src/gerbil/compiler/compile.ss b/src/gerbil/compiler/compile.ss
+index 50924ad05..d1c126711 100644
+--- a/src/gerbil/compiler/compile.ss
++++ b/src/gerbil/compiler/compile.ss
+@@ -1132,7 +1132,11 @@ namespace: gxc
+ (def (generate-runtime-ref% self stx)
+   (ast-case stx ()
+     ((_ id)
+-     (generate-runtime-binding-id #'id))))
++     (let (eid (generate-runtime-binding-id #'id))
++       (alet (mutable (current-compile-mutable-globals))
++         (when (and (syntax-quote? #'id) (mutable-binding? #'id))
++           (hash-put! mutable eid #t)))
++       eid))))
+ 
+ ;; Resolve the destination exactly as a read would. Only the right hand side is
+ ;; an expression.
+@@ -1229,14 +1233,200 @@ namespace: gxc
+      (cons 'begin (reverse (fold-runtime-imports load [] #'imports))))))
+ 
+ ;;; runtime-phi
+-(def (generate-runtime-phi stx)
++(def (generate-runtime-phi stx (data? #f))
+   (let (lifts (box []))
+     (parameterize ((current-compile-lift lifts)
+                    (current-compile-identifiers (make-bound-identifier-table))
+-                   (current-compile-marks (make-hash-table-eq)))
++                   (current-compile-marks (make-hash-table-eq))
++                   (current-compile-mutable-globals (and data? (make-hash-table-eq))))
+       (let (code (apply-generate-runtime-phi stx))
+-        (if (null? (unbox lifts)) code
+-            ['begin (reverse (unbox lifts)) ... code])))))
++        (cond
++         (data? (phase-code->data (reverse (unbox lifts)) code))
++         ((null? (unbox lifts)) code)
++         (else ['begin (reverse (unbox lifts)) ... code]))))))
++
++;; A phase section initializes itself once, with a long sequence of calls that
++;; allocate syntax and type descriptions. Every call is a return point for
++;; Gambit and a case of a switch in C, so write the calls as data instead:
++;;   (define quotes (gx#phase-quotes '#(entry ...)))
++;;   (define name (gx#phase-value '#(code ...) quotes ref ...))
++;; Definitions stay in place, and an expression that isn't recognized stays code.
++;; So does the whole section when one of its quotes isn't recognized.
++(def (phase-code->data lifts code)
++  (def indexes (make-hash-table-eq))
++  (def table (and (pair? lifts) (generate-runtime-temporary #t)))
++  (def kept (make-hash-table-eq))
++
++  (def (context? expr)
++    (match expr
++      (['gx#import-module ['quote _]] #t)
++      (['gx#current-expander-context] #t)
++      (else #f)))
++  (def (context-ref expr)
++    (match expr
++      ([_ ['quote ref]] ref)
++      (else #f)))
++
++  ;; The marks of a quoted identifier as indexes of earlier lifts, or #f if
++  ;; this isn't such a list: a dropped mark would change what the name refers to.
++  (def (mark-indexes marks quote-index)
++    (match marks
++      (['quote []] [])
++      ([(or 'list '##list) ids ...]
++       (let (refs (map (cut hash-get indexes <>) ids))
++         (and (andmap (lambda (ref) (and ref (fx< ref quote-index))) refs)
++              refs)))
++      (else #f)))
++
++  ;; The two forms that generate-runtime-quote-syntax% lifts, or #f.
++  (def (quote-entry lift)
++    (match lift
++      (['define gid ['##structure 'gx#syntax-quote::t ['quote id] #f (? context? ctx) marks #f]]
++       (let ((ref (context-ref ctx))
++             (marks (mark-indexes marks (hash-get indexes gid))))
++         (and marks
++              (if (or ref (pair? marks)) [id ref . marks] id))))
++      (['define _ ['gx#core-deserialize-mark ['quote repr] (? context? ctx)]]
++       (vector repr (context-ref ctx)))
++      (else #f)))
++
++  (def (keep! expr)
++    (cond
++     ((pair? expr) (keep! (car expr)) (keep! (cdr expr)))
++     ((and (symbol? expr) (hash-get indexes expr)) (hash-put! kept expr #t))))
++
++  (def (convert form)
++    (match form
++      (['begin . forms] ['begin (map convert forms) ...])
++      (['define id expr]
++       (cond
++        ((phase-value-code expr indexes)
++         => (match <>
++              ([data . refs]
++               ['define id ['gx#phase-value ['quote data] table refs ...]])))
++        (else (keep! expr) form)))
++      (else (keep! form) form)))
++
++  (for-each (lambda (lift i) (hash-put! indexes (cadr lift) i))
++            lifts (iota (length lifts)))
++  (def entries (map quote-entry lifts))
++
++  (cond
++   ((null? lifts) (convert code))
++   ((memq #f entries) ['begin lifts ... code])
++   (else
++    (let (code (convert code))
++      ['begin
++       ['define table ['gx#phase-quotes ['quote (list->vector entries)]]]
++       (filter-map
++        (lambda (lift)
++          (let (id (cadr lift))
++            (and (hash-get kept id)
++                 ['define id ['##vector-ref table (hash-get indexes id)]])))
++        lifts) ...
++       code]))))
++
++;; Encode an expression for gx#phase-value: return [code . refs], where refs are
++;; the globals that it needs, or #f. They are read before the first call, so an
++;; expression with a global that can change isn't encoded: a call could change it.
++;; The code is in prefix order. A symbol stands
++;; for an identifier, and a fixnum for an operation in its low three bits with a
++;; count or an index above them:
++;;   0 a literal symbol or fixnum follows    4 list of n values
++;;   1 global in refs                        5 n values, and the tail
++;;   2 quoted identifier in the section      6 procedure, and n arguments
++;;   3 local variable                        7 let: n values, body length, body
++;; Anything else is a literal. Only names that can't be special forms are called.
++(def (phase-value-code expr quotes)
++  (def code [])
++  (def refs [])
++  (def calls 0)
++  (def mutable (current-compile-mutable-globals))
++
++  (def (emit! x)
++    (set! code (cons x code)))
++  (def (emit-op! op n)
++    (emit! (fx+ op (fx* n 8))))
++  (def (emit-literal! datum)
++    (when (or (symbol? datum) (fixnum? datum))
++      (emit-op! 0 0))
++    (emit! datum))
++  (def (index-of x lst)
++    (let (tail (memq x lst))
++      (and tail (fx- (length lst) (length tail)))))
++  (def (ref-index id)
++    (or (index-of id refs)
++        (begin
++          (set! refs (append refs [id]))
++          (fx1- (length refs)))))
++
++  (def (procedure-name? rator)
++    (and (symbol? rator)
++         (or (memq rator '(##structure ##unchecked-structure-set!))
++             (let (name (symbol->string rator))
++               (and (string-index name #\#)
++                    (not (string-prefix? "##" name)))))))
++  (def (binding? bind)
++    (match bind
++      ([(? symbol?) _] #t)
++      (else #f)))
++
++  (let/cc return
++    (def (encode* exprs env)
++      (for-each (cut encode <> env) exprs))
++
++    (def (encode-cons expr env)
++      (let loop ((expr expr) (heads []))
++        (match expr
++          (['cons hd tl] (loop tl (cons hd heads)))
++          (['quote []]
++           (emit-op! 4 (length heads))
++           (encode* (reverse heads) env))
++          (else
++           (emit-op! 5 (length heads))
++           (encode* (reverse heads) env)
++           (encode expr env)))))
++
++    (def (encode-let bindings body env)
++      (let (body (filter (lambda (e) (not (and (pair? e) (eq? (car e) 'declare)))) body))
++        (if (and (null? bindings) (fx= (length body) 1))
++          (encode (car body) env)
++          (begin
++            (emit-op! 7 (length bindings))
++            (encode* (map cadr bindings) env)
++            (emit! (length body))
++            (encode* body (foldl cons env (map car bindings)))))))
++
++    (def (encode expr env)
++      (match expr
++        ((? symbol?)
++         (cond
++          ((index-of expr env) => (cut emit-op! 3 <>))
++          ((hash-get quotes expr) => (cut emit-op! 2 <>))
++          ((and mutable (hash-get mutable expr)) (return #f))
++          (else (emit-op! 1 (ref-index expr)))))
++        (['quote datum] (emit-literal! datum))
++        ((? (not pair?)) (emit-literal! expr))
++        ((? (not list?)) (return #f))
++        (['let (? (and list? (cut andmap binding? <>)) bindings) body ...]
++         (encode-let bindings body env))
++        (['cons _ _] (encode-cons expr env))
++        (['list args ...]
++         (emit-op! 4 (length args))
++         (encode* args env))
++        ([(or 'gx#datum->syntax 'gx#datum->syntax__0) ['quote #f] ['quote (? symbol? id)]]
++         (set! calls (fx1+ calls))
++         (emit! id))
++        ([(? procedure-name? rator) args ...]
++         (set! calls (fx1+ calls))
++         (emit-op! 6 (length args))
++         (encode* expr env))
++        (else (return #f))))
++
++    (encode expr [])
++    ;; One call is as good as the call of gx#phase-value.
++    (and (fx> calls 1)
++         [(list->vector (reverse code)) . refs])))
+ 
+ ;; Lift syntax constants into the phase body. Reconstruct their marks and
+ ;; defining context so a later expansion resolves quoted identifiers
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index ddc2c74cd..d03607e38 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -1083,7 +1083,7 @@ namespace: gxc
+        (let ((code
+               (parameterize ((current-expander-context phi-ctx)
+                              (current-expander-phi phi))
+-                (generate-runtime-phi code)))
++                (generate-runtime-phi code (native-phase-section?))))
+              (types? (string? n)))
+          ;; Numbered syntax sections share the outer compilation unit.
+          ;; Named type sections belong to the module that declares the types.
+@@ -1164,6 +1164,13 @@ namespace: gxc
+          ["-debug-source" "-track-scheme" (reverse opts) ...]
+          (reverse opts))))))
+ 
++;; Only native code gains from data. Leave the Scheme readable when there will be
++;; none; the bootstrap sources are such output too.
++(def (native-phase-section?)
++  (and (eq? (current-compilation-target) 'C)
++       (or (current-compile-native-job-collector) (current-compile-invoke-gsc))
++       #t))
++
+ (def (gsc-cc-options (phi? #f) static: (static? #f))
+   (if phi?
+     (if (current-compile-debug)
+diff --git a/src/gerbil/expander/module.ss b/src/gerbil/expander/module.ss
+index 3495bcbd5..088033596 100644
+--- a/src/gerbil/expander/module.ss
++++ b/src/gerbil/expander/module.ss
+@@ -1355,3 +1355,85 @@ namespace: gx
+                      ((if private? make-private-feature-expander make-feature-expander)
+                       (stx-e id))
+                      private? phi ctx))
++
++;;; Data for phase sections
++;; gxc writes the initialization of a native phase section as constant data;
++;; see phase-code->data in compiler/compile.ss, which describes the format.
++;; Compiled modules contain it: give a changed format another procedure name.
++
++;; Make the quoted identifiers of a section in order. An entry is a name in the
++;; current context, [name context-ref mark-index ...], or a serialized mark in
++;; #(repr context-ref). A context-ref is #f for the current context.
++(def (phase-quotes entries)
++  (let ((quotes (make-vector (vector-length entries) #f))
++        (current (current-expander-context)))
++    (def (context ref)
++      (if ref (import-module ref) current))
++    (def (make entry)
++      (cond
++       ((symbol? entry)
++        (make-syntax-quote entry #f current [] #f))
++       ((vector? entry)
++        (core-deserialize-mark (vector-ref entry 0) (context (vector-ref entry 1))))
++       (else
++        (with ([id ref . marks] entry)
++          (make-syntax-quote id #f (context ref) (map (cut vector-ref quotes <>) marks) #f)))))
++    (let loop ((i 0))
++      (when (fx< i (vector-length entries))
++        (vector-set! quotes i (make (vector-ref entries i)))
++        (loop (fx1+ i))))
++    quotes))
++
++;; Evaluate one expression. It allocates everything that the code it stands
++;; for would have allocated, so that nothing mutable is shared.
++(def (phase-value code quotes . refs)
++  (def pos 0)
++  (def (next!)
++    (let (x (vector-ref code pos))
++      (set! pos (fx1+ pos))
++      x))
++
++  (def (value env)
++    (let (x (next!))
++      (cond
++       ((symbol? x) (datum->syntax #f x))
++       ((fixnum? x)
++        (let (n (fxarithmetic-shift-right x 3))
++          (case (fxand x 7)
++            ((0) (next!))
++            ((1) (list-ref refs n))
++            ((2) (vector-ref quotes n))
++            ((3) (list-ref env n))
++            ((4) (values-list n env (lambda () [])))
++            ((5) (values-list n env (lambda () (value env))))
++            ((6)
++             ;; both read the code, so the procedure has to come first
++             (let (proc (value env))
++               (call proc (values-list n env (lambda () [])))))
++            (else (body (bindings n env))))))
++       (else x))))
++
++  (def (values-list n env tail)
++    (if (fxzero? n)
++      (tail)
++      (let (hd (value env))
++        (cons hd (values-list (fx1- n) env tail)))))
++
++  ;; A stale reference may not be a procedure.
++  (def (call proc args)
++    (declare (safe))
++    (apply proc args))
++
++  (def (bindings n env)
++    (let loop ((n n) (new env))
++      (if (fxzero? n) new
++          (let (e (value env))
++            (loop (fx1- n) (cons e new))))))
++
++  (def (body env)
++    (let loop ((n (next!)))
++      (let (result (value env))
++        (if (fx= n 1) result
++            (loop (fx1- n))))))
++
++  (value []))
+diff --git a/src/gerbil/test/compiler-test-support/phase-data-client.ss b/src/gerbil/test/compiler-test-support/phase-data-client.ss
+new file mode 100644
+index 000000000..cbe04fdba
+--- /dev/null
++++ b/src/gerbil/test/compiler-test-support/phase-data-client.ss
+@@ -0,0 +1,28 @@
++;;; -*- Gerbil -*-
++package: test
++
++;; By its library name: a path would import the source, not what was compiled.
++(import :std/test
++        :test/phase-data-provider)
++(export main)
++
++(def (hidden-greeting name) "not this one")
++(def (shout (speaker : Speaker))
++  (speaker.repeat 2 loud: #t))
++
++(def (main)
++  (def person (Person name: "ada"))
++  (check (greet "you") => "hello you")
++  (check (get-answer) => 42)
++  (check (get-other) => 'other)
++  (let (state 'client)
++    (check (list (get-first) (get-second) (get-module-state) state)
++           => '(first second module client)))
++  (check (get-settings) => '(((new) (x)) ((new) (changed))))
++  (check (note one) => '(word 3 #t))
++  (check (note two) => '(word 4 #t))
++  (check person.age => 3)
++  (check (Speaker-say person "hi") => "ada: hi")
++  (check (shout person) => "ada!2")
++  (check-exception (Person name: "ada" age: -1) true)
++  (check (point-x (origin)) => 0))
+diff --git a/src/gerbil/test/compiler-test-support/phase-data-provider.ss b/src/gerbil/test/compiler-test-support/phase-data-provider.ss
+new file mode 100644
+index 000000000..2f5dc1af1
+--- /dev/null
++++ b/src/gerbil/test/compiler-test-support/phase-data-provider.ss
+@@ -0,0 +1,95 @@
++;;; -*- Gerbil -*-
++;;; phase sections written as data: types, interfaces, marks and other phases
++package: test
++
++(export #t)
++
++(def (hidden-greeting name)
++  (string-append "hello " name))
++
++(interface Speaker
++  (say (word : :string)) => :string
++  (repeat (count : :fixnum) loud: (loud? : :boolean := #f)) => :string)
++
++(defclass Person
++  ((name : :string)
++   (age :~ (lambda (x) (and (fixnum? x) (fx>= x 0))) :- :fixnum := 3)
++   (tags : :list := []))
++  final: #t)
++
++(defmethod {say Person}
++  (lambda (self word) (string-append self.name ": " word))
++  interface: Speaker)
++(defmethod {repeat Person}
++  (lambda (self count loud: (loud? : :boolean := #f)) (string-append self.name (if loud? "!" "?") (number->string count)))
++  interface: Speaker)
++
++;; The template refers to a binding that isn't exported to the client's scope.
++(defrule (greet who)
++  (let (tmp who) (hidden-greeting tmp)))
++
++;; The names that this macro generates carry its marks to other modules.
++(defrules define-accessor ()
++  ((_ getter state value)
++   (begin
++     (def state value)
++     (defrule (getter) state))))
++(define-accessor get-answer answer 42)
++(define-accessor get-other other 'other)
++
++;; Here only the marks tell the bindings apart: every use of the macro defines
++;; its own `state`, and another one is in the scope of the module.
++(def state 'module)
++(defrules define-hidden-state ()
++  ((_ getter value)
++   (begin
++     (def state value)
++     (defrule (getter) state))))
++(define-hidden-state get-first 'first)
++(define-hidden-state get-second 'second)
++(defrule (get-module-state) state)
++
++;; Mutable data has to be allocated each time, and stay shared.
++(begin-syntax
++  (def seen (list 'start #f))
++  (def names (list (list 'a "b" #\c 1.5 -7) (cons 'x 'y) (vector 'v 1) seen))
++  (def (note! x) (set-cdr! seen [x (cdr seen) ...]))
++  (defrule (quote-phase x) (quote x)))
++
++(defsyntax (note stx)
++  (syntax-case stx ()
++    ((_ x)
++     (begin
++       (note! (stx-e #'x))
++       (with-syntax ((count (length seen))
++                     (same? (eq? seen (list-ref names 3)))
++                     (word (quote-phase word)))
++         #''(word count same?))))))
++
++(module Inner
++  (export #t)
++  (defstruct point (x y))
++  (defrule (origin) (make-point 0 0)))
++(import Inner)
++(export (import: Inner))
++
++;; A call can change a global that the rest of the expression reads.
++(module Settings
++  (export #t)
++  (def setting 'old)
++  (def (change-setting!) (set! setting 'new) 'changed))
++(import (for-syntax Settings))
++(begin-syntax
++  (def own-setting 'old)
++  (def (change-own-setting!) (set! own-setting 'new))
++  (def (collect . args) args)
++  (def settings-in-body
++    (let (x (collect 'x))
++      (change-own-setting!)
++      (collect (collect own-setting) x)))
++  (def settings-after-binding
++    (let (x (collect (change-setting!)))
++      (collect (collect setting) x))))
++(defsyntax (get-settings stx)
++  (with-syntax ((settings [settings-in-body settings-after-binding]))
++    #''settings))
+diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
+index 69d012298..4fc5b4f7b 100644
+--- a/src/gerbil/test/compiler-test.ss
++++ b/src/gerbil/test/compiler-test.ss
+@@ -14,6 +14,7 @@
+ (export compiler-object-lock-test
+         compiler-exe-isolation-test
+         compiler-meta-jobs-test
++        compiler-phase-data-test
+         compiler-specializer-test
+         compiler-safety-test
+         compiler-typed-test
+@@ -441,6 +442,124 @@
+     (for-each (cut check-offset <> (map caddr gets)) read-slots)
+     (for-each (cut check-offset <> (map cadddr sets)) written-slots)))
+ 
++;; Evaluate an expression of a phase section as data. Return it with the code.
++(def (evaluate-phase-data expr quotes)
++  (def indexes (make-hash-table-eq))
++  (for-each (lambda (name i) (hash-put! indexes name i))
++            (map car quotes) (iota (length quotes)))
++  (match (gxc#phase-value-code expr indexes)
++    ([code . refs]
++     (apply gx#phase-value code (list->vector (map cdr quotes)) (map eval refs)))
++    (else 'code)))
++
++(def compiler-phase-data-test
++  (test-suite "phase sections as data"
++    (test-case "expressions evaluate to what the code makes"
++      (for-each
++        (lambda (expr)
++          (check (evaluate-phase-data expr []) => (eval expr)))
++        '((list (gx#syntax->datum 'a) (gx#syntax->datum '1) '#f '() "s" '#\c '1.5 '-7 '100000000000000000000)
++          (list (gx#syntax->datum '(a . 1)) '#(1 a) 'x: '3 (gx#syntax->datum '#(b)))
++          (cons (gx#syntax->datum 'a) (cons 'b (gx#syntax->datum '(c))))
++          (cons (gx#syntax->datum 'a) (cons (gx#syntax->datum 'b) '()))
++          (let ((x (gx#syntax->datum '1)) (y 'outer))
++            (declare (not safe))
++            (let ((x (gx#syntax->datum 'inner)) (z x))
++              (list x y z)))
++          (let ((pair (cons 'a (gx#syntax->datum 'b))))
++            (gx#syntax->datum 'ignored)
++            pair)))
++      (check (map gx#syntax->datum
++                  (evaluate-phase-data '(list (gx#datum->syntax '#f 'a) (gx#datum->syntax__0 '#f 'b)) []))
++             => '(a b)))
++    (test-case "every evaluation allocates, and shares what the code shares"
++      (def expr '(let ((x (list 'a (gx#syntax->datum 'b)))) (list x x (gx#syntax->datum q))))
++      (let* ((q (list 'quoted)) (quotes [['q :: q]])
++             (one (evaluate-phase-data expr quotes))
++             (two (evaluate-phase-data expr quotes)))
++        (check one => two)
++        (check (eq? (car one) (cadr one)) => #t)
++        (check (eq? (car one) (car two)) => #f)))
++    (test-case "other expressions stay code"
++      (for-each
++        (lambda (expr)
++          (check (evaluate-phase-data expr []) => 'code))
++        '((lambda (x) x)
++          (gx#one-call 'x)
++          (gx#a (gx#b (lambda (x) x)))
++          (gx#a (gx#b (if x y z)))
++          (gx#a (##fast-call gx#b 'x) (gx#c 'x))
++          (gx#a (load-module "x") (gx#c 'x))
++          (gx#a (gx#b (let loop ((x '1)) (loop x))))
++          (gx#a (gx#b (let ((f (gx#c '1))) (f '2))))
++          (gx#a . (gx#b . gx#c)))))
++    (test-case "expressions with a global that can change stay code"
++      (def (encoded? expr)
++        (parameterize ((gxc#current-compile-mutable-globals (list->hash-table-eq '((test#state . #t)))))
++          (pair? (gxc#phase-value-code expr (make-hash-table-eq)))))
++      (check (encoded? '(let ((x (test#change!))) (test#read test#other))) => #t)
++      ;; a local variable of that name is another one
++      (check (encoded? '(let ((test#state (test#change!))) (test#read test#state))) => #t)
++      (for-each
++        (lambda (expr) (check (encoded? expr) => #f))
++        '((let ((x 'ignored)) (test#change!) (test#read test#state))
++          (let ((x (test#change!))) (test#read test#state))
++          (let () (test#change!) (test#state 'x)))))
++    (test-case "quoted identifiers keep their marks"
++      (def (quote-lift id name marks)
++        `(define ,id (##structure gx#syntax-quote::t ',name #f (gx#current-expander-context) ,marks #f)))
++      (def mark-lift
++        '(define m (gx#core-deserialize-mark '(0 (name . test#name)) (gx#current-expander-context))))
++      (def code '(define value (gx#one (gx#two q))))
++      ;; the name of the table comes from the module that is compiled
++      (def (convert lifts)
++        (parameterize ((current-expander-context (import-module ':std/iter)))
++          (gxc#phase-code->data lifts code)))
++      (def (entries lifts)
++        (match (convert lifts)
++          (['begin ['define _ ['gx#phase-quotes ['quote entries]]] _ ...] entries)
++          (else 'code)))
++      (def (marks-of entries)
++        (let (quotes (gx#phase-quotes entries))
++          (map (cut eq? <> (vector-ref quotes 0))
++               (gx#syntax-quote-marks (vector-ref quotes 1)))))
++      (for-each
++        (lambda (constructor)
++          (let (entries (entries [mark-lift (quote-lift 'q 'name [constructor 'm])]))
++            (check (vector-ref entries 1) => '(name #f 0))
++            (check (marks-of entries) => '(#t))))
++        '(list ##list))
++      (check (vector-ref (entries [mark-lift (quote-lift 'q 'name ''())]) 1) => 'name)
++      ;; anything else leaves the lifts as they are
++      (for-each
++        (lambda (marks)
++          (let (lifts [mark-lift (quote-lift 'q 'name marks)])
++            (check (convert lifts) => `(begin ,@lifts ,code))))
++        '((##cons m '()) (##list unknown) (##list 'm) (##list . m) (##list q) '(m) m)))
++    (test-case "only native C sections are data"
++      (call-with-temporary-directory "gxc-phase-data"
++        (lambda (dir)
++          (def src (path-expand "compiler-test-support/phase-data-provider.ss" (this-source-directory)))
++          (def (data-forms compile name opts)
++            (let (out (path-expand name dir))
++              (parameterize ((current-expander-context (make-top-context)))
++                (compile src [output-dir: out opts ...]))
++              (map (lambda (section)
++                     (let (code (call-with-input-file
++                                    (path-expand (string-append "test/phase-data-provider~" section ".scm") out)
++                                  read-all))
++                       (length (append (forms 'gx#phase-quotes code) (forms 'gx#phase-value code)))))
++                   '("0" "1" "0~types"))))
++          (with ([runtime syntax types] (data-forms compile-module-source "native" []))
++            (check runtime => 0)
++            (check syntax ? positive?)
++            (check types ? positive?))
++          (check (data-forms compile-module "scheme" [keep-scm: #t]) => '(0 0 0))
++          (check (data-forms compile-module-source "js" [target: 'js]) => '(0 0 0)))))
++    (test-case "types, interfaces, marks and phases across modules"
++      (must-compile-and-execute "compiler-test-support/phase-data-client.ss"
++        ["compiler-test-support/phase-data-provider.ss"]))))
++
+ (def compiler-specializer-test
+   (test-suite "compiler specializer tests"
+     (test-case "specializer methods"
