@@ -1,6 +1,7 @@
 #!/bin/bash
-# Build Gambit and run its tests, without (base) or with (all) the change. The new test is in both.
-#   run.sh base|all [configure arguments]
+# Build Gambit and run its tests, without (base) or with (all) the change, or also with the second
+# change for lists of names. The new test is in all of them.
+#   run.sh base|all|listing [configure arguments]
 set -uxo pipefail
 tree=$1; shift
 here=$(cd "$(dirname "$0")" && pwd)
@@ -10,6 +11,7 @@ mkdir gambit && cd gambit && git init -q && git remote add origin https://git.co
 for try in 1 2 3; do git fetch -q --depth 1 --no-tags origin 500b4a4e583511cb72654cb02bad2f0d645012fd && break; sleep 10; done
 git checkout -q FETCH_HEAD || exit 1
 if [ $tree = base ]; then git apply -v --include='tests/*' "$here/change.patch" || exit 1
+elif [ $tree = listing ]; then git apply -v "$here/listing.patch" || exit 1
 else git apply -v "$here/change.patch" || exit 1; fi
 m="make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu) RC=:"
 build() { # NAME COMMAND...
@@ -26,10 +28,11 @@ build bootstrap $m bootstrap; build bootclean $m bootclean; build core2 $m core
 cp ../probe.scm ../ctypes.scm tests/; cd tests
 o=-:~~bin=../bin,~~lib=../lib,~~include=../include,debug-settings=-,io-settings=lu
 command -v timeout > /dev/null || timeout() { shift; "$@"; } # macOS
+if command -v taskkill > /dev/null; then ${CC_LONE:-gcc} $([ -n "${CC_LONE:-}" ] && echo -Fe:lone.exe || echo -o lone.exe) ../lone.c > "$logs/lone.log" 2>&1; cat "$logs/lone.log"; fi
 timeout 100 ../gsi/gsi $o -f probe.scm > "$logs/probe.txt" 2>&1; echo "status $?" >> "$logs/probe.txt"
 timeout 200 ../gsc/gsc $o -o ctypes.o1 ctypes.scm > "$logs/ctypes.txt" 2>&1; timeout 60 ../gsi/gsi $o ctypes.o1 >> "$logs/ctypes.txt" 2>&1
 timeout 60 ../gsi/gsi $o -f unit-tests/12-os/unicode_above_bmp.scm > "$logs/new-test.txt" 2>&1; echo "status $?" >> "$logs/new-test.txt"
-rm -f probe.scm ctypes.scm ctypes.o1 child.scm; cd ..
+rm -f probe.scm ctypes.scm ctypes.o1 child.scm lone.exe lone.obj; cd ..
 for t1 in test1 test2 test3 test4 test5 test6 test7 test8 test9 test10 ut test-inline-primitives test-process-devices; do
   grep -q "^$t1:" tests/makefile || continue
   if timeout 1200 make -C tests $t1 > "$logs/$t1.log" 2>&1; then echo "$t1 ok"; else echo "$t1 FAILED"; fi

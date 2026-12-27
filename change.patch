@@ -1,25 +1,5 @@
-diff --git a/include/gambit.h.in b/include/gambit.h.in
-index 30cc465a..ddb81e89 100644
---- a/include/gambit.h.in
-+++ b/include/gambit.h.in
-@@ -14704,6 +14704,15 @@ ___KEYDECL
- #define ___CHAR_ENCODING_WCHAR                    (19<<0)
- #define ___CHAR_ENCODING_NATIVE                   (20<<0)
- 
-+/*
-+ * The 16 bit strings that are exchanged with the operating system (the
-+ * command line, the environment and paths on Windows).  They are UTF-16
-+ * but, contrary to ___CHAR_ENCODING_UTF_16, a surrogate without its pair
-+ * is not an error because Windows allows it.  It is converted to and from
-+ * the character with that code.
-+ */
-+#define ___CHAR_ENCODING_OS_UTF_16                (21<<0)
-+
- #define ___CHAR_ENCODING_UTF ___CHAR_ENCODING_UTF_FALLBACK_UTF_8
- 
- #define ___CHAR_ENCODING_SUPPORTS_BMP(x) \
 diff --git a/lib/_kernel.scm b/lib/_kernel.scm
-index b6bba36b..b22580e7 100644
+index b6bba36b..7eec0afd 100644
 --- a/lib/_kernel.scm
 +++ b/lib/_kernel.scm
 @@ -2247,43 +2247,43 @@ end-of-code
@@ -39,9 +19,8 @@ index b6bba36b..b22580e7 100644
  (define-prim ##get-gambitdir-map
    (c-lambda ()
 -            nonnull-UCS-2-string-list
--    "___return(___get_gambitdir_map ());"))
-+            scheme-object
-+    "___return(___os_path_list (___get_gambitdir_map ()));"))
++            nonnull-UTF-16-string-list
+     "___return(___get_gambitdir_map ());"))
  
  (define-prim ##set-gambitdir-map!
 -  (c-lambda (nonnull-UCS-2-string-list)
@@ -52,9 +31,8 @@ index b6bba36b..b22580e7 100644
  (define-prim (##get-module-search-order)
    (or ((c-lambda ()
 -                 nonnull-UCS-2-string-list
--        "___return(___get_module_search_order ());"))
-+                 scheme-object
-+        "___return(___os_path_list (___get_module_search_order ()));"))
++                 nonnull-UTF-16-string-list
+         "___return(___get_module_search_order ());"))
        '()))
  
  (define-prim ##set-module-search-order!
@@ -66,9 +44,8 @@ index b6bba36b..b22580e7 100644
  (define-prim (##get-module-whitelist)
    (or ((c-lambda ()
 -                 nonnull-UCS-2-string-list
--        "___return(___get_module_whitelist ());"))
-+                 scheme-object
-+        "___return(___os_path_list (___get_module_whitelist ()));"))
++                 nonnull-UTF-16-string-list
+         "___return(___get_module_whitelist ());"))
        '()))
  
  (define-prim ##set-module-whitelist!
@@ -78,294 +55,105 @@ index b6bba36b..b22580e7 100644
      "___set_module_whitelist (___arg1);"))
  
 diff --git a/lib/c_intf.c b/lib/c_intf.c
-index 5f882b8f..f2f150b9 100644
+index 5f882b8f..e8c37677 100644
 --- a/lib/c_intf.c
 +++ b/lib/c_intf.c
-@@ -3136,6 +3136,7 @@ int arg_num;)
-         break;
-       }
-     case ___CHAR_ENCODING_UCS_2:
-+    case ___CHAR_ENCODING_OS_UTF_16:
-       {
-         static ___SCMOBJ tbl[6] =
-           { ___FIX(___STOC_UCS_2STRING_ERR),
-@@ -3194,6 +3195,55 @@ int arg_num;)
- }
+@@ -3305,7 +3305,7 @@ int fudge;)
+             ___UCS_4 c = ___ORD(___STRINGREF(obj,___FIX(i)));
+             if (c > 0xffff)
+               bytes += 4;
+-            else if ((c > 0 && c <= 0xd7ff) || c > 0xdbff)
++            else if ((c > 0 && c <= 0xd7ff) || c > 0xdfff)
+               bytes += 2;
+             else
+               return ___FIX(___STOC_UTF_16STRING_ERR+arg_num);
+@@ -3313,7 +3313,7 @@ int fudge;)
  
+         r = ___CAST(___UTF_16STRING,
+                     ___alloc_rc (___PSP
+-                                 bytes + 2 + fudge));
++                                 bytes + (1 + fudge) * sizeof (___UTF_16)));
  
-+/*
-+ * Conversion between a character and 16 bit units, see
-+ * ___CHAR_ENCODING_OS_UTF_16.  Both functions return the pointer to the
-+ * next unit.
-+ */
-+
-+___HIDDEN ___UCS_2STRING put_OS_UTF_16
-+   ___P((___UCS_2STRING p,
-+         ___UCS_4 c),
-+        (p,
-+         c)
-+___UCS_2STRING p;
-+___UCS_4 c;)
-+{
-+  if (c > 0x10ffff)
-+    c = 0xfffd; /* not a character */
-+
-+  if (c > 0xffff)
-+    {
-+      c -= 0x10000;
-+      *p++ = 0xd800 + (c>>10);
-+      *p++ = 0xdc00 + (c&0x3ff);
-+    }
-+  else
-+    *p++ = c;
-+
-+  return p;
-+}
-+
-+
-+___HIDDEN ___UCS_2STRING get_OS_UTF_16
-+   ___P((___UCS_2STRING p,
-+         ___UCS_4 *c),
-+        (p,
-+         c)
-+___UCS_2STRING p;
-+___UCS_4 *c;)
-+{
-+  *c = *p++;
-+
-+#if ___MAX_CHR > 0xffff
-+  if (*c > 0xd7ff && *c <= 0xdbff && *p > 0xdbff && *p <= 0xdfff)
-+    *c = 0x10000 + ((*c - 0xd800) << 10) + (*p++ - 0xdc00);
-+#endif
-+
-+  return p;
-+}
-+
-+
- /* Convert a Scheme string to a nonnull C string. */
- 
- ___EXP_FUNC(___SCMOBJ,___SCMOBJ_to_NONNULLSTRING)
-@@ -3340,6 +3390,46 @@ int fudge;)
-         break;
-       }
- 
-+    case ___CHAR_ENCODING_OS_UTF_16:
-+      {
-+        ___SIZE_T i, n, len;
-+        ___UCS_2STRING r;
-+        ___UCS_2STRING p;
-+
-+        n = ___INT(___STRINGLENGTH(obj));
-+        len = n;
-+
-+        for (i=0; i<n; i++)
-+          if (___ORD(___STRINGREF(obj,___FIX(i))) > 0xffff)
-+            len++; /* needs a surrogate pair */
-+
-+        r = ___CAST(___UCS_2STRING,
-+                    ___alloc_rc (___PSP
-+                                 (len + 1 + fudge) * sizeof (___UCS_2)));
-+
-+        if (r == 0)
-+          return ___FIX(___STOC_HEAP_OVERFLOW_ERR+arg_num);
-+
-+        p = r;
-+
-+        for (i=0; i<n; i++)
-+          {
-+            ___UCS_4 c = ___ORD(___STRINGREF(obj,___FIX(i)));
-+            if (c == 0)
-+              {
-+                ___release_rc (r);
-+                return ___FIX(___STOC_UCS_2STRING_ERR+arg_num);
-+              }
-+            p = put_OS_UTF_16 (p, c);
-+          }
-+
-+        *p = 0;
-+
-+        *x = ___CAST_VOIDPTR(r);
-+
-+        break;
-+      }
-+
-     case ___CHAR_ENCODING_UCS_2:
-       {
-         ___SIZE_T i, n;
-@@ -5540,6 +5630,41 @@ int char_encoding;)
-         break;
-       }
- 
-+    case ___CHAR_ENCODING_OS_UTF_16:
-+      {
-+        ___UCS_2STRING p = ___CAST(___UCS_2STRING,x);
-+        ___UCS_4 c;
-+
-+        while (*p != 0)
-+          {
-+            p = get_OS_UTF_16 (p, &c);
-+            n++;
-+          }
-+
-+        result = ___alloc_scmobj (___ps, ___sSTRING, n<<___LCS);
-+
-+        if (___FIXNUMP(result))
-+          result = ___FAL;
-+        else
-+          {
-+            p = ___CAST(___UCS_2STRING,x);
-+
-+            for (i=0; i<n; i++)
-+              {
-+                p = get_OS_UTF_16 (p, &c);
-+                if (c > ___MAX_CHR)
-+                  {
-+                    ___release_scmobj (result);
-+                    *obj = ___FAL;
-+                    return ___FIX(___CTOS_NONNULLUCS_2STRING_ERR+arg_num);
-+                  }
-+                ___STRINGSET(result,___FIX(i),___CHR(c))
-+              }
-+          }
-+
-+        break;
-+      }
-+
-     case ___CHAR_ENCODING_UCS_2:
-       {
-         ___UCS_2STRING str = ___CAST(___UCS_2STRING,x);
-@@ -6390,7 +6515,7 @@ int char_encoding;)
+         if (r == 0)
+           return ___FIX(___STOC_HEAP_OVERFLOW_ERR+arg_num);
+@@ -6390,7 +6390,7 @@ int char_encoding;)
          {
          case ___CHAR_ENCODING_UTF_8:
            while (___UTF_8_get_var (&p, c) != 0) /* advance until end or error */
 -            len++;
-+            len += (c > 0xffff && c <= 0x10ffff) ? 2 : 1; /* surrogate pair? */
++            len += (c > 0xffff) ? 2 : 1; /* needs a surrogate pair? */
            break;
  
          case ___CHAR_ENCODING_ISO_8859_1:
-@@ -6413,7 +6538,7 @@ int char_encoding;)
+@@ -6413,7 +6413,16 @@ int char_encoding;)
          {
          case ___CHAR_ENCODING_UTF_8:
            while (___UTF_8_get_var (&p, c) != 0 && i<len) /* advance until end or error */
 -            s[i++] = c;
-+            i = put_OS_UTF_16 (&s[i], c) - s;
++            {
++              if (c > 0xffff)
++                {
++                  c -= 0x10000;
++                  s[i++] = 0xd800 + ((c>>10)&0x3ff);
++                  s[i++] = 0xdc00 + (c&0x3ff);
++                }
++              else
++                s[i++] = c;
++            }
            break;
  
          case ___CHAR_ENCODING_ISO_8859_1:
 diff --git a/lib/os.h b/lib/os.h
-index 84c66ecc..bf324959 100644
+index 84c66ecc..8c2ad901 100644
 --- a/lib/os.h
 +++ b/lib/os.h
-@@ -2073,7 +2073,7 @@ ce(___ISO_8859_1STRING,___UTF_8STRING,___UCS_2STRING,___UCS_4STRING,___WCHARSTRI
+@@ -2070,10 +2070,12 @@ ce(___ISO_8859_1,char,___UCS_2,___UCS_4,___WCHAR,char)
+ #define ___STRING_TYPE(ce) \
+ ce(___ISO_8859_1STRING,___UTF_8STRING,___UCS_2STRING,___UCS_4STRING,___WCHARSTRING,char*)
+ 
++/* 16 bit strings of the operating system are UTF-16 */
++
  #define ___CE(ce) \
  ce(___CHAR_ENCODING_ISO_8859_1, \
     ___CHAR_ENCODING_UTF_8, \
 -   ___CHAR_ENCODING_UCS_2, \
-+   ___CHAR_ENCODING_OS_UTF_16, \
++   ___CHAR_ENCODING_UTF_16, \
     ___CHAR_ENCODING_UCS_4, \
     ___CHAR_ENCODING_WCHAR, \
     ___CHAR_ENCODING_NATIVE)
 diff --git a/lib/os_files.c b/lib/os_files.c
-index 9ebefa3f..38563322 100644
+index 9ebefa3f..6119d9b4 100644
 --- a/lib/os_files.c
 +++ b/lib/os_files.c
-@@ -1052,11 +1052,12 @@ ___SCMOBJ ___os_path_tempdir ___PVOID
+@@ -1052,7 +1052,7 @@ ___SCMOBJ ___os_path_tempdir ___PVOID
  
        CANONICALIZE_PATH(___UCS_2STRING, cstr);
  
 -      if ((e = ___UCS_2STRING_to_SCMOBJ
-+      if ((e = ___STRING_to_SCMOBJ
++      if ((e = ___UTF_16STRING_to_SCMOBJ
                    (___PSTATE,
                     cstr,
                     &result,
--                   ___RETURN_POS))
-+                   ___RETURN_POS,
-+                   ___CHAR_ENCODING_OS_UTF_16))
-           != ___FIX(___NO_ERR))
-         result = e;
-       else
-@@ -1087,11 +1088,12 @@ ___SCMOBJ ___os_path_homedir ___PVOID
+@@ -1087,7 +1087,7 @@ ___SCMOBJ ___os_path_homedir ___PVOID
          {
            CANONICALIZE_PATH(___UCS_2STRING, cstr1);
  
 -          if ((e = ___UCS_2STRING_to_SCMOBJ
-+          if ((e = ___STRING_to_SCMOBJ
++          if ((e = ___UTF_16STRING_to_SCMOBJ
                       (___PSTATE,
                        cstr1,
                        &result,
--                      ___RETURN_POS))
-+                      ___RETURN_POS,
-+                      ___CHAR_ENCODING_OS_UTF_16))
-               != ___FIX(___NO_ERR))
-             result = e;
-           else
-@@ -1154,6 +1156,34 @@ ___SCMOBJ ___os_path_homedir ___PVOID
- }
- 
- 
-+/*
-+ * Converts the paths from the options of the runtime system to a list of
-+ * strings, or #f when paths is NULL.
-+ */
-+
-+___SCMOBJ ___os_path_list
-+   ___P((___UCS_2STRING *paths),
-+        (paths)
-+___UCS_2STRING *paths;)
-+{
-+  ___SCMOBJ e;
-+  ___SCMOBJ result;
-+
-+  if ((e = ___NONNULLSTRINGLIST_to_SCMOBJ
-+             (___PSTATE,
-+              ___CAST_VOIDPTR(paths),
-+              &result,
-+              ___RETURN_POS,
-+              ___CHAR_ENCODING_OS_UTF_16))
-+      != ___FIX(___NO_ERR))
-+    result = e;
-+  else
-+    ___release_scmobj (result);
-+
-+  return result;
-+}
-+
-+
- ___SCMOBJ ___os_path_gambitdir ___PVOID
- {
-   ___SCMOBJ e;
-@@ -1213,11 +1243,12 @@ ___SCMOBJ ___os_path_gambitdir ___PVOID
+@@ -1213,7 +1213,7 @@ ___SCMOBJ ___os_path_gambitdir ___PVOID
  
    if (___GSTATE->setup_params.gambitdir != 0)
      {
 -      if ((e = ___NONNULLUCS_2STRING_to_SCMOBJ
-+      if ((e = ___NONNULLSTRING_to_SCMOBJ
++      if ((e = ___NONNULLUTF_16STRING_to_SCMOBJ
                   (___PSTATE,
                    ___GSTATE->setup_params.gambitdir,
                    &result,
--                  ___RETURN_POS))
-+                  ___RETURN_POS,
-+                  ___CHAR_ENCODING_OS_UTF_16))
-           != ___FIX(___NO_ERR))
-         result = e;
-       else
-diff --git a/lib/os_files.h b/lib/os_files.h
-index 870dedc7..64712c59 100644
---- a/lib/os_files.h
-+++ b/lib/os_files.h
-@@ -270,6 +270,10 @@ extern ___SCMOBJ ___os_path_homedir ___PVOID;
- 
- extern ___SCMOBJ ___os_path_gambitdir ___PVOID;
- 
-+extern ___SCMOBJ ___os_path_list
-+   ___P((___UCS_2STRING *paths),
-+        ());
-+
- extern ___SCMOBJ ___os_path_gambitdir_map_lookup
-    ___P((___SCMOBJ dir),
-         ());
 diff --git a/lib/os_shell.c b/lib/os_shell.c
-index 0f1d82f8..ac64fd7b 100644
+index 0f1d82f8..88668703 100644
 --- a/lib/os_shell.c
 +++ b/lib/os_shell.c
 @@ -623,6 +623,21 @@ ___UCS_2STRING name;)
@@ -381,7 +169,7 @@ index 0f1d82f8..ac64fd7b 100644
 +#define ___ENVIRON_16_CE \
 +___ENVIRON_CE_SELECT(___CHAR_ENCODING_UCS_2, \
 +                     ___CHAR_ENCODING_UCS_2, \
-+                     ___CHAR_ENCODING_OS_UTF_16, \
++                     ___CHAR_ENCODING_UTF_16, \
 +                     ___CHAR_ENCODING_UCS_2, \
 +                     ___CHAR_ENCODING_UCS_2, \
 +                     ___CHAR_ENCODING_UCS_2)
@@ -467,12 +255,51 @@ index 0f1d82f8..ac64fd7b 100644
            ___release_string (cvalue);
          }
  
+diff --git a/lib/setup.c b/lib/setup.c
+index 9d100509..0d74508d 100644
+--- a/lib/setup.c
++++ b/lib/setup.c
+@@ -5224,6 +5224,7 @@ ___EXP_FUNC(___program_startup_info_struct*,___get_program_startup_info)
+ 
+ ___HIDDEN ___SCMOBJ setup_command_line_arguments ___PVOID
+ {
++  ___SCMOBJ e;
+   ___UCS_2STRING *argv = ___GSTATE->setup_params.argv;
+ 
+   if (argv[0] == 0) /* use dummy program name if none supplied */
+@@ -5233,12 +5234,20 @@ ___HIDDEN ___SCMOBJ setup_command_line_arguments ___PVOID
+ 
+   CANONICALIZE_PATH(___UCS_2STRING, argv[0]);
+ 
+-  return ___NONNULLSTRINGLIST_to_SCMOBJ
+-           (NULL, /* allocate as permanent object */
+-            argv,
+-            &___GSTATE->command_line,
+-            -1,
+-            ___CE(___COMMAND_LINE_CE_SELECT));
++  e = ___NONNULLSTRINGLIST_to_SCMOBJ
++        (NULL, /* allocate as permanent object */
++         argv,
++         &___GSTATE->command_line,
++         0,
++         ___CE(___COMMAND_LINE_CE_SELECT));
++
++  if (e == ___FIX(___CTOS_NONNULLUTF_16STRINGLIST_ERR))
++    {
++      static char *msgs[] = { "A command line argument is not valid Unicode", NULL };
++      ___fatal_error (msgs);
++    }
++
++  return e;
+ }
+ 
+ 
 diff --git a/tests/unit-tests/12-os/unicode_above_bmp.scm b/tests/unit-tests/12-os/unicode_above_bmp.scm
 new file mode 100644
-index 00000000..92c58258
+index 00000000..baca6607
 --- /dev/null
 +++ b/tests/unit-tests/12-os/unicode_above_bmp.scm
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,149 @@
 +;;; Characters above #\uffff are one character in the arguments, the
 +;;; environment and the paths of all systems.
 +
@@ -545,7 +372,14 @@ index 00000000..92c58258
 +             ((> (car lst) 127) (cons (car lst) (loop (cdr lst))))
 +             (else (loop (cdr lst))))))
 +
-+   (define args (list face euro last-one mixed))
++   ;; the lower 16 bits of the character in the second one are 0
++
++   (define args
++     (list face
++           (string #\x (integer->char #x10000) #\y)
++           euro
++           last-one
++           mixed))
 +
 +   (define result
 +     (run (list (string-append "-:" option ",search=" face))
@@ -605,27 +439,13 @@ index 00000000..92c58258
 +   (delete-file (in-dir file2))
 +   (delete-directory dir)
 +
-+   ;; Windows accepts a surrogate without its pair
++   ;; Windows accepts a surrogate without its pair, which is not a character
 +
 +   (if windows?
-+       (let* ((lone (string-append "a" (##string (##integer->char #xd83d)) "b"))
-+              (name (string-append "_lone" lone)))
-+         (let ((result
-+                (run (list (string-append "-:~~above=/" lone "/,search=" lone))
-+                     (environment #f)
-+                     (list lone))))
-+           (test-equal (list (codes lone)) (car result))
-+           (test-equal #t (and (member (codes lone) (cadddr result)) #t)))
-+         (setenv "ABOVE_BMP" lone)
-+         (test-equal (codes lone) (codes (getenv "ABOVE_BMP" "")))
-+         (setenv "ABOVE_BMP")
-+         (create-directory "_lonedir")
-+         (write-file-string (string-append "_lonedir/" name) "contents")
-+         (let ((names (directory-files "_lonedir")))
-+           (test-equal (list (codes name)) (map codes names))
-+           (test-equal "contents"
-+                       (read-file-string (string-append "_lonedir/" (car names))))
-+           (delete-file (string-append "_lonedir/" (car names))))
-+         (delete-directory "_lonedir")))
++       (let ((lone (##string #\a (##integer->char #xd83d) #\b)))
++         (test-error os-exception? (setenv "ABOVE_BMP" lone))
++         (test-error os-exception? (read-file-string lone))
++         (test-error os-exception?
++                     (open-process (list path: "../gsi/gsi" arguments: (list lone))))))
 +
 +   (delete-file script)))

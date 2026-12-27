@@ -51,7 +51,29 @@
   (step delete-directory (delete-directory "pdir")))
 (display "== U+1F600\n") (both face)
 (define windows? (getenv "SystemRoot" #f))
-(if windows? (begin (display "== lone surrogate\n") (both lone)))
+(display "== cut\n")
+(step argument (child '("LANG=C.UTF-8") (string #\x (integer->char #x10000) #\y) (string (integer->char #x10ffff))))
+(if windows? (begin (display "== lone surrogate, written\n") (both lone)))
+;; made by another program: lone.exe NAME runs its argument with a lone surrogate in its place
+(define (lone-exe what)
+  (let* ((port (open-process (list path: "./lone.exe" arguments: (list what) stderr-redirection: #t)))
+         (r (read-line port #f)))
+    (close-port port)
+    (list (if (string? r) (string->symbol r) r) (process-status port))))
+(if windows?
+    (begin
+      (display "== lone surrogate, read\n")
+      (step argument (lone-exe "argument"))
+      (step environment (lone-exe "environment"))
+      (step option (lone-exe "option"))
+      (step file (lone-exe "file"))
+      (step list (directory-files "lonedir"))
+      (step list-one-at-a-time
+            (let ((port (open-directory "lonedir")))
+              (let loop ((n 0) (r '()))
+                (let ((x (thunk->result (lambda () (read port)))))
+                  (if (or (eof-object? x) (> n 5)) (reverse r) (loop (+ n 1) (cons x r)))))))
+      (step remove (lone-exe "remove"))))
 (display "== options\n")
 (define (options arg env)
   (let* ((port (open-process
@@ -66,4 +88,3 @@
 (define opt (string-append "~~p=/" face "/,~~=/" face "x/,search=/" face))
 (step option (options (string-append "-:" opt) '()))
 (if windows? (step gambopt (options #f (list (string-append "GAMBOPT=" opt)))))
-(if windows? (step lone-option (options (string-append "-:~~p=/" lone "/,search=/" lone) '())))
