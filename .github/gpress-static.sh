@@ -25,7 +25,7 @@ echo "gpress: $(($(date +%s) - start)) s" | tee -a $out/times.txt
 bin=.gerbil/bin/gpress
 ls -l $bin | tee $out/binary.txt
 file $bin | tee -a $out/binary.txt
-file $bin | grep -q 'statically linked' || { echo "not static"; exit 1; }
+file $bin | grep -qE 'statically linked|static-pie linked' || { echo "not static"; exit 1; }
 ldd $bin 2>&1 | tee -a $out/binary.txt || true
 test/fixture.sh $bin | tee $out/fixture.log
 test/server.sh $bin | tee $out/server.log
