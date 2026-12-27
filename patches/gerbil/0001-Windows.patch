@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 14:48:31 -0700
+Date: Sun, 27 Dec 2026 15:34:52 -0700
 Subject: [PATCH] Windows
 
 ---
@@ -71,7 +71,7 @@ Subject: [PATCH] Windows
  src/std/ensemble/svc/sys/fs/service.ss        |   3 +-
  src/std/ensemble/svc/sys/loader-test.ss       |   4 +-
  src/std/ensemble/svc/sys/loader/files.md      |   2 +
- src/std/ensemble/svc/sys/loader/files.ss      |  29 +-
+ src/std/ensemble/svc/sys/loader/files.ss      |  43 +-
  src/std/ensemble/svc/sys/logger-test.ss       |  12 +-
  src/std/ensemble/svc/sys/logger/files-test.ss |   5 +-
  src/std/ensemble/svc/sys/logger/files.ss      |  13 +-
@@ -86,8 +86,9 @@ Subject: [PATCH] Windows
  src/std/io/filename.ss                        |  45 ++
  src/std/io/socket/api.ss                      |  11 +-
  src/std/io/socket/socket-test.ss              |  42 +-
+ src/std/io/tempfile-test.ss                   |  61 ++
  src/std/io/tempfile.md                        |   5 +
- src/std/io/tempfile.ss                        |  69 +-
+ src/std/io/tempfile.ss                        |  70 +-
  src/std/make-test.ss                          | 213 +++++--
  src/std/make.ss                               | 145 ++++-
  src/std/net/http/http-test.ss                 |  23 +-
@@ -150,8 +151,9 @@ Subject: [PATCH] Windows
  src/std/os/pty-test.ss                        |   4 +-
  src/std/os/pty.md                             |   4 +
  src/std/os/pty.ss                             |  14 +-
- src/std/os/shared-memory.md                   |   7 +-
- src/std/os/shared-memory.ss                   |  75 ++-
+ src/std/os/shared-memory-test.ss              |   8 +
+ src/std/os/shared-memory.md                   |  10 +-
+ src/std/os/shared-memory.ss                   |  84 ++-
  src/std/os/signal-handler.md                  |   7 +
  src/std/os/signal-handler.ss                  | 130 ++++
  src/std/os/signal.md                          |   7 +
@@ -175,18 +177,20 @@ Subject: [PATCH] Windows
  src/tools/gxhttpd.md                          |   1 +
  src/tools/gxpkg-test.ss                       |  18 +-
  src/tools/gxpkg.md                            |   4 +
- src/tools/gxpkg.ss                            |  50 +-
+ src/tools/gxpkg.ss                            |  55 +-
  src/tools/gxpkg/install-test.ss               |   4 +-
  src/tools/gxpkg/resolve-test.ss               |   9 +-
  src/tools/gxrun-test.ss                       |  23 +-
  src/tools/gxtags-test.ss                      |   6 +-
+ src/tools/gxtags.ss                           |   3 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 178 files changed, 6836 insertions(+), 756 deletions(-)
+ 181 files changed, 6933 insertions(+), 763 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
  create mode 100644 src/std/io/filename.ss
+ create mode 100644 src/std/io/tempfile-test.ss
  create mode 100644 src/std/os/descriptor-test.ss
  create mode 100644 src/std/os/error-test-support.ss
  create mode 100644 src/std/os/link-test.ss
@@ -4237,10 +4241,10 @@ index 6fa5cd129..d08126922 100644
  #### loader-open-directory
  
 diff --git a/src/std/ensemble/svc/sys/loader/files.ss b/src/std/ensemble/svc/sys/loader/files.ss
-index 52cc822fe..68860dbd5 100644
+index 52cc822fe..5e2db4829 100644
 --- a/src/std/ensemble/svc/sys/loader/files.ss
 +++ b/src/std/ensemble/svc/sys/loader/files.ss
-@@ -2,9 +2,11 @@
+@@ -2,12 +2,17 @@
  ;;; © Gerbil contributors
  ;;; Durable, immutable upload directories
  (import :std/error
@@ -4252,7 +4256,13 @@ index 52cc822fe..68860dbd5 100644
          :std/os/fcntl
          :std/ensemble/svc/proto/data
          ./interface)
-@@ -32,7 +34,8 @@
++(cond-expand
++  (windows (import (only-in :std/os/link delete-tree)))
++  (else))
+ (export #t)
+ 
+ (def loader-staging-prefix ".upload-")
+@@ -32,10 +37,18 @@
    => :string
    (when (or (string-empty? name)
              (string-prefix? "." name)
@@ -4262,7 +4272,17 @@ index 52cc822fe..68860dbd5 100644
      (raise-bad-argument Loader "nonempty upload name without slash or leading dot" name))
    (path-expand (string-append "./" name) directory))
  
-@@ -45,7 +48,11 @@
++;; On Windows Gambit deletes what is behind a link to a directory.
++(def (delete-upload-tree (path : :string))
++  => :void
++  (cond-expand
++    (windows (delete-tree path))
++    (else (delete-file-or-directory path #t))))
++
+ ;; The service owns this directory exclusively. Interrupted transfers never enter
+ ;; the public inventory; discard their staging directories on service restart.
+ (def (loader-open-directory (directory : :string))
+@@ -45,7 +58,11 @@
      (for-each
       (lambda ((name :- :string))
         (when (string-prefix? loader-staging-prefix name)
@@ -4270,12 +4290,12 @@ index 52cc822fe..68860dbd5 100644
 +         (let (path (path-expand name uploads))
 +           (cond-expand
 +             ;; the artifact of a deleted upload can still be loaded
-+             (windows (ignore-errors (delete-file-or-directory path #t)))
-+             (else (delete-file-or-directory path #t))))))
++             (windows (ignore-errors (delete-upload-tree path)))
++             (else (delete-upload-tree path))))))
       (directory-files [path: uploads ignore-hidden: 'dot-and-dot-dot]))
      uploads))
  
-@@ -70,7 +77,21 @@
+@@ -70,7 +87,21 @@
    => :boolean
    (let (entry (loader-upload-directory directory name))
      (and (file-exists? entry)
@@ -4291,14 +4311,14 @@ index 52cc822fe..68860dbd5 100644
 +                (create-private-directory deleted)
 +                (when (file-exists? artifact)
 +                  (rename-file artifact (loader-artifact-path deleted)))
-+                (delete-file-or-directory entry #t)
-+                (ignore-errors (delete-file-or-directory deleted #t))))
-+             (else (delete-file-or-directory entry #t)))
++                (delete-upload-tree entry)
++                (ignore-errors (delete-upload-tree deleted))))
++             (else (delete-upload-tree entry)))
 +           #t))))
  
  (defclass loader-upload
    ((metadata    : ModuleUpload)
-@@ -95,7 +116,7 @@
+@@ -95,7 +126,7 @@
                (string-empty? metadata.loader)
                (string-empty? metadata.version))
        (raise-contract-violation Loader.upload "module name, loader name and Gerbil version must be nonempty"))
@@ -4307,6 +4327,24 @@ index 52cc822fe..68860dbd5 100644
      (let (owned? #f)
        (unwind-protect!
          (begin0
+@@ -104,7 +135,7 @@
+                           output: (open-file-writer (loader-artifact-path temporary)
+                                     flags: (fxior O_CREAT O_EXCL) mode: #o600)))
+           (set! owned? #t))
+-        (unless owned? (delete-file-or-directory temporary #t))))))
++        (unless owned? (delete-upload-tree temporary))))))
+ 
+ (def (loader-upload-commit! (self : loader-upload))
+   => :void
+@@ -122,7 +153,7 @@
+     (unwind-protect!
+       (self.output.close)
+       (when (file-exists? self.temporary)
+-        (delete-file-or-directory self.temporary #t)))))
++        (delete-upload-tree self.temporary)))))
+ 
+ (implement Closer loader-upload
+   (close __loader-upload-close))
 diff --git a/src/std/ensemble/svc/sys/logger-test.ss b/src/std/ensemble/svc/sys/logger-test.ss
 index 9899543d2..f917602c6 100644
 --- a/src/std/ensemble/svc/sys/logger-test.ss
@@ -4720,6 +4758,73 @@ index fcd621f85..c4473d4be 100644
               (server (spawn/name 'echo-server-udp echo-server-udp srv))
               (_ (thread-yield!))
               (cli (udp-socket)))
+diff --git a/src/std/io/tempfile-test.ss b/src/std/io/tempfile-test.ss
+new file mode 100644
+index 000000000..54065dd1f
+--- /dev/null
++++ b/src/std/io/tempfile-test.ss
+@@ -0,0 +1,61 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Temporary files and directories
++(import :std/test
++        :std/misc/process
++        (only-in :std/os/link create-directory-link)
++        ./tempfile)
++(export tempfile-test)
++
++(def (write-file path)
++  (call-with-output-file path (cut display "x" <>)))
++
++(def tempfile-test
++  (test-suite "temporary files and directories"
++    (test-case "a directory is deleted with what is in it"
++      (def directory #f)
++      (check (call-with-temporary-directory "tempfile-"
++               (lambda (dir)
++                 (set! directory dir)
++                 (create-directory* (path-expand "a/b" dir))
++                 (write-file (path-expand "a/b/file" dir))
++                 (check (file-exists? (path-expand "a/b/file" dir)) => #t)
++                 'result))
++             => 'result)
++      (check (file-exists? directory) => #f))
++
++    (test-case "a directory is deleted after an error"
++      (def directory #f)
++      (check-exception
++        (call-with-temporary-directory "tempfile-"
++          (lambda (dir)
++            (set! directory dir)
++            (write-file (path-expand "file" dir))
++            (error "stop")))
++        error?)
++      (check (file-exists? directory) => #f))
++
++    (test-case "a link to a directory is deleted, and not what is behind it"
++      (call-with-temporary-directory "tempfile-"
++        (lambda (outside)
++          (def directory #f)
++          (write-file (path-expand "file" outside))
++          (call-with-temporary-directory "tempfile-"
++            (lambda (dir)
++              (set! directory dir)
++              (create-directory-link outside (path-expand "link" dir))
++              (check (file-exists? (path-expand "link/file" dir)) => #t)))
++          (check (file-exists? directory) => #f)
++          (check (file-exists? (path-expand "file" outside)) => #t))))
++
++    (test-case "a read-only file is deleted"
++      (def directory #f)
++      (call-with-temporary-directory "tempfile-"
++        (lambda (dir)
++          (def file (path-expand "file" dir))
++          (set! directory dir)
++          (write-file file)
++          (cond-expand
++            (windows (run-process ["attrib" "+R" file]))
++            (else (run-process ["chmod" "a-w" file])))))
++      (check (file-exists? directory) => #f))))
 diff --git a/src/std/io/tempfile.md b/src/std/io/tempfile.md
 index b8930e401..e09982f0f 100644
 --- a/src/std/io/tempfile.md
@@ -4737,7 +4842,7 @@ index b8930e401..e09982f0f 100644
  
  | Binding | Description |
 diff --git a/src/std/io/tempfile.ss b/src/std/io/tempfile.ss
-index 2c0d4b96a..fbfa4bd9d 100644
+index 2c0d4b96a..5faef919d 100644
 --- a/src/std/io/tempfile.ss
 +++ b/src/std/io/tempfile.ss
 @@ -7,6 +7,9 @@
@@ -4767,7 +4872,7 @@ index 2c0d4b96a..fbfa4bd9d 100644
  
  (def {R} (call-with-temporary-file-name (prefix : :string)
                                          (proc   : (Fn (:string) R))
-@@ -48,12 +59,50 @@
+@@ -48,12 +59,51 @@
                                          (proc   : (Fn (:string) R))
                                          suffix: (suffix : :string := ""))
    => (:- R)
@@ -4803,7 +4908,8 @@ index 2c0d4b96a..fbfa4bd9d 100644
 +   (def (object-file-below? (directory : :string))
 +     => :boolean
 +     (ormap (lambda (name)
-+              (let (path (path-expand name directory))
++              ;; path-expand makes the home directory of an entry named ~
++              (let (path (string-append directory "/" name))
 +                (if (eq? (file-type path) 'directory)
 +                  (object-file-below? path)
 +                  (object-file? name))))
@@ -4824,7 +4930,7 @@ index 2c0d4b96a..fbfa4bd9d 100644
  
  (def (make-temporary-file-name (prefix : :string)
                                 suffix: (suffix : :string := ""))
-@@ -64,7 +113,11 @@
+@@ -64,7 +114,11 @@
  (def (clear-temporary-file! (name : :string))
    => :void
    (when (file-exists? name)
@@ -10160,8 +10266,34 @@ index 1317b36ef..4c7e44dde 100644
 -      cfmakeraw(&raw);
 -      tcsetattr(___arg1, TCSANOW, &raw) < 0 ? -errno : 0; })")
 +  "gerbil_terminal_raw(___arg1, ___arg2)")
+diff --git a/src/std/os/shared-memory-test.ss b/src/std/os/shared-memory-test.ss
+index c15a2a01b..c4536537f 100644
+--- a/src/std/os/shared-memory-test.ss
++++ b/src/std/os/shared-memory-test.ss
+@@ -5,6 +5,7 @@
+         :std/io/tempfile
+         :std/test
+         ./error
++        ./private
+         ./shared-memory)
+ (export shared-memory-test)
+ 
+@@ -56,6 +57,13 @@
+            (check (shared-memory-ref a 15) => 0)
+            (close-shared-memory! a)
+            (close-shared-memory! b)))))
++    (test-case "a new file is only for its user"
++      (call-with-shm-path
++       (lambda (path)
++         (close-shared-memory! (open-shared-memory path cells: 2))
++         (check (private-path? path) => #t)
++         (close-shared-memory! (open-shared-memory path cells: 4))
++         (check (private-path? path) => #t))))
+     (test-case "compare-and-swap changes a cell only from the value given"
+       (call-with-shm-path
+        (lambda (path)
 diff --git a/src/std/os/shared-memory.md b/src/std/os/shared-memory.md
-index 44a312e8e..7adba6a79 100644
+index 44a312e8e..f67e51676 100644
 --- a/src/std/os/shared-memory.md
 +++ b/src/std/os/shared-memory.md
 @@ -8,9 +8,10 @@ a file locks it, while it is sized and set up.
@@ -10178,11 +10310,31 @@ index 44a312e8e..7adba6a79 100644
  
  ## Overview
  
+@@ -73,7 +74,8 @@ though a file on a disk is written back from time to time.
+ The file outlives the processes, and its cells with it: a program that
+ starts again finds the values it left. The process that made it deletes it
+ when none needs it, with `delete-file`. The file is created with mode `0600`,
+-for the processes of its user only.
++for the processes of its user only. On Windows it has the access list of
++[`:std/os/private`](private.md) instead.
+ 
+ ### Opening it from several processes
+ 
 diff --git a/src/std/os/shared-memory.ss b/src/std/os/shared-memory.ss
-index d9000a7b7..22f23631a 100644
+index d9000a7b7..a5f8b92e4 100644
 --- a/src/std/os/shared-memory.ss
 +++ b/src/std/os/shared-memory.ss
-@@ -19,20 +19,72 @@
+@@ -6,7 +6,8 @@
+ ;;; A cell holds a fixnum (to 2^60 - 1 on 64-bit Gambit), so no value is ever a bignum.
+ (import :std/error
+         :std/ffi
+-        ./error)
++        ./error
++        (only-in ./private C-windows-private))
+ (export shared-memory
+         open-shared-memory
+         close-shared-memory!
+@@ -19,20 +20,78 @@
          shared-memory-add!)
  
  (C-ffi-macrology)
@@ -10190,6 +10342,7 @@ index d9000a7b7..22f23631a 100644
 +(cond-expand
 +  (windows
 +   (C-windows-errors)
++   (C-windows-private)
 +   (C-include "<stdint.h>"))
 +  (else
 +   (C-include "<sys/types.h>" "<sys/stat.h>" "<sys/mman.h>" "<sys/file.h>" "<fcntl.h>" "<unistd.h>" "<errno.h>" "<stdint.h>")))
@@ -10220,14 +10373,19 @@ index d9000a7b7..22f23631a 100644
 +  HANDLE file, mapping;
 +  LARGE_INTEGER old, size;
 +  OVERLAPPED lock = GERBIL_SHM_LOCK;
++  SECURITY_ATTRIBUTES security = { sizeof (security), NULL, FALSE };
 +  void *base;
 +  for (h = 0; h < GERBIL_SHM_MAX && gerbil_shm_base[h]; h++);
 +  if (h == GERBIL_SHM_MAX) return -EMFILE;
 +  if (!MultiByteToWideChar (CP_UTF8, 0, path, -1, wide, 32768)) return -ENAMETOOLONG;
++  /* as mode 0600; this has no effect on a file that exists */
++  if (cells > 0 && !(security.lpSecurityDescriptor = gerbil_private_descriptor (0))) return -errno;
 +  file = CreateFileW (wide, GENERIC_READ | GENERIC_WRITE,
-+                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &security,
 +                      cells > 0 ? OPEN_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-+  if (file == INVALID_HANDLE_VALUE) return -gerbil_errno (GetLastError ());
++  err = GetLastError ();
++  if (security.lpSecurityDescriptor) LocalFree (security.lpSecurityDescriptor);
++  if (file == INVALID_HANDLE_VALUE) return -gerbil_errno (err);
 +  if (!LockFileEx (file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &lock)) goto fail;
 +  if (!GetFileSizeEx (file, &old)) goto fail;
 +  if (cells == 0 || (old.QuadPart > 0 && !grow))
@@ -10256,7 +10414,7 @@ index d9000a7b7..22f23631a 100644
  static int gerbil_shm_open (const char *path, int64_t cells, int grow)
  {
    int h, fd, err;
-@@ -64,9 +116,21 @@ static int gerbil_shm_open (const char *path, int64_t cells, int grow)
+@@ -64,9 +123,21 @@ static int gerbil_shm_open (const char *path, int64_t cells, int grow)
    close (fd);                            /* and its lock with it */
    return -err;
  }
@@ -10278,7 +10436,7 @@ index d9000a7b7..22f23631a 100644
  static void gerbil_shm_unlock (int h)
  {
    if (h >= 0 && h < GERBIL_SHM_MAX && gerbil_shm_fd[h]) {
-@@ -75,6 +139,7 @@ static void gerbil_shm_unlock (int h)
+@@ -75,6 +146,7 @@ static void gerbil_shm_unlock (int h)
      gerbil_shm_fd[h] = 0;
    }
  }
@@ -10286,7 +10444,7 @@ index d9000a7b7..22f23631a 100644
  
  static int gerbil_shm_new_p (int h)
  { return h >= 0 && h < GERBIL_SHM_MAX && gerbil_shm_new[h]; }
-@@ -94,10 +159,14 @@ static int gerbil_shm_close (int h)
+@@ -94,10 +166,14 @@ static int gerbil_shm_close (int h)
    int r;
    if (h < 0 || h >= GERBIL_SHM_MAX || !gerbil_shm_base[h]) return 0;
    gerbil_shm_unlock (h);
@@ -11751,7 +11909,7 @@ index 4904055e8..84c69a89d 100644
 +special rights: the checkout must be a directory of the same computer. A package's
 +`build.ss` always runs through `gxi`.
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 645cd6047..524074765 100644
+index 645cd6047..2d19d159b 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -32,6 +32,7 @@
@@ -11853,7 +12011,26 @@ index 645cd6047..524074765 100644
  
  (def (pkg-build pkg (dependencies? #f) (dependents? #f))
    (pkg-build-selected [pkg] dependencies? dependents?))
-@@ -1269,7 +1276,7 @@
+@@ -961,7 +968,8 @@
+   (def (walk yield dir pkgpath)
+     (for-each
+       (lambda (file)
+-        (let* ((path (path-expand file dir))
++        ;; path-expand makes the home directory of an entry named ~
++        (let* ((path (string-append dir "/" file))
+                (gerbil.pkg (path-expand "gerbil.pkg" path))
+                (pkgpath
+                 (if (string-empty? pkgpath)
+@@ -978,7 +986,7 @@
+ 
+ (def (pkg-retag)
+   (let* ((root (pkg-root-dir))
+-         (dirs (filter (lambda (file) (file-directory? (path-expand file root)))
++         (dirs (filter (lambda (file) (file-directory? (string-append root "/" file)))
+                        (directory-files root))))
+     (displayln "... tagging packages")
+     (run-process ["gxtags" dirs ...]
+@@ -1269,7 +1277,7 @@
  (def (pkg-managed? pkg)
    (let (dir (pkg-dir pkg))
      (or (not (file-exists? dir))
@@ -11862,7 +12039,7 @@ index 645cd6047..524074765 100644
               (file-exists? (path-expand ".git" dir))))))
  
  ;; Install the project's dependencies: settle the version of every package
-@@ -1521,8 +1528,13 @@
+@@ -1521,8 +1529,13 @@
       ((and interrupted? (andmap (cut equal? <> " D") states))
        (displayln "... restoring missing files of " pkg)
        ;; from the index, and never over a file that is there
@@ -11878,7 +12055,7 @@ index 645cd6047..524074765 100644
       (interrupted?
        (error "A checkout of the package was interrupted, and it has other changes; save them, delete it and install again"
               pkg dest))
-@@ -1561,7 +1573,8 @@
+@@ -1561,7 +1574,8 @@
  ;; A locked commit needs the network only if it isn't here yet.
  (def (git-find-commit pkg dest ref commit)
    (def (find name)
@@ -11888,7 +12065,7 @@ index 645cd6047..524074765 100644
    (cond
     (commit
      (or (find commit)
-@@ -1648,10 +1661,6 @@
+@@ -1648,10 +1662,6 @@
  (def (file-directory? path)
    (eq? (file-type path) 'directory))
  
@@ -11899,7 +12076,7 @@ index 645cd6047..524074765 100644
  (def (displayln/err . args)
    (parameterize ((current-output-port (current-error-port)))
      (apply displayln args)))
-@@ -1681,7 +1690,7 @@
+@@ -1681,7 +1691,7 @@
  (def (path-normalize* (path : :string)) => :string
    (let* ((path (path-normalize path))
           (last (fx1- (string-length path))))
@@ -11908,7 +12085,7 @@ index 645cd6047..524074765 100644
        (substring path 0 last)
        path)))
  
-@@ -1776,8 +1785,11 @@ END
+@@ -1776,8 +1786,11 @@ END
  
  ;; A build script that lost its executable bit, as in an archive or a
  ;; checkout without file modes, runs through gxi like its #! line would.
@@ -12035,6 +12212,20 @@ index 56504b2a3..b92d544dc 100644
  
  (def (write-fixture (name : :string) (contents : :string))
    => :void
+diff --git a/src/tools/gxtags.ss b/src/tools/gxtags.ss
+index abd29d9d2..24cdd9166 100644
+--- a/src/tools/gxtags.ss
++++ b/src/tools/gxtags.ss
+@@ -76,7 +76,8 @@
+   (let (files (list-sort string<? (directory-files dirname)))
+     (for-each
+       (lambda (file)
+-        (let (path (path-expand file dirname))
++        ;; an entry named ~ isn't the home directory
++        (let (path (path-expand (if (string-prefix? "~" file) (string-append "./" file) file) dirname))
+           (when (or (file-directory? path)
+                     (member (path-extension path) '(".ss" ".ssi")))
+             (tag-input path output))))
 diff --git a/src/tools/gxtest-test.ss b/src/tools/gxtest-test.ss
 index 12759f6cd..a206d270c 100644
 --- a/src/tools/gxtest-test.ss
