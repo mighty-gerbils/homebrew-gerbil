@@ -62,6 +62,7 @@ os/pipe
 os/pid
 os/signal
 os/signal-test-support
+os/error-test-support
 os/pty
 os/process-windows
 os/process
