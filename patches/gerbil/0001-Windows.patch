@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 13:32:24 -0700
+Date: Sun, 27 Dec 2026 14:03:00 -0700
 Subject: [PATCH] Windows
 
 ---
@@ -37,7 +37,7 @@ Subject: [PATCH] Windows
  src/std/ensemble/client/config.ss             |   7 +-
  src/std/ensemble/client/shell-test.ss         |  85 ++-
  src/std/ensemble/client/shell.md              |   3 +
- src/std/ensemble/client/shell.ss              |  93 ++-
+ src/std/ensemble/client/shell.ss              |  94 ++-
  src/std/ensemble/config.ss                    |   4 +-
  src/std/ensemble/keystore.md                  |   3 +-
  src/std/ensemble/keystore/persistent-test.ss  |  42 +-
@@ -178,7 +178,7 @@ Subject: [PATCH] Windows
  src/tools/gxpkg/resolve-test.ss               |   9 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 174 files changed, 6551 insertions(+), 748 deletions(-)
+ 174 files changed, 6552 insertions(+), 748 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
@@ -2039,10 +2039,10 @@ index c6cbdf6e4..7129cfb36 100644
  the terminal driver's configured EOF character (usually Ctrl-D in canonical
  mode) travels as an ordinary input byte. A network or local IO failure
 diff --git a/src/std/ensemble/client/shell.ss b/src/std/ensemble/client/shell.ss
-index 4f146796e..ea557fc97 100644
+index 4f146796e..658a25613 100644
 --- a/src/std/ensemble/client/shell.ss
 +++ b/src/std/ensemble/client/shell.ss
-@@ -2,10 +2,12 @@
+@@ -2,15 +2,18 @@
  ;;; © Gerbil contributors
  ;;; Interactive local terminal for a remote Exec PTY
  (import :std/error
@@ -2055,7 +2055,13 @@ index 4f146796e..ea557fc97 100644
          :std/os/file
          :std/os/fcntl
          :std/os/pty
-@@ -28,14 +30,74 @@
+         :std/sync/channel
+         :std/sync/threads
++        (only-in :std/time/timeout !NoTimeout)
+         :std/ensemble/svc/sys/exec/interface)
+ (export start-shell
+         attach-shell
+@@ -28,14 +31,74 @@
     (position :  ExecutionPosition))
    final: #t)
  
@@ -2134,7 +2140,7 @@ index 4f146796e..ea557fc97 100644
  
  (def (start-shell (exec    : Exec)
                    (program : :string := "/bin/sh")
-@@ -163,7 +225,7 @@
+@@ -163,7 +226,7 @@
  (def (interact (job    : Execution)
                 (io     : ExecutionIO)
                 (tty    : Writer)
@@ -2143,7 +2149,7 @@ index 4f146796e..ea557fc97 100644
                 (events : Channel)
                 (rows   : :fixnum)
                 (cols   : :fixnum))
-@@ -197,15 +259,18 @@
+@@ -197,15 +260,18 @@
             (raise failure.exception)))))))
  
  (def (shell-session (job      : Execution)
@@ -2165,7 +2171,7 @@ index 4f146796e..ea557fc97 100644
            (out (open-output-count-writer tty) : Writer)
            (start (io.start) : ExecutionPosition))
      (def events (make-channel))
-@@ -222,19 +287,19 @@
+@@ -222,19 +288,19 @@
          (set! workers (cons worker workers))))
      (unwind-protect
        (let (event
@@ -2189,7 +2195,7 @@ index 4f146796e..ea557fc97 100644
          (for-each thread-join!/error workers)))
      (ShellResult exit: exit
                   position: (ExecutionPosition stdout: (+ start.stdout (get-io-count out))))))
-@@ -248,6 +313,6 @@
+@@ -248,6 +314,6 @@
      (unless info.terminal
        (raise-contract-violation attach-shell "execution requires a terminal" info.id)))
    (: (call-with-shell-tty path
