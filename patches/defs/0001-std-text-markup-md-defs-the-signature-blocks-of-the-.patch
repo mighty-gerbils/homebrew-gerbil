@@ -1,0 +1,724 @@
+From 26aa21cde73d7dc2420e684072a1058937e90b07 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 17:03:13 -0700
+Subject: [PATCH] std/text/markup/md/defs: the signature blocks of the docs,
+ from doc/
+
+The reading of the ```scheme def blocks of a page, which doc/doc-index.ss
+and doc/make-doc.ss had, becomes :std/text/markup/md/defs: the kinds of the
+lines of a page (md-line-kinds, md-fence), the names that a block documents
+(md-signature-names), the blocks of a page with their names
+(md-signature-blocks), and the line of a module that defines a name
+(scheme-definition-line). Other site generators can link signatures to their
+sources the same way. doc-index.ss and make-doc.ss import it; the output of
+make doc-pages is unchanged.
+---
+ doc/doc-index.ss                    | 117 ++----------------
+ doc/make-doc.ss                     |  56 +--------
+ src/std/build-spec.ss               |   1 +
+ src/std/text/markup/md.md           |   3 +-
+ src/std/text/markup/md/defs-test.ss |  65 ++++++++++
+ src/std/text/markup/md/defs.md      | 149 +++++++++++++++++++++++
+ src/std/text/markup/md/defs.ss      | 180 ++++++++++++++++++++++++++++
+ 7 files changed, 410 insertions(+), 161 deletions(-)
+ create mode 100644 src/std/text/markup/md/defs-test.ss
+ create mode 100644 src/std/text/markup/md/defs.md
+ create mode 100644 src/std/text/markup/md/defs.ss
+
+diff --git a/doc/doc-index.ss b/doc/doc-index.ss
+index 223227cf9..59b311969 100644
+--- a/doc/doc-index.ss
++++ b/doc/doc-index.ss
+@@ -18,10 +18,9 @@
+         :std/encoding/json
+         :std/list/list
+         :std/string/misc
+-        :std/format)
+-(export main
+-        ;; for the source links of make-doc.ss
+-        classify scheme-info? def-info? heading-topic block-names definers)
++        :std/format
++        :std/text/markup/md/defs)
++(export main)
+ 
+ ;; Reference pages only, and not what doc/nav.ss leaves out of the site.
+ (def roots '("src/std" "src/gerbil" "src/gambit-doc" "src/tools" "src/lang"))
+@@ -43,61 +42,6 @@
+          ((string-suffix? ".md" name) (loop (cdr entries) (cons path files)))
+          (else (loop (cdr entries) files)))))))
+ 
+-;; The fence of a line, as (character count info), or #f.
+-(def (fence line)
+-  (let* ((text (string-trim line))
+-         (n (string-length text)))
+-    (and (fx>= n 3)
+-         (let (c (string-ref text 0))
+-           (and (memv c '(#\` #\~))
+-                (let loop ((i 0))
+-                  (if (and (fx< i n) (char=? (string-ref text i) c))
+-                    (loop (fx+ i 1))
+-                    (and (fx>= i 3) [c i (string-trim (substring text i n))]))))))))
+-
+-;; The level and the heading of a line, or #f.
+-(def (heading line)
+-  (let ((n (string-length line)))
+-    (let loop ((i 0))
+-      (cond
+-       ((and (fx< i n) (char=? (string-ref line i) #\#)) (loop (fx+ i 1)))
+-       ((and (fx>= i 1) (fx<= i 6) (fx< i n) (char=? (string-ref line i) #\space)) i)
+-       (else #f)))))
+-
+-;; Each line with its kind: (heading . level), (open . info), close, or text.
+-(def (classify lines)
+-  (let loop ((lines lines) (open #f) (result []))
+-    (if (null? lines)
+-      (reverse result)
+-      (let* ((line (car lines)) (f (fence line)))
+-        (cond
+-         (open
+-          (if (and f (char=? (car f) (car open)) (fx>= (cadr f) (cadr open)) (string-empty? (caddr f)))
+-            (loop (cdr lines) #f (cons 'close result))
+-            (loop (cdr lines) open (cons 'text result))))
+-         (f (loop (cdr lines) f (cons (cons 'open (caddr f)) result)))
+-         ((heading line) => (lambda (level) (loop (cdr lines) #f (cons (cons 'heading level) result))))
+-         (else (loop (cdr lines) #f (cons 'text result))))))))
+-
+-(def (info-words info) (filter (lambda (w) (not (string-empty? w))) (string-split info #\space)))
+-(def (scheme-info? info) (let (w (info-words info)) (and (pair? w) (string=? (car w) "scheme"))))
+-(def (def-info? info) (member "def" (info-words info)))
+-
+-;; The names that a signature block documents: of each line that starts with a form, its
+-;; head, or the name that a definition form defines; and lines that are a bare name. A
+-;; block of examples, whose lines start with >, has none.
+-(def definers '("def" "def*" "definline" "define" "defclass" "defstruct" "defrule" "defrules" "defsyntax" "defsyntax-case"
+-                "defmethod" "definterface" "interface" "deftemplate" "definstance" "deftype" "deferror-class"
+-                "defconst" "defalias" "defsyntax-call" "defparameter" "defvalues"
+-                "def-C" "def-C-lambda" "def-C-struct" "def-C-union"))
+-
+-;; The text after the type parameters, such as {K V}, if it starts with them.
+-(def (skip-parameters text)
+-  (let (end (and (string-prefix? "{" text) (string-index text #\})))
+-    (if end
+-      (string-trim (substring text (fx+ end 1) (string-length text)))
+-      text)))
+-
+ (def (token text start)
+   (let loop ((i start))
+     (if (and (fx< i (string-length text))
+@@ -105,47 +49,6 @@
+       (loop (fx+ i 1))
+       (substring text start i))))
+ 
+-(def (heading-topic line level)
+-  (token line (fx+ level 1)))
+-
+-(def (line-name line topic)
+-  (let (n (string-length line))
+-    (cond
+-     ((fx= n 0) #f)
+-     ((char=? (string-ref line 0) #\()
+-      (let (head (token line 1))
+-        ;; In a section about the defining macro itself, the next token
+-        ;; is a pattern variable, not a binding introduced by the library.
+-        (if (and (member head definers) (not (string=? head topic)))
+-          (let* ((rest (skip-parameters (string-trim (substring line (fx+ 1 (string-length head)) n))))
+-                 (rest (if (string-prefix? "(" rest) (substring rest 1 (string-length rest)) rest))
+-                 (name (token rest 0)))
+-            (and (not (string-empty? name)) name))
+-          (and (not (string-empty? head)) (not (member head '("import" "export"))) head))))
+-     ((and (not (memv (string-ref line 0) '(#\space #\tab #\; #\>)))
+-           (not (string-index line #\space)))
+-      line)
+-     (else #f))))
+-
+-(def (block-names text topic)
+-  (let (lines (string-split text #\newline))
+-    (if (string-prefix? ">" (string-trim text))
+-      []
+-      (let loop ((lines lines) (names []))
+-        (if (null? lines)
+-          (reverse names)
+-          (let (line (car lines))
+-            ;; A declaration can put the procedure head on the line after {T ...}.
+-            (if (and (string-prefix? "(def" line)
+-                     (string-suffix? "}" line)
+-                     (pair? (cdr lines))
+-                     (or (string-prefix? " " (cadr lines))
+-                         (string-prefix? "\t" (cadr lines))))
+-              (loop (cons (string-append line " " (string-trim (cadr lines))) (cddr lines)) names)
+-              (let (name (line-name line topic))
+-                (loop (cdr lines)
+-                      (if (and name (not (member name names))) (cons name names) names))))))))))
+-
+ ;; The lines without the blank ones at their start.
+ (def (drop-blank lines)
+   (if (and (pair? lines) (string-empty? (string-trim (car lines))))
+@@ -193,7 +96,7 @@
+ (def (page-entries file (use #f))
+   (let* ((lines (read-file-lines file))
+          (module (page-module file))
+-         (kinds (list->vector (classify lines)))
++         (kinds (list->vector (md-line-kinds lines)))
+          (lines (list->vector lines))
+          (n (vector-length lines)))
+     (def (kind i) (vector-ref kinds i))
+@@ -227,7 +130,7 @@
+       (let (rest (reverse (section-lines i)))
+         (and (string-prefix? "See [" (car rest))
+              (let (before (drop-blank (cdr rest)))
+-               (and (pair? before) (fence (car before)) #t)))))
++               (and (pair? before) (md-fence (car before)) #t)))))
+     (def (section-entry i name rank)
+       [module (string->symbol name) file (fx+ i 1) (string-join (section-lines i) "\n") rank])
+     (def (anchored anchor)
+@@ -259,15 +162,15 @@
+         => (lambda (level)
+              (let* ((bs (blocks i))
+                     (marked (filter (lambda (b)
+-                                      (or (def-info? (car b))
+-                                          (and runtime? (equal? (info-words (car b)) '("text")))))
++                                      (or (md-def-info? (car b))
++                                          (and runtime? (string=? (car b) "text"))))
+                                     bs))
+                     (signature (if (pair? marked)
+                                  marked
+-                                 (let (s (find (lambda (b) (scheme-info? (car b))) bs))
++                                 (let (s (find (lambda (b) (md-scheme-info? (car b))) bs))
+                                    (if s [s] []))))
+-                    (topic (heading-topic (vector-ref lines i) level))
+-                    (names (append-map (lambda (b) (block-names (cdr b) topic)) signature))
++                    (topic (md-heading-topic (vector-ref lines i) level))
++                    (names (append-map (lambda (b) (md-signature-names (cdr b) topic)) signature))
+                     (rank (cond ((null? marked) 2) ((refers? i) 1) (else 0))))
+                (loop (fx+ i 1)
+                      (append (reverse (map (cut section-entry i <> rank) names))
+diff --git a/doc/make-doc.ss b/doc/make-doc.ss
+index 19db1c6f6..0c7fdbc33 100644
+--- a/doc/make-doc.ss
++++ b/doc/make-doc.ss
+@@ -13,9 +13,8 @@
+ ;;;   index.json    the pages in order: id, navigation path, title, source and headings
+ ;;;   search.json   the text of each page, for searching
+ (import "highlight"
+-        (only-in "doc-index" classify scheme-info? def-info? heading-topic block-names definers)
+-        (only-in :std/text/rx compile-rx rx-match?)
+         :std/text/markup/md
++        :std/text/markup/md/defs
+         :std/text/markup/base/text
+         :std/encoding/json
+         :std/misc/ports
+@@ -257,55 +256,6 @@
+ 
+ ;;; Source links
+ 
+-;; The text of each ```scheme def block of a page, as the parser gives it, with the names
+-;; that it documents. The parser keeps only the language of a fence, so match by text.
+-(def (signature-blocks source)
+-  (let* ((lines (split-lines (read-file-string source)))
+-         (kinds (classify lines)))
+-    (let loop ((lines lines) (kinds kinds) (topic "") (block #f) (result []))
+-      (if (null? lines)
+-        result
+-        (let ((line (car lines)) (kind (car kinds)))
+-          (cond
+-           ((and (pair? kind) (eq? (car kind) 'heading))
+-            (loop (cdr lines) (cdr kinds) (heading-topic line (cdr kind)) #f result))
+-           ((and (pair? kind) (eq? (car kind) 'open))
+-            (loop (cdr lines) (cdr kinds) topic
+-                  (and (scheme-info? (cdr kind)) (def-info? (cdr kind)) [])
+-                  result))
+-           ((eq? kind 'close)
+-            (loop (cdr lines) (cdr kinds) topic #f
+-                  (if block
+-                    (let (text (apply string-append
+-                                 (map (cut string-append <> "\n") (reverse block))))
+-                      (cons (cons text (block-names text topic)) result))
+-                    result)))
+-           (block (loop (cdr lines) (cdr kinds) topic (cons line block) result))
+-           (else (loop (cdr lines) (cdr kinds) topic #f result))))))))
+-
+-;; text matched literally in an rx pattern: each ASCII punctuation character escaped
+-(def (rx-quote text)
+-  (call-with-output-string
+-    (lambda (port)
+-      (string-for-each
+-       (lambda (c)
+-         (when (and (char<? c #\x80) (not (char-alphabetic? c)) (not (char-numeric? c)))
+-           (write-char #\\ port))
+-         (write-char c port))
+-       text))))
+-
+-;; The line of the form that defines name in the lines of a module, or #f.
+-(def (definition-line lines name)
+-  (let (rx (compile-rx
+-            (string-append "^\\s*\\((?:" (string-join (map rx-quote definers) "|")
+-                           ")\\s+(?:\\{[^}]*\\}\\s*)?[(\\[]?" (rx-quote name)
+-                           "(?:[\\s)\\]]|$)")))
+-    (let loop ((lines lines) (n 1))
+-      (cond
+-       ((null? lines) #f)
+-       ((rx-match? rx (car lines)) n)
+-       (else (loop (cdr lines) (fx+ n 1)))))))
+-
+ ;; The HTML of the source links of each signature block of a page whose module sits
+ ;; beside it, src/std/format.md with src/std/format.ss, keyed by the text of the block.
+ (def (source-links source)
+@@ -316,7 +266,7 @@
+         (for-each
+           (lambda (block)
+             (let (found (filter-map (lambda (name)
+-                                      (let (n (definition-line lines name))
++                                      (let (n (scheme-definition-line lines name))
+                                         (and n (cons name n))))
+                                     (cdr block)))
+               (when (pair? found)
+@@ -336,7 +286,7 @@
+                         found
+                         (cons #t (map (lambda (_) #f) (cdr found))))
+                       (write-string "</p>\n" out)))))))
+-          (signature-blocks source))))
++          (md-signature-blocks (read-file-string source)))))
+     links))
+ 
+ ;;; Pages
+diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
+index 7ec0756b9..4d573d2cb 100644
+--- a/src/std/build-spec.ss
++++ b/src/std/build-spec.ss
+@@ -661,6 +661,7 @@
+     "text/markup/md/inline"
+     "text/markup/md/block"
+     "text/markup/md"
++    "text/markup/md/defs"
+     "text/markup/txi/ast"
+     "text/markup/txi/parse"
+     "text/markup/txi"
+diff --git a/src/std/text/markup/md.md b/src/std/text/markup/md.md
+index 78c8570c4..7f57fdf73 100644
+--- a/src/std/text/markup/md.md
++++ b/src/std/text/markup/md.md
+@@ -8,7 +8,8 @@ protocol](base.md) with Djot and Texinfo.
+ 
+ The Gerbil documentation site uses the `gerbil-docs` dialect. It builds
+ navigation from the headings and renders the page from the same document, so
+-links and headings agree on their identifiers.
++links and headings agree on their identifiers. Its reference pages document
++bindings in [signature blocks](md/defs.md).
+ 
+ ```scheme
+ (import :std/text/markup/md)
+diff --git a/src/std/text/markup/md/defs-test.ss b/src/std/text/markup/md/defs-test.ss
+new file mode 100644
+index 000000000..161aa476e
+--- /dev/null
++++ b/src/std/text/markup/md/defs-test.ss
+@@ -0,0 +1,65 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++(import :std/test
++        ./defs)
++(export defs-test)
++
++(def page #<<END
++# The format module
++
++## format
++
++```scheme def
++(def (format (fmt : :string) . args)
++  => :string)
++printf
++```
++
++```scheme
++> (format "%a" 1)
++"1"
++```
++
++### defrule
++
++````scheme def
++(defrule (name pattern) body)
++````
++
++~~~ js
++(def (not-scheme))
++~~~
++END
++)
++
++(def defs-test
++  (test-suite "signature blocks"
++    (test-case "lines and fences"
++      (check (md-fence "```scheme def") => [#\` 3 "scheme def"])
++      (check (md-fence "  ~~~~ js ") => [#\~ 4 "js"])
++      (check (md-fence "``") => #f)
++      (check (md-line-kinds ["# T" "````md" "```" "````" "####### no" "text"])
++             => '((heading . 1) (open . "md") text close text text))
++      (check (md-scheme-info? "scheme def") => #t)
++      (check (md-scheme-info? "gerbil") => #f)
++      (check (md-def-info? "scheme  def") => #t)
++      (check (md-def-info? "scheme") => #f)
++      (check (md-heading-topic "### point-x (accessor)" 3) => "point-x"))
++    (test-case "the names of a block"
++      (check (md-signature-names "(def {T} (f (x : T)))\n(defstruct point (x y))\nbare-name\n" "f")
++             => ["f" "point" "bare-name"])
++      (check (md-signature-names "(def {T}\n  (id (x : T)) => T)\n" "id") => ["id"])
++      (check (md-signature-names "(defrule (name pattern) body)\n" "defrule") => ["defrule"])
++      (check (md-signature-names "(import :std/format)\n(f x)\n(f y)\n" "f") => ["f"])
++      (check (md-signature-names "> (f 1)\n2\n" "f") => []))
++    (test-case "the blocks of a page"
++      (check (md-signature-blocks page)
++             => [["(defrule (name pattern) body)\n" "defrule"]
++                 ["(def (format (fmt : :string) . args)\n  => :string)\nprintf\n" "format" "printf"]]))
++    (test-case "definitions in a module"
++      (let (lines ["(import :std/format)" "(def (format-x) 1)" "(defrules format ()"
++                   "(def {T} (f (x : T)) x)" "  (def g 2)"])
++        (check (scheme-definition-line lines "format") => 3)
++        (check (scheme-definition-line lines "f") => 4)
++        (check (scheme-definition-line lines "g") => 5)
++        (check (scheme-definition-line lines "h") => #f)))))
+diff --git a/src/std/text/markup/md/defs.md b/src/std/text/markup/md/defs.md
+new file mode 100644
+index 000000000..e05ca7e15
+--- /dev/null
++++ b/src/std/text/markup/md/defs.md
+@@ -0,0 +1,149 @@
++# Signature blocks
++
++Find the signatures that a Markdown page documents, as the reference pages of
++Gerbil write them, and the lines of a module that define those names. A block
++whose fence says `scheme` and `def`, ```` ```scheme def ````, has the signatures
++of the section that it is in.
++
++The names that a block documents are the heads of its forms: the name that a
++definition form such as `def`, `defstruct` or `defrule` defines, the head of
++any other form, and a line that is only a name. A Markdown parser keeps only
++the language of a fence, so these read the lines of the page.
++
++The Gerbil documentation site links each signature block to its definitions
++with these, and the index of `@doc` (`:std/interactive`) finds the sections
++that document a name.
++
++```scheme
++(import :std/text/markup/md/defs)
++```
++
++## Exports
++
++| Binding | Description |
++| --- | --- |
++| [`md-def-info?`](#md-def-info) | Whether the info of a fence is that of a signature block. |
++| [`md-fence`](#md-fence) | The fence of a line. |
++| [`md-heading-topic`](#md-heading-topic) | The first word of a heading. |
++| [`md-line-kinds`](#md-line-kinds) | Each line of a page as a heading, a fence or text. |
++| [`md-scheme-info?`](#md-scheme-info) | Whether the info of a fence is that of a block of Scheme. |
++| [`md-signature-blocks`](#md-signature-blocks) | The signature blocks of a page and their names. |
++| [`md-signature-names`](#md-signature-names) | The names that a signature block documents. |
++| [`scheme-definition-line`](#scheme-definition-line) | The line of a module that defines a name. |
++
++See also [Markdown](../md.md).
++
++## Reference
++
++### Procedures
++
++#### md-def-info?
++
++```scheme def
++(def (md-def-info? (info : :string))
++  => :boolean)
++```
++
++Whether `info`, the info of a fence, is that of a signature block: one of its
++words is `def`.
++
++#### md-fence
++
++```scheme def
++(def (md-fence (line : :string))
++  => (Maybe :list))
++```
++
++The fence of `line`, as the list of its character (`` ` `` or `~`), the number
++of them, and its info without the spaces around it; `#f` when it is not a fence.
++
++#### md-heading-topic
++
++```scheme def
++(def (md-heading-topic (line   : :string)
++                       (level  : :fixnum))
++  => :string)
++```
++
++The topic of `line`, a heading of `level`: its first word, up to a space or a
++parenthesis. A section about a binding has its name there.
++
++#### md-line-kinds
++
++```scheme def
++(def (md-line-kinds (lines : List))
++  => List)
++```
++
++The kind of each of `lines`: `(heading . level)`, `(open . info)` for the fence
++that opens a block, `close` for the one that closes it, or `text`, which the
++lines in a block are too.
++
++#### md-scheme-info?
++
++```scheme def
++(def (md-scheme-info? (info : :string))
++  => :boolean)
++```
++
++Whether `info`, the info of a fence, is that of a block of Scheme: its first
++word is `scheme`.
++
++#### md-signature-blocks
++
++```scheme def
++(def (md-signature-blocks (page : :string))
++  => List)
++```
++
++The signature blocks of `page`, the Markdown text of a page, from the last to
++the first, each as `(text . names)`: the text of the block, each line ending
++with a newline, as a Markdown parser gives the text of a code block, and the
++names that it documents (`md-signature-names`), with the topic of the heading
++above it.
++
++::: tip Examples:
++```scheme
++> (md-signature-blocks "## format\n\n```scheme def\n(def (format fmt . args))\nprintf\n```\n")
++(("(def (format fmt . args))\nprintf\n" "format" "printf"))
++```
++:::
++
++#### md-signature-names
++
++```scheme def
++(def (md-signature-names (text  : :string)
++                         (topic : :string))
++  => List)
++```
++
++The names that the signature block `text` documents, in their order and each
++once: of each line that starts with a form, its head, or the name that a
++definition form defines; and the lines that are a bare name. A form whose head
++is `topic`, the topic of the heading of the section, is the definer itself, so
++its head is the name. A block of examples, whose text starts with `>`, has none.
++
++::: tip Examples:
++```scheme
++> (md-signature-names "(def {T} (f (x : T)))\n(defstruct point (x y))\nbare-name\n" "f")
++("f" "point" "bare-name")
++```
++:::
++
++#### scheme-definition-line
++
++```scheme def
++(def (scheme-definition-line (lines : List)
++                             (name  : :string))
++  => (Maybe :fixnum))
++```
++
++The number, from 1, of the first of `lines`, the lines of the source of a
++module, where a definition form defines `name`, or `#f`.
++
++::: tip Examples:
++```scheme
++> (scheme-definition-line ["(import :std/format)" "" "(def (greet name)" "  name)"] "greet")
++3
++```
++:::
+diff --git a/src/std/text/markup/md/defs.ss b/src/std/text/markup/md/defs.ss
+new file mode 100644
+index 000000000..fb34cf465
+--- /dev/null
++++ b/src/std/text/markup/md/defs.ss
+@@ -0,0 +1,180 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; The signature blocks of Markdown pages that document Scheme, as the Gerbil docs write
++;;; them: a block whose fence says scheme and def (```scheme def) has the signatures of
++;;; its section, and the names that it documents are the heads of its forms. This reads
++;;; the lines of the page, as the parser keeps only the language of a fence.
++(import (only-in :std/text/rx compile-rx rx-match?)
++        (only-in :std/string/misc string-trim))
++(export md-line-kinds
++        md-fence
++        md-scheme-info?
++        md-def-info?
++        md-heading-topic
++        md-signature-names
++        md-signature-blocks
++        scheme-definition-line)
++
++;;; The fence of a line, as (character count info), or #f.
++(def (md-fence (line : :string)) => (Maybe :list)
++  (let* ((text (string-trim line))
++         (n (string-length text)))
++    (and (fx>= n 3)
++         (let (c (string-ref text 0))
++           (and (memv c '(#\` #\~))
++                (let loop ((i 0 : :fixnum)) => (Maybe :list)
++                  (if (and (fx< i n) (char=? (string-ref text i) c))
++                    (loop (fx+ i 1))
++                    (and (fx>= i 3) [c i (string-trim (substring text i n))]))))))))
++
++;;; The level of the heading of a line, or #f.
++(def (heading-level (line : :string)) => (Maybe :fixnum)
++  (let ((n (string-length line)))
++    (let loop ((i 0 : :fixnum)) => (Maybe :fixnum)
++      (cond
++       ((and (fx< i n) (char=? (string-ref line i) #\#)) (loop (fx+ i 1)))
++       ((and (fx>= i 1) (fx<= i 6) (fx< i n) (char=? (string-ref line i) #\space)) i)
++       (else #f)))))
++
++;;; Each line with its kind: (heading . level), (open . info), close, or text.
++(def (md-line-kinds (lines : List)) => List
++  (let loop ((lines lines) (open #f) (result []))
++    (if (null? lines)
++      (reverse result)
++      (let* ((line (car lines)) (f (md-fence line)))
++        (cond
++         (open
++          (if (and f (char=? (car f) (car open)) (fx>= (cadr f) (cadr open)) (string-empty? (caddr f)))
++            (loop (cdr lines) #f (cons 'close result))
++            (loop (cdr lines) open (cons 'text result))))
++         (f (loop (cdr lines) f (cons (cons 'open (caddr f)) result)))
++         ((heading-level line) => (lambda (level) (loop (cdr lines) #f (cons (cons 'heading level) result))))
++         (else (loop (cdr lines) #f (cons 'text result))))))))
++
++(def (info-words (info : :string)) => List
++  (filter (lambda (w) (not (string-empty? w))) (string-split info #\space)))
++
++;;; The info of a fence is that of a block of Scheme: its first word is scheme.
++(def (md-scheme-info? (info : :string)) => :boolean
++  (let (w (info-words info)) (and (pair? w) (string=? (car w) "scheme"))))
++
++;;; The info of a fence is that of a signature block: one of its words is def.
++(def (md-def-info? (info : :string)) => :boolean
++  (and (member "def" (info-words info)) #t))
++
++;;; The forms whose second token is the name that they define.
++(def definers '("def" "def*" "definline" "define" "defclass" "defstruct" "defrule" "defrules" "defsyntax" "defsyntax-case"
++                "defmethod" "definterface" "interface" "deftemplate" "definstance" "deftype" "deferror-class"
++                "defconst" "defalias" "defsyntax-call" "defparameter" "defvalues"
++                "def-C" "def-C-lambda" "def-C-struct" "def-C-union"))
++
++;;; The text after the type parameters, such as {K V}, if it starts with them.
++(def (skip-parameters (text : :string)) => :string
++  (let (end (and (string-prefix? "{" text) (string-index text #\})))
++    (if end
++      (string-trim (substring text (fx+ end 1) (string-length text)))
++      text)))
++
++(def (token (text : :string) (start : :fixnum)) => :string
++  (let loop ((i start : :fixnum)) => :string
++    (if (and (fx< i (string-length text))
++             (not (memv (string-ref text i) '(#\space #\tab #\( #\) #\[ #\]))))
++      (loop (fx+ i 1))
++      (substring text start i))))
++
++;;; The topic of a heading line of a level: its first word, such as the name it documents.
++(def (md-heading-topic (line : :string) (level : :fixnum)) => :string
++  (token line (fx+ level 1)))
++
++(def (line-name (line : :string) (topic : :string)) => (Maybe :string)
++  (let (n (string-length line))
++    (cond
++     ((fx= n 0) #f)
++     ((char=? (string-ref line 0) #\()
++      (let (head (token line 1))
++        ;; In a section about the defining macro itself, the next token
++        ;; is a pattern variable, not a binding introduced by the library.
++        (if (and (member head definers) (not (string=? head topic)))
++          (let* ((rest (skip-parameters (string-trim (substring line (fx+ 1 (string-length head)) n))))
++                 (rest (if (string-prefix? "(" rest) (substring rest 1 (string-length rest)) rest))
++                 (name (token rest 0)))
++            (and (not (string-empty? name)) name))
++          (and (not (string-empty? head)) (not (member head '("import" "export"))) head))))
++     ((and (not (memv (string-ref line 0) '(#\space #\tab #\; #\>)))
++           (not (string-index line #\space)))
++      line)
++     (else #f))))
++
++;;; The names that a signature block documents, under a heading whose topic is topic: of
++;;; each line that starts with a form, its head, or the name that a definition form
++;;; defines; and lines that are a bare name. A block of examples, whose lines start with
++;;; >, has none.
++(def (md-signature-names (text : :string) (topic : :string)) => List
++  (let (lines (string-split text #\newline))
++    (if (string-prefix? ">" (string-trim text))
++      []
++      (let loop ((lines lines) (names []))
++        (if (null? lines)
++          (reverse names)
++          (let (line (car lines))
++            ;; A declaration can put the procedure head on the line after {T ...}.
++            (if (and (string-prefix? "(def" line)
++                     (string-suffix? "}" line)
++                     (pair? (cdr lines))
++                     (or (string-prefix? " " (cadr lines))
++                         (string-prefix? "\t" (cadr lines))))
++              (loop (cons (string-append line " " (string-trim (cadr lines))) (cddr lines)) names)
++              (let (name (line-name line topic))
++                (loop (cdr lines)
++                      (if (and name (not (member name names))) (cons name names) names))))))))))
++
++;;; The signature blocks of the Markdown text of a page, as (text . names): the text of
++;;; each block, a line ending with a newline, as a parser gives it, and the names that it
++;;; documents. Those of the last block come first.
++(def (md-signature-blocks (page : :string)) => List
++  (let* ((lines (string-split page #\newline))
++         (kinds (md-line-kinds lines)))
++    (let loop ((lines lines) (kinds kinds) (topic "") (block #f) (result []))
++      (if (null? lines)
++        result
++        (let ((line (car lines)) (kind (car kinds)))
++          (cond
++           ((and (pair? kind) (eq? (car kind) 'heading))
++            (loop (cdr lines) (cdr kinds) (md-heading-topic line (cdr kind)) #f result))
++           ((and (pair? kind) (eq? (car kind) 'open))
++            (loop (cdr lines) (cdr kinds) topic
++                  (and (md-scheme-info? (cdr kind)) (md-def-info? (cdr kind)) [])
++                  result))
++           ((eq? kind 'close)
++            (loop (cdr lines) (cdr kinds) topic #f
++                  (if block
++                    (let (text (apply string-append
++                                 (map (cut string-append <> "\n") (reverse block))))
++                      (cons (cons text (md-signature-names text topic)) result))
++                    result)))
++           (block (loop (cdr lines) (cdr kinds) topic (cons line block) result))
++           (else (loop (cdr lines) (cdr kinds) topic #f result))))))))
++
++;;; text matched literally in an rx pattern: each ASCII punctuation character escaped
++(def (rx-quote (text : :string)) => :string
++  (call-with-output-string
++    (lambda (port)
++      (string-for-each
++       (lambda (c)
++         (when (and (char<? c #\x80) (not (char-alphabetic? c)) (not (char-numeric? c)))
++           (write-char #\\ port))
++         (write-char c port))
++       text))))
++
++;;; The number of the line, from 1, of the form that defines name in the lines of the
++;;; source of a module, or #f.
++(def (scheme-definition-line (lines : List) (name : :string)) => (Maybe :fixnum)
++  (let (rx (compile-rx
++            (string-append "^\\s*\\((?:" (string-join (map rx-quote definers) "|")
++                           ")\\s+(?:\\{[^}]*\\}\\s*)?[(\\[]?" (rx-quote name)
++                           "(?:[\\s)\\]]|$)")))
++    (let loop ((lines lines) (n 1 : :fixnum)) => (Maybe :fixnum)
++      (cond
++       ((null? lines) #f)
++       ((rx-match? rx (car lines)) n)
++       (else (loop (cdr lines) (fx+ n 1)))))))
+-- 
+2.56.1
+

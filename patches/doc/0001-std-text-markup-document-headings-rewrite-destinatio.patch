@@ -1,0 +1,380 @@
+From db4939f2ee3fff84aff4d5af4eb55e974c4d4688 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 17:06:40 -0700
+Subject: [PATCH] std/text/markup: document-headings, rewrite-destinations!,
+ md-front-matter-ref
+
+Three generic pieces of doc/make-doc.ss move to the markup library, for
+other site generators to use too:
+- document-headings (base/document): the headings of a document as
+  (level id text), with the id of the section a heading is in.
+- rewrite-destinations! (base/document): replace the destination of each
+  link, image and reference definition with what a procedure gives for it.
+  make-doc.ss rewrote those of links and references; no page has an image.
+- md-front-matter-ref (md): a value of the front matter, such as the title.
+
+make-doc.ss uses them; the output of make doc-pages is unchanged.
+---
+ doc/make-doc.ss                      | 68 ++--------------------------
+ src/std/text/markup/base/document.md | 50 ++++++++++++++++++++
+ src/std/text/markup/base/document.ss | 52 ++++++++++++++++++++-
+ src/std/text/markup/md-test.ss       | 13 ++++++
+ src/std/text/markup/md.md            | 21 +++++++++
+ src/std/text/markup/md.ss            | 23 +++++++++-
+ 6 files changed, 160 insertions(+), 67 deletions(-)
+
+diff --git a/doc/make-doc.ss b/doc/make-doc.ss
+index 19db1c6f6..a1f033297 100644
+--- a/doc/make-doc.ss
++++ b/doc/make-doc.ss
+@@ -17,6 +17,7 @@
+         (only-in :std/text/rx compile-rx rx-match?)
+         :std/text/markup/md
+         :std/text/markup/base/text
++        :std/text/markup/base/document
+         :std/encoding/json
+         :std/misc/ports
+ 
+@@ -214,17 +215,7 @@
+                 ((and base (prefix? "src/" base) (file-exists? base))
+                  (string-append source-url base anchor))
+                 (else destination))))))))
+-  (def (visit node)
+-    (cond
+-     ((markup-link? node)
+-      (markup-link-destination-set! node (rewrite (markup-link-destination node))))
+-     ((markup-reference? node)
+-      (markup-reference-destination-set! node (rewrite (markup-reference-destination node)))))
+-    (when (markup-container? node)
+-      (for-each visit (markup-container-children node))))
+-  (visit document)
+-  (for-each (lambda (entry) (visit (cdr entry))) (markup-document-references document))
+-  (for-each (lambda (entry) (visit (cdr entry))) (markup-document-footnotes document)))
++  (rewrite-destinations! document rewrite))
+ 
+ (def (split-anchor destination)
+   (let (hash (string-index destination #\#))
+@@ -341,45 +332,6 @@
+ 
+ ;;; Pages
+ 
+-(def (attribute-value attributes name)
+-  (let loop ((attributes attributes))
+-    (cond
+-     ((null? attributes) #f)
+-     ((string=? (markup-attribute-name (car attributes)) name)
+-      (markup-attribute-value (car attributes)))
+-     (else (loop (cdr attributes))))))
+-
+-(def (node-id node)
+-  (or (attribute-value (markup-node-attributes node) "id")
+-      (attribute-value (markup-node-auto-attributes node) "id")))
+-
+-;; The headings of a document in order, as (level id text). A heading in a section
+-;; has the id of the section.
+-(def (document-headings document)
+-  (let (headings [])
+-    (let visit ((node document) (section-id #f))
+-      (if (markup-heading? node)
+-        (set! headings
+-          (cons [(markup-heading-level node)
+-                 (or (node-id node) section-id)
+-                 (inline-string-content (markup-container-children node))]
+-                headings))
+-        (when (markup-container? node)
+-          (let (id (and (markup-section? node) (node-id node)))
+-            (for-each (lambda (child) (visit child id))
+-                      (markup-container-children node))))))
+-    (reverse headings)))
+-
+-(def (front-matter-title document)
+-  (let (yaml (md-document-front-matter document))
+-    (and yaml
+-         (let loop ((lines (split-lines yaml)))
+-           (cond
+-            ((null? lines) #f)
+-            ((prefix? "title:" (car lines))
+-             (unquote-yaml (string-trim (drop-prefix "title:" (car lines)))))
+-            (else (loop (cdr lines))))))))
+-
+ (def (split-lines string)
+   (let loop ((chars (string->list string)) (line []) (lines []))
+     (cond
+@@ -387,22 +339,8 @@
+      ((char=? (car chars) #\newline) (loop (cdr chars) [] (cons (list->string (reverse line)) lines)))
+      (else (loop (cdr chars) (cons (car chars) line) lines)))))
+ 
+-(def (string-trim string)
+-  (let* ((n (string-length string))
+-         (start (let loop ((i 0)) (if (and (< i n) (char-whitespace? (string-ref string i))) (loop (+ i 1)) i)))
+-         (end (let loop ((i n)) (if (and (> i start) (char-whitespace? (string-ref string (- i 1)))) (loop (- i 1)) i))))
+-    (substring string start end)))
+-
+-(def (unquote-yaml string)
+-  (let (n (string-length string))
+-    (if (and (>= n 2)
+-             (memv (string-ref string 0) '(#\" #\'))
+-             (char=? (string-ref string 0) (string-ref string (- n 1))))
+-      (substring string 1 (- n 1))
+-      string)))
+-
+ (def (page-title id document headings)
+-  (or (front-matter-title document)
++  (or (md-front-matter-ref document "title")
+       (let (first (find (lambda (heading) (= (car heading) 1)) headings))
+         (and first (caddr first)))
+       (and (pair? headings) (caddr (car headings)))
+diff --git a/src/std/text/markup/base/document.md b/src/std/text/markup/base/document.md
+index 9d9ed3725..88b650717 100644
+--- a/src/std/text/markup/base/document.md
++++ b/src/std/text/markup/base/document.md
+@@ -18,7 +18,9 @@ regardless of their order in the source.
+ | --- | --- |
+ | [`check-document-nesting!`](#check-document-nesting) | Raise `MarkupResourceError` if the combined nesting exceeds the limit. |
+ | [`collect-definitions!`](#collect-definitions) | Collect reference and footnote definitions and remove them from visible content. |
++| [`document-headings`](#document-headings) | List the headings of a document with their levels, IDs and text. |
+ | [`finalize-headings!`](#finalize-headings) | Assign missing heading IDs and register implicit references. |
++| [`rewrite-destinations!`](#rewrite-destinations) | Replace the destination of each link, image and reference definition. |
+ | [`sectionize!`](#sectionize) | Group top-level headings and their following blocks into nested sections. |
+ 
+ See also [Markup: the base](../base.md).
+@@ -48,6 +50,31 @@ Check the combined nesting of block and inline containers and raise
+ Move reference and footnote definitions out of visible content into the document's
+ ordered lookup lists, including definitions nested in other blocks.
+ 
++#### document-headings
++
++```scheme def
++(def (document-headings (document : markup-document))
++  => List)
++```
++
++The headings of `document` in order, each as a list of its level, its ID and its
++text. A heading that `sectionize!` put in a section has the ID of the section, and
++a heading without an ID has `#f`. A site can make the table of contents of a page
++with these, and its title from the first.
++
++::: tip Examples:
++```scheme
++> (import :std/text/markup/md)
++> (document-headings (string->md "# Intro
++
++Text.
++
++## Use {#use}
++"))
++((1 "intro" "Intro") (2 "use" "Use"))
++```
++:::
++
+ #### finalize-headings!
+ 
+ ```scheme def
+@@ -60,6 +87,29 @@ ordered lookup lists, including definitions nested in other blocks.
+ Assign unique identifiers to headings that lack them and add implicit references
+ from heading text to those identifiers.
+ 
++#### rewrite-destinations!
++
++```scheme def
++(def (rewrite-destinations! (document : markup-document)
++                            (rewrite  : :procedure))
++  => :void)
++```
++
++Replace the destination of each link and image of `document` that has one, and of
++each of its reference definitions, with `(rewrite destination)`, a string. This
++includes those in footnotes, but not the implicit references to headings. A site
++can turn the links between its Markdown sources into links between its pages.
++
++::: tip Examples:
++```scheme
++> (import :std/text/markup/md)
++> (def doc (string->md "See [b](b.md) and [c].\n\n[c]: c.md\n"))
++> (rewrite-destinations! doc (lambda (url) (string-append (substring url 0 (- (string-length url) 3)) ".html")))
++> (md->html doc)
++"<p>See <a href=\"b.html\">b</a> and <a href=\"c.html\">c</a>.</p>\n"
++```
++:::
++
+ #### sectionize!
+ 
+ ```scheme def
+diff --git a/src/std/text/markup/base/document.ss b/src/std/text/markup/base/document.ss
+index e01239fa3..a3c0aff16 100644
+--- a/src/std/text/markup/base/document.ss
++++ b/src/std/text/markup/base/document.ss
+@@ -7,7 +7,9 @@
+ (export check-document-nesting!
+         collect-definitions!
+         finalize-headings!
+-        sectionize!)
++        sectionize!
++        document-headings
++        rewrite-destinations!)
+ 
+ ;;; Check combined block/inline nesting before recursive document finalization.
+ ;;; Text and other atomic nodes do not introduce another open container.
+@@ -191,3 +193,51 @@
+         (close!)
+         (close-sections)))
+     (set! document.children (reverse result))))
++
++;;; The id of a node: its own, or the one that a pass gave it.
++(def (node-id (node : markup-node)) => (Maybe :string)
++  (or (node-identifier node)
++      (let loop ((attributes node.auto-attributes)) => (Maybe :string)
++        (and (pair? attributes)
++             (let (attribute (:- (car attributes) markup-attribute))
++               (if (string=? (markup-attribute-name attribute) "id")
++                 (markup-attribute-value attribute) (loop (cdr attributes))))))))
++
++;;; The headings of a document in order, as (level id text): a heading in a section has
++;;; the id of the section, and id is #f for a heading without one.
++(def (document-headings (document : markup-document)) => List
++  (let (headings [])
++    (let visit ((node document) (section-id #f)) => :void
++      (if (markup-heading? node)
++        (using (node :- markup-heading)
++          (set! headings
++            (cons [node.level (or (node-id node) section-id) (inline-string-content node.children)]
++                  headings)))
++        (when (markup-container? node)
++          (let (id (and (markup-section? node) (node-id node)))
++            (for-each (lambda ((child : markup-node)) => :void (visit child id))
++                      (markup-container-children node))))))
++    (reverse headings)))
++
++;;; Replaces the destination of each link, image and reference definition of a document
++;;; that has one with what rewrite gives for it, a string. A site can make the links
++;;; between its source files links between its pages with this.
++(def (rewrite-destinations! (document : markup-document)
++                            (rewrite  : :procedure))
++  => :void
++  (def (visit (node : markup-node)) => :void
++    (cond
++     ((markup-link? node)
++      (using (node :- markup-link)
++        (when node.destination (set! node.destination (rewrite node.destination)))))
++     ((markup-image? node)
++      (using (node :- markup-image)
++        (when node.destination (set! node.destination (rewrite node.destination)))))
++     ((markup-reference? node)
++      (using (node :- markup-reference)
++        (set! node.destination (rewrite node.destination)))))
++    (when (markup-container? node)
++      (using (node :- markup-container) (for-each visit node.children))))
++  (visit document)
++  (for-each (lambda ((entry : :pair)) => :void (visit (cdr entry))) document.references)
++  (for-each (lambda ((entry : :pair)) => :void (visit (cdr entry))) document.footnotes))
+diff --git a/src/std/text/markup/md-test.ss b/src/std/text/markup/md-test.ss
+index 9e0d5b30c..aa6295af2 100644
+--- a/src/std/text/markup/md-test.ss
++++ b/src/std/text/markup/md-test.ss
+@@ -4,6 +4,7 @@
+         (only-in :std/string/misc string-concatenate)
+         (only-in ./base/ast markup-document? markup-paragraph?)
+         (only-in ./djot djot-document?)
++        (only-in ./base/document document-headings rewrite-destinations!)
+         ./md)
+ (export md-test)
+ 
+@@ -148,6 +149,18 @@
+              => 200039)
+       (check (string-length (html (apply string-append (make-list 5000 "(http://")) dialect: gfm))
+              => 40008))
++    (test-case "front matter, headings and destinations"
++      (let (doc (string->md "---\ntitle: 'A page'\nnote:  plain \n---\n# Intro\n\nSee [b](b.md), ![i](i.png) and [c].\n\n### Use {#use}\n\nText.[^n]\n\n[c]: c.md\n[^n]: [d](d.md)\n"))
++        (check (md-front-matter-ref doc "title") => "A page")
++        (check (md-front-matter-ref doc "note") => "plain")
++        (check (md-front-matter-ref doc "author") => #f)
++        (check (md-front-matter-ref (string->md "# T\n") "title") => #f)
++        (check (document-headings doc) => '((1 "intro" "Intro") (3 "use" "Use")))
++        (check (document-headings (string->md "# A\n\n## B\n" dialect: commonmark))
++               => '((1 #f "A") (2 #f "B")))
++        (rewrite-destinations! doc (cut string-append "/" <>))
++        (check (md->html doc)
++               => "<section id=\"intro\">\n<h1>Intro</h1>\n<p>See <a href=\"/b.md\">b</a>, <img alt=\"i\" src=\"/i.png\"> and <a href=\"/c.md\">c</a>.</p>\n<section id=\"use\">\n<h3>Use</h3>\n<p>Text.<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n</section>\n</section>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"/d.md\">d</a><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n")))
+     (test-case "extensions"
+       (check (html "see https://cons.io. and www.cons.io" dialect: gfm)
+              => "<p>see <a href=\"https://cons.io\">https://cons.io</a>. and <a href=\"http://www.cons.io\">www.cons.io</a></p>\n")
+diff --git a/src/std/text/markup/md.md b/src/std/text/markup/md.md
+index 78c8570c4..b53c3b525 100644
+--- a/src/std/text/markup/md.md
++++ b/src/std/text/markup/md.md
+@@ -31,6 +31,7 @@ links and headings agree on their identifiers.
+ | [`commonmark`, `gerbil-docs`, `gfm`, `markdown-extra`, `obsidian`, `pandoc`, `vuepress`](base.md#markdown-and-its-dialects) | Choose a preset. |
+ | [`md->html`](#md-html) | Render a document to a string. |
+ | [`md->html-fragment`](#md-html-fragment) | Return the HTML fragment as a list. |
++| [`md-front-matter-ref`](#md-front-matter-ref) | Look up a key in the front matter of a document. |
+ | [`new-md-dialect`](#new-md-dialect) | Derive a dialect from a preset. |
+ | [`read-md`](#read-md) | Read and parse UTF-8 input. |
+ | [`string->md`](#string-md) | Parse Markdown text. |
+@@ -103,6 +104,26 @@ list the concrete classes and re-export the common node API.
+ `md->html-fragment` returns the fragment produced
+ by the [markup renderer](base.md#the-renderer) before serialization.
+ 
++#### md-front-matter-ref
++
++```scheme def
++(def (md-front-matter-ref (document : md-document)
++                          (key      : :string))
++  => (Maybe :string))
++```
++
++The value of `key` in the front matter of `document`, from the first line that
++starts with `key` and a colon: the rest of the line, without the spaces around
++it, and without the quotes around it if it is quoted; or `#f` when there is no
++such line. It reads one line, not YAML: a value on more lines is not read.
++
++::: tip Examples:
++```scheme
++> (md-front-matter-ref (string->md "---\ntitle: \"A page\"\n---\n# Intro\n") "title")
++"A page"
++```
++:::
++
+ #### new-md-dialect
+ 
+ ```scheme def
+diff --git a/src/std/text/markup/md.ss b/src/std/text/markup/md.ss
+index 105b4b566..2fe2132e6 100644
+--- a/src/std/text/markup/md.ss
++++ b/src/std/text/markup/md.ss
+@@ -15,7 +15,8 @@
+         string->md
+         read-md
+         md->html
+-        md->html-fragment)
++        md->html-fragment
++        md-front-matter-ref)
+ 
+ ;;; The id of a heading as GitHub makes them, so that links such as [try](#try) work:
+ ;;; in lower case, without punctuation but - and _, and with each space a -.
+@@ -83,3 +84,23 @@
+ 
+ (def (md->html-fragment (document : md-document)) => List
+   (markup->html-fragment document))
++
++;;; The value of key in the front matter of a document, from the first of its lines that
++;;; starts with key and a colon: the rest of the line, without the spaces around it and
++;;; the quotes around that; or #f. It reads only such lines, not the rest of YAML.
++(def (md-front-matter-ref (document : md-document) (key : :string)) => (Maybe :string)
++  (let ((yaml document.front-matter) (prefix (string-append key ":")))
++    (and yaml
++         (let loop ((lines (string-split yaml #\newline))) => (Maybe :string)
++           (cond
++            ((null? lines) #f)
++            ((string-prefix? prefix (car lines))
++             (let* ((line (:- (car lines) :string))
++                    (value (string-trim-spaces (substring line (string-length prefix) (string-length line))))
++                    (n (string-length value)))
++               (if (and (fx>= n 2)
++                        (memv (string-ref value 0) '(#\" #\'))
++                        (char=? (string-ref value 0) (string-ref value (fx- n 1))))
++                 (substring value 1 (fx- n 1))
++                 value)))
++            (else (loop (cdr lines))))))))
+-- 
+2.56.1
+

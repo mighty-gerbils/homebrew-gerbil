@@ -1,0 +1,99 @@
+# Build v0.19.1-staging of https://git.cons.io/mighty-gerbils/gerbil with each of the
+# std markup PRs (patches/<variant>), run the markup tests, check the new reference
+# pages, and check that make doc-pages writes the same site as staging's generator
+# (doc/make-doc.ss, doc/highlight.ss, doc/doc-index.ss) does on the same tree.
+name: check
+on:
+  push:
+    branches: ["check/std-markup-doc"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: 8128a0c99a0a2b615f699c24c06debb2556ef7ba
+  GERBIL_BUILD_CORES: 3
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [highlight, defs, doc]
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:26.04
+      options: --init
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates file gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev python3
+      - name: Source
+        run: |
+          top=$PWD
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$HOME/gerbil"
+          cd "$HOME/gerbil"
+          git checkout -q "$COMMIT"
+          git -c user.name=check -c user.email=check@localhost am -q "$top"/patches/${{ matrix.variant }}/*.patch
+          git log --oneline -3
+          git show --stat HEAD
+          mkdir -p "$top/logs"
+      - name: Build
+        run: |
+          cd "$HOME/gerbil"
+          ./configure --prefix="$HOME/prefix" --enable-march= 2>&1 | tee "$GITHUB_WORKSPACE/logs/configure.log"
+          make -j3 > "$GITHUB_WORKSPACE/logs/build.log" 2>&1 || { tail -200 "$GITHUB_WORKSPACE/logs/build.log"; exit 1; }
+          tail -40 "$GITHUB_WORKSPACE/logs/build.log"
+      - name: markup tests
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$HOME/gerbil"
+          ./build.sh test std/text/markup/... 2>&1 | tee "$GITHUB_WORKSPACE/logs/test-markup.log"
+      - name: doc-check of the changed pages
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$HOME/gerbil"
+          pages=$(git diff --name-only "$COMMIT" HEAD -- 'src/std/*.md')
+          ./run.sh gxi doc/check-signatures.ss -v $pages 2>&1 | tee "$GITHUB_WORKSPACE/logs/check-signatures.log"
+          ./run.sh gxi doc/check-examples.ss -v $pages 2>&1 | tee "$GITHUB_WORKSPACE/logs/check-examples.log"
+      - name: make doc-pages, against staging's generator
+        if: ${{ !cancelled() }}
+        run: |
+          w=$HOME/sites
+          mkdir -p "$w/old-tree" "$w/base-tree"
+          cd "$HOME/gerbil"
+          make doc-pages
+          mv build/doc "$w/new"
+          # the same tree, with staging's generator
+          git archive HEAD src doc | tar -x -C "$w/old-tree"
+          rm -f "$w/old-tree/doc/highlight.ss"
+          git archive "$COMMIT" doc/make-doc.ss doc/highlight.ss doc/doc-index.ss | tar -x -C "$w/old-tree"
+          # staging as it is
+          git archive "$COMMIT" src doc | tar -x -C "$w/base-tree"
+          for t in old base; do
+            (cd "$w/$t-tree" && "$HOME/gerbil/run.sh" gxi doc/make-doc.ss "$w/$t" &&
+             "$HOME/gerbil/run.sh" gxi doc/doc-index.ss "$w/$t/doc-index.js")
+          done
+          compare() {
+            diff -r -x '*.json' "$1" "$2" &&
+            python3 -I -c 'import json, sys
+          for f in ("index.json", "search.json"):
+              if json.load(open(sys.argv[1] + "/" + f)) != json.load(open(sys.argv[2] + "/" + f)):
+                  sys.exit(f + " differs")' "$1" "$2"
+          }
+          compare "$w/old" "$w/new" && echo "SAME SITE: staging's generator and the patched one, $(find "$w/new" -type f | wc -l) files" | tee "$GITHUB_WORKSPACE/logs/doc-pages.log"
+          echo "against staging's tree and generator (the new and changed pages):" | tee -a "$GITHUB_WORKSPACE/logs/doc-pages.log"
+          diff -rq "$w/base" "$w/new" | tee -a "$GITHUB_WORKSPACE/logs/doc-pages.log" || :
+      - name: Results
+        if: ${{ !cancelled() }}
+        run: |
+          grep -hE 'FAILURE|^OK |SAME SITE|differ|Only in|^[A-Z-]+ [0-9]+,' logs/*.log | tail -80 || :
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: std-markup-doc-${{ matrix.variant }}-logs
+          path: logs/
