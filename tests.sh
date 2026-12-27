@@ -6,6 +6,7 @@ export SRC=$HERE/gerbil/src OUT=$PWD/logs/tests
 export GERBIL_BUILD_PREFIX=$HERE/gerbil/build
 export PATH=$PWD/gerbil/build/bin:$PATH
 mkdir -p "$OUT"
+export SSL_CERT_FILE=$(cygpath -m /usr/ssl/cert.pem) # the zip has this file
 (cd gerbil/src && find gerbil/test std -name '*-test.ss' | sort) | xargs -P "$(nproc)" -I{} ./test1.sh {} > logs/tests.txt
 cut -d' ' -f1 logs/tests.txt | sort | uniq -c
 grep -v '^ok\|^missing-module' logs/tests.txt

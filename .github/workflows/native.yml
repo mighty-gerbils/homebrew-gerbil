@@ -129,6 +129,10 @@ jobs:
             dist/*.sha256
           retention-days: 30
           compression-level: 0
+      # the log has the results
+      - run: ./ssl-dist.sh 2>&1 | tee logs/ssl-dist.log
+        continue-on-error: true
+        timeout-minutes: 25
       - uses: actions/upload-artifact@v6
         with:
           name: std
@@ -195,6 +199,7 @@ jobs:
             echo "CC=$cc"; echo "CXX=$cxx"; echo "GERBIL_GCC=$cc"; echo "GERBIL_BUILD_CORES=3"
             echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig"
           } >> "$GITHUB_ENV"
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
       - run: mkdir -p logs && ./fetch.sh ${{ matrix.tree }} 2>&1 | tee logs/fetch.log
       - run: ./unix-build.sh 2>&1 | tee logs/build.log
       - run: ./unix-tests.sh 2>&1 | tee logs/tests.log

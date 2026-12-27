@@ -43,6 +43,15 @@ while [ -n "$todo" ]; do
   todo=$next
 done
 cut -d' ' -f1 "$all" | sort | uniq -c | sort -rn
+# The OpenSSL of MSYS2 looks for the certificates of the authorities in ../etc/ssl of its DLL.
+# The file of the UCRT64 package can be empty, so this is the one of MSYS2, the list of Mozilla.
+if ls "$out"/bin/libssl-*.dll > /dev/null 2>&1; then
+  [ "$(grep -c 'BEGIN CERTIFICATE' /usr/ssl/cert.pem)" -gt 50 ]
+  mkdir -p "$out/etc/ssl" "$out/licenses/ca-certificates"
+  cp /usr/ssl/cert.pem "$out/etc/ssl/cert.pem"
+  pacman -Q ca-certificates > "$out/licenses/ca-certificates/PACKAGE"
+  echo "Mozilla's list of certificate authorities, under the MPL 2.0: https://www.mozilla.org/MPL/2.0/" >> "$out/licenses/ca-certificates/PACKAGE"
+fi
 cat > "$out/README.txt" <<R
 Gerbil $version for Windows, x86-64: an experiment, not a release.
 
@@ -50,7 +59,12 @@ Gerbil $version for Windows, x86-64: an experiment, not a release.
   bin\\gxc.exe      the compiler; it needs gcc of a MinGW-w64 with UCRT on the PATH
 
 The folder can be anywhere. What works and what is missing: std-modules.txt has the modules
-of the standard library that this build has. There are no sockets, processes or raw devices of :std yet, and no gxpkg or gxtest.
+of the standard library that this build has. There are no processes and actors of :std yet, and no gxpkg or gxtest.
+
+HTTPS and SSL check certificates with etc\\ssl\\cert.pem, Mozilla's list of the day of this build,
+as OpenSSL doesn't use the certificates of Windows. The variable SSL_CERT_FILE can name another
+file. A program of gxc -exe that uses SSL needs the libssl and libcrypto DLLs beside it, and
+etc\\ssl beside its folder: app\\bin\\program.exe and app\\etc\\ssl\\cert.pem.
 R
 (cd "$out/lib/std" && find . -name '*.ssi' | sed 's,^\./,,;s,\.ssi$,,' | sort) > "$out/std-modules.txt"
 wc -l "$out/std-modules.txt"

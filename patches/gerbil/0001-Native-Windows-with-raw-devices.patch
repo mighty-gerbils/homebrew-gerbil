@@ -40,7 +40,7 @@ index a85574927..8f42af8df 100755
  case $(uname -sm) in
      "Linux x86_64") c_entries=auto ;;
 diff --git a/src/build.sh b/src/build.sh
-index 61b7c78c5..df865541c 100755
+index 9b540adaf..39bee23ff 100755
 --- a/src/build.sh
 +++ b/src/build.sh
 @@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
@@ -158,7 +158,7 @@ index 61b7c78c5..df865541c 100755
             -dM -E -x c /dev/null 2>/dev/null | grep -q '^#define __x86_64__ '; then
          export CORCXXFLAGS_GAMBUILD="$flags -mno-vzeroupper"
        fi
-@@ -403,6 +432,12 @@ build_srfi() {
+@@ -408,6 +437,12 @@ build_srfi() {
  build_tools () {
    feedback_low "Building gerbil tools"
    (cd tools && gxi ./build.ss) || die
@@ -171,7 +171,7 @@ index 61b7c78c5..df865541c 100755
    ${CC:-cc} -std=c11 -O2 -Wall -Wextra tools/gxexec.c -o "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" || die
    mv -f "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" "${GERBIL_BUILD_PREFIX}/bin/gxexec" || die
    link_tools
-@@ -414,7 +449,7 @@ link_tools () {
+@@ -419,7 +454,7 @@ link_tools () {
        # Test modules are run by gxtest, not installed as commands.
        case "${tool}" in *-test.ss) continue ;; esac
        toolname=$(basename "${tool}" .ss)
@@ -180,7 +180,7 @@ index 61b7c78c5..df865541c 100755
    done
  }
  
-@@ -462,8 +497,10 @@ build_gerbil() {
+@@ -467,8 +502,10 @@ build_gerbil() {
    build_stage0     || die
    build_stage1     || die
    build_stdlib     || die
@@ -268,7 +268,7 @@ index c10d8484a..235643758 100644
  
  char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index 911f51dec..985f98b99 100644
+index ddc2c74cd..2ac632ff3 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -436,6 +436,9 @@ namespace: gxc
@@ -295,9 +295,9 @@ index 911f51dec..985f98b99 100644
  (def (make-atomic-temp-path target)
    (string-append (path-strip-extension target)
                   ".tmp."
-@@ -494,19 +490,45 @@ namespace: gxc
-                  (symbol->string (gensym))
-                  (path-extension target)))
+@@ -518,19 +514,45 @@ namespace: gxc
+              (cons "env" (append dyld args)))))))))
+    (else args)))
  
 -;; Keep the lock file: waiters must all lock the same inode. Recheck
 -;; freshness inside the lock and publish via atomic rename so concurrent
@@ -311,7 +311,7 @@ index 911f51dec..985f98b99 100644
 -        [ ! -f \"$dst\" ] || [ \"$src\" -nt \"$dst\" ] || exit 0
 -        trap 'rm -f \"$tmp\"' EXIT
 -        \"$@\" && mv -f \"$tmp\" \"$dst\""
--       "sh" source target tmp program (arguments tmp) ...])))
+-       "sh" source target tmp (preserve-dyld-command [program (arguments tmp) ...]) ...])))
 +(cond-expand
 +  ((or windows mingw64 mingw32)
 +   ;; There is no flock or sh. Concurrent builds may both compile an object, but
@@ -350,11 +350,11 @@ index 911f51dec..985f98b99 100644
 +           [ ! -f \"$dst\" ] || [ \"$src\" -nt \"$dst\" ] || exit 0
 +           trap 'rm -f \"$tmp\"' EXIT
 +           \"$@\" && mv -f \"$tmp\" \"$dst\""
-+          "sh" source target tmp program (arguments tmp) ...])))))
++          "sh" source target tmp (preserve-dyld-command [program (arguments tmp) ...]) ...])))))
  
  (def (writable-lock-path? lock-path)
    (with-catch
-@@ -1076,8 +1098,59 @@ namespace: gxc
+@@ -1100,8 +1122,59 @@ namespace: gxc
    (let ((values ssi-code phi-code)
          (generate-meta-code ctx))
      (compile-ssi ssi-code)
@@ -414,7 +414,7 @@ index 911f51dec..985f98b99 100644
  ;; Publish the complete sidecar by renaming a temporary file. Associate it with
  ;; this expansion only after the rename succeeds.
  (def (compile-ssxi-code (ctx :- module-context) records)
-@@ -1188,15 +1261,19 @@ namespace: gxc
+@@ -1212,15 +1285,19 @@ namespace: gxc
                                    " -I " (shell-quote user-staticdir))]))
  
  ;; Gambit evaluates -cc-options in a shell command, so a path in them must be
@@ -606,7 +606,7 @@ index c0431af83..629d7b5f4 100644
               (when (> x 0)
                 (create1 (substring dir 0 x)))
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 5282147d4..4913f6e46 100644
+index 732ca45d6..2d5b60567 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
 @@ -3,6 +3,12 @@
@@ -1369,7 +1369,7 @@ index fcd621f85..8d7ead1db 100644
               (_ (thread-yield!))
               (cli (udp-socket)))
 diff --git a/src/std/io/tempfile.md b/src/std/io/tempfile.md
-index b8930e401..310928917 100644
+index b8930e401..e09982f0f 100644
 --- a/src/std/io/tempfile.md
 +++ b/src/std/io/tempfile.md
 @@ -12,6 +12,11 @@ returns.
@@ -1378,14 +1378,14 @@ index b8930e401..310928917 100644
  
 +The directory is `TMPDIR`, or `/tmp`. On Windows it is `TMPDIR`, `TMP`, `TEMP` or
 +`USERPROFILE`, the first that is set. Windows doesn't delete the file of a compiled
-+module that the program has loaded: `call-with-temporary-directory` then ends with
-+the error "Permission denied", and the directory stays.
++module that the program has loaded: `call-with-temporary-directory` then prints a
++warning, and the directory stays.
 +
  ## Exports
  
  | Binding | Description |
 diff --git a/src/std/io/tempfile.ss b/src/std/io/tempfile.ss
-index 2c0d4b96a..11f3ccc65 100644
+index 2c0d4b96a..aa6cbc49c 100644
 --- a/src/std/io/tempfile.ss
 +++ b/src/std/io/tempfile.ss
 @@ -15,7 +15,15 @@
@@ -1405,8 +1405,65 @@ index 2c0d4b96a..11f3ccc65 100644
  
  (def {R} (call-with-temporary-file-name (prefix : :string)
                                          (proc   : (Fn (:string) R))
+@@ -48,12 +56,50 @@
+                                         (proc   : (Fn (:string) R))
+                                         suffix: (suffix : :string := ""))
+   => (:- R)
+-  (call-with-temporary-file-name
+-   prefix
+-   (lambda (tmp)
+-     (create-directory tmp)
+-     (proc tmp))
+-   suffix: suffix))
++  (let (tmp (make-temporary-file-name prefix suffix: suffix))
++    (unwind-protect
++      (begin
++        (create-directory tmp)
++        (proc tmp))
++      (clear-temporary-directory! tmp))))
++
++(cond-expand
++  (windows
++   ;; Windows doesn't delete the object file of a module that is loaded. The directory
++   ;; stays then, with a warning; any other error is still raised.
++   (def (clear-temporary-directory! (name : :string))
++     => :void
++     (with-catch
++      (lambda (e)
++        (if (object-file-below? name)
++          (let (port (current-error-port))
++            (display "*** WARNING cannot delete a temporary directory with a loaded module: " port)
++            (display name port)
++            (newline port))
++          (raise e)))
++      (cut clear-temporary-file! name)))
++
++   (def (object-file-below? (directory : :string))
++     => :boolean
++     (ormap (lambda (name)
++              (let (path (path-expand name directory))
++                (if (eq? (file-type path) 'directory)
++                  (object-file-below? path)
++                  (object-file? name))))
++            (directory-files [path: directory ignore-hidden: 'dot-and-dot-dot])))
++
++   ;; module~0.o1
++   (def (object-file? (name : :string))
++     => :boolean
++     (let (extension (path-extension name))
++       (and (fx> (string-length extension) 2)
++            (string-prefix? ".o" extension)
++            (string->number (substring extension 2 (string-length extension)))
++            #t))))
++  (else
++   (def (clear-temporary-directory! (name : :string))
++     => :void
++     (clear-temporary-file! name))))
+ 
+ (def (make-temporary-file-name (prefix : :string)
+                                suffix: (suffix : :string := ""))
 diff --git a/src/std/make.ss b/src/std/make.ss
-index 4d21ca0eb..8dc88aecb 100644
+index 59f5939b5..64a7d94f6 100644
 --- a/src/std/make.ss
 +++ b/src/std/make.ss
 @@ -450,10 +450,16 @@ TODO:
@@ -1487,7 +1544,7 @@ index 4d21ca0eb..8dc88aecb 100644
 +        [path: "/bin/sh"
 +         arguments: ["-c" "make_log=$1; shift; exec \"$@\" < /dev/null >\"$make_log\" 2>&1"
 +                     "gerbil-make-worker" log
-+                     command ...]
++                     (preserve-dyld-command command) ...]
 +         stdin-redirection: #f stdout-redirection: #f stderr-redirection: #f])
 +      void))))
  
@@ -1506,7 +1563,7 @@ index 4d21ca0eb..8dc88aecb 100644
 -                            [path: "/bin/sh"
 -                             arguments: ["-c" "make_log=$1; shift; exec \"$@\" < /dev/null >\"$make_log\" 2>&1"
 -                                         "gerbil-make-worker" log
--                                         command ...]
+-                                         (preserve-dyld-command command) ...]
 -                             stdin-redirection: #f stdout-redirection: #f stderr-redirection: #f]))
 +             (let-values (((process finish-log) (open-worker-process command log)))
                 (hash-put! state.active process [srcpath log])
@@ -4111,6 +4168,44 @@ index 000000000..373259b51
 +#define setsockopt(fd, level, name, value, len) gerbil_setsockopt (fd, level, name, value, len)
 +
 +#endif
+diff --git a/src/std/string/path.md b/src/std/string/path.md
+index ff28700fb..cc2b94fae 100644
+--- a/src/std/string/path.md
++++ b/src/std/string/path.md
+@@ -426,7 +426,7 @@ Given a `path`, keep only its directory portion, then simplify it.
+ 
+ Given a `top` path and any number of `sub-components`, all of them strings,
+ construct a path made by joining `top` and all the `sub-components` in order
+-into a subpath of the `top` path.
++into a subpath of the `top` path. The separator is `/`, on Windows too.
+ 
+ ::: tip Examples:
+ ```scheme
+diff --git a/src/std/string/path.ss b/src/std/string/path.ss
+index 4af943dee..2ab4a2c43 100644
+--- a/src/std/string/path.ss
++++ b/src/std/string/path.ss
+@@ -28,7 +28,19 @@
+ 
+ (def (subpath (top : :string) . sub-components)
+   => :string
+-  (path-expand (string-join sub-components "/") top))
++  (let (sub (string-join sub-components "/"))
++    (cond-expand
++      (windows
++       ;; path-expand adds \ there
++       (if (or (string-empty? top)
++               (memv (string-ref top (fx1- (string-length top))) '(#\\ #\:))
++               (string-prefix? "~" sub)
++               (path-absolute? sub)
++               (string-prefix? "\\" sub)
++               (not (string-empty? (path-volume sub))))
++         (path-expand sub top)
++         (string-append top (if (string-suffix? "/" top) "" "/") sub)))
++      (else (path-expand sub top)))))
+ 
+ ;; If `maybe-subpath` is lexically under `base-path`, return the relative
+ ;; suffix. Otherwise return #f. Canonicalize first if "." or ".." should
 diff --git a/src/std/text/markup/sink.ss b/src/std/text/markup/sink.ss
 index 958821fa8..f32db1bd0 100644
 --- a/src/std/text/markup/sink.ss
