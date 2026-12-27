@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 13:12:07 -0700
+Date: Sun, 27 Dec 2026 13:32:24 -0700
 Subject: [PATCH] Windows
 
 ---
@@ -37,7 +37,7 @@ Subject: [PATCH] Windows
  src/std/ensemble/client/config.ss             |   7 +-
  src/std/ensemble/client/shell-test.ss         |  85 ++-
  src/std/ensemble/client/shell.md              |   3 +
- src/std/ensemble/client/shell.ss              |  65 +-
+ src/std/ensemble/client/shell.ss              |  93 ++-
  src/std/ensemble/config.ss                    |   4 +-
  src/std/ensemble/keystore.md                  |   3 +-
  src/std/ensemble/keystore/persistent-test.ss  |  42 +-
@@ -62,9 +62,9 @@ Subject: [PATCH] Windows
  src/std/ensemble/svc/app/httpd.md             |   3 +
  src/std/ensemble/svc/app/httpd.ss             |  20 +-
  src/std/ensemble/svc/sys/exec-test.ss         | 106 ++--
- src/std/ensemble/svc/sys/exec.md              |   4 +
+ src/std/ensemble/svc/sys/exec.md              |   7 +-
  src/std/ensemble/svc/sys/exec/bootstrap.ss    |  11 +-
- src/std/ensemble/svc/sys/exec/owner.ss        |  14 +-
+ src/std/ensemble/svc/sys/exec/owner.ss        |  18 +-
  src/std/ensemble/svc/sys/fs-test.ss           |   9 +-
  src/std/ensemble/svc/sys/fs.md                |   4 +-
  src/std/ensemble/svc/sys/fs/files.ss          |  30 +-
@@ -85,7 +85,7 @@ Subject: [PATCH] Windows
  src/std/io/filename.md                        |  42 ++
  src/std/io/filename.ss                        |  45 ++
  src/std/io/socket/api.ss                      |  11 +-
- src/std/io/socket/socket-test.ss              |   5 +-
+ src/std/io/socket/socket-test.ss              |  22 +-
  src/std/io/tempfile.md                        |   5 +
  src/std/io/tempfile.ss                        |  69 +-
  src/std/make-test.ss                          | 213 +++++--
@@ -157,8 +157,8 @@ Subject: [PATCH] Windows
  src/std/os/sockaddr.ss                        |  25 +-
  src/std/os/socket.md                          |  17 +
  src/std/os/socket.ss                          |  50 +-
- src/std/os/sockopt.md                         |   6 +
- src/std/os/sockopt.ss                         |  33 +-
+ src/std/os/sockopt.md                         |   7 +
+ src/std/os/sockopt.ss                         |  40 +-
  src/std/os/winsock.h                          | 376 +++++++++++
  src/std/shell-test.ss                         |   4 +-
  src/std/shell-windows-test.ss                 |  64 ++
@@ -170,6 +170,7 @@ Subject: [PATCH] Windows
  src/std/text/markup/sink.ss                   |   2 +-
  src/std/time/date.ss                          |  14 +-
  src/tools/build-spec.ss                       |   9 +-
+ src/tools/gxhttpd.md                          |   1 +
  src/tools/gxpkg-test.ss                       |  18 +-
  src/tools/gxpkg.md                            |   4 +
  src/tools/gxpkg.ss                            |  47 +-
@@ -177,7 +178,7 @@ Subject: [PATCH] Windows
  src/tools/gxpkg/resolve-test.ss               |   9 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 173 files changed, 6492 insertions(+), 746 deletions(-)
+ 174 files changed, 6551 insertions(+), 748 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
@@ -2038,10 +2039,15 @@ index c6cbdf6e4..7129cfb36 100644
  the terminal driver's configured EOF character (usually Ctrl-D in canonical
  mode) travels as an ordinary input byte. A network or local IO failure
 diff --git a/src/std/ensemble/client/shell.ss b/src/std/ensemble/client/shell.ss
-index 4f146796e..2a28e2bbe 100644
+index 4f146796e..ea557fc97 100644
 --- a/src/std/ensemble/client/shell.ss
 +++ b/src/std/ensemble/client/shell.ss
-@@ -6,6 +6,7 @@
+@@ -2,10 +2,12 @@
+ ;;; © Gerbil contributors
+ ;;; Interactive local terminal for a remote Exec PTY
+ (import :std/error
++        :std/interface
+         :std/io
          :std/io/bio/cache
          :std/log
          :std/os/device
@@ -2049,7 +2055,7 @@ index 4f146796e..2a28e2bbe 100644
          :std/os/file
          :std/os/fcntl
          :std/os/pty
-@@ -28,14 +29,49 @@
+@@ -28,14 +30,74 @@
     (position :  ExecutionPosition))
    final: #t)
  
@@ -2081,6 +2087,31 @@ index 4f146796e..2a28e2bbe 100644
 +    (unless (eq? tty.input tty.output)
 +      (device-close tty.output))))
 +
++;; A read from the console blocks the whole process until there is a character. So wait first,
++;; which blocks only the current thread.
++(cond-expand
++  (windows
++   (defstruct console-reader
++     ((input : Reader)
++      (dev   : FileDevice))
++     final: #t)
++   (implement
++     (Closer
++      (console-reader
++       (close (lambda (self) (self.input.close)))))
++     (Reader
++      (console-reader
++       (read (lambda (self output output-start output-end input-need)
++               (device-wait-input! self.dev !NoTimeout)
++               (self.input.read output output-start output-end input-need))))))
++   (def (shell-reader (terminal : InputOutputFileIO) (tty : shell-tty))
++     => Reader
++     (Reader (console-reader (Reader terminal) tty.input))))
++  (else
++   (def (shell-reader (terminal : InputOutputFileIO) (tty : shell-tty))
++     => Reader
++     (Reader terminal))))
++
 +(def (call-with-shell-raw-mode (tty : shell-tty) (proc : :procedure))
 +  (call-with-terminal-raw-mode tty.input.fd
 +    (lambda ()
@@ -2103,7 +2134,7 @@ index 4f146796e..2a28e2bbe 100644
  
  (def (start-shell (exec    : Exec)
                    (program : :string := "/bin/sh")
-@@ -163,7 +199,7 @@
+@@ -163,7 +225,7 @@
  (def (interact (job    : Execution)
                 (io     : ExecutionIO)
                 (tty    : Writer)
@@ -2112,7 +2143,7 @@ index 4f146796e..2a28e2bbe 100644
                 (events : Channel)
                 (rows   : :fixnum)
                 (cols   : :fixnum))
-@@ -197,15 +233,18 @@
+@@ -197,15 +259,18 @@
             (raise failure.exception)))))))
  
  (def (shell-session (job      : Execution)
@@ -2134,7 +2165,7 @@ index 4f146796e..2a28e2bbe 100644
            (out (open-output-count-writer tty) : Writer)
            (start (io.start) : ExecutionPosition))
      (def events (make-channel))
-@@ -222,19 +261,19 @@
+@@ -222,19 +287,19 @@
          (set! workers (cons worker workers))))
      (unwind-protect
        (let (event
@@ -2144,8 +2175,9 @@ index 4f146796e..2a28e2bbe 100644
                  (start-worker! 'shell-output
                    (cut shell-output-thread events (io.stdout) out))
                  (start-worker! 'shell-input
-                   (cut shell-input-thread events (Reader terminal) tty (io.stdin) escapes?))
+-                  (cut shell-input-thread events (Reader terminal) tty (io.stdin) escapes?))
 -                (interact job io tty dev events rows cols))))
++                  (cut shell-input-thread events (shell-reader terminal local) tty (io.stdin) escapes?))
 +                (interact job io tty local.output events rows cols))))
          (if (eq? event 'detach)
            (job.detach)
@@ -2157,7 +2189,7 @@ index 4f146796e..2a28e2bbe 100644
          (for-each thread-join!/error workers)))
      (ShellResult exit: exit
                   position: (ExecutionPosition stdout: (+ start.stdout (get-io-count out))))))
-@@ -248,6 +287,6 @@
+@@ -248,6 +313,6 @@
      (unless info.terminal
        (raise-contract-violation attach-shell "execution requires a terminal" info.id)))
    (: (call-with-shell-tty path
@@ -3864,7 +3896,7 @@ index 22dfaf5a2..a36fb71d7 100644
                    (check-exception (job.wait timeout: .05) Timeout?)
                    (job.stop)
 diff --git a/src/std/ensemble/svc/sys/exec.md b/src/std/ensemble/svc/sys/exec.md
-index 72f96ef20..07d78515a 100644
+index 72f96ef20..fddebb8a5 100644
 --- a/src/std/ensemble/svc/sys/exec.md
 +++ b/src/std/ensemble/svc/sys/exec.md
 @@ -41,6 +41,10 @@ environment uses `ExecConfig.environment`, which defaults to an empty list.
@@ -3878,6 +3910,16 @@ index 72f96ef20..07d78515a 100644
  `executions` lists execution status records. Use `execution(id)` to obtain a
  fresh grant. An execution supports status, wait, signal, stop, attach and detach.
  Closing the stdin writer delivers pipe EOF. Terminal attachments support resize
+@@ -451,7 +455,8 @@ Absent directory configuration selects a private member directory beneath its na
+ execution home, or under the Exec service for unnamed dynamic launches. Explicit
+ configuration supports shared-only or combined private/shared directories and cwd
+ selection as described above.
+-Default environment comes from explicit service configuration.
++Default environment comes from explicit service configuration. On Windows a
++native subserver also gets `TMP` when it isn't set, and every process `SystemRoot`.
+ Inspectable `ExecutionInfo` and `ExecutionExit` records
+ expose identity, lifecycle, PID, timestamps and exit reason, without exposing
+ environment values or credentials. Exit code and termination signal remain distinct.
 diff --git a/src/std/ensemble/svc/sys/exec/bootstrap.ss b/src/std/ensemble/svc/sys/exec/bootstrap.ss
 index 96e2c807d..3efe5cf3a 100644
 --- a/src/std/ensemble/svc/sys/exec/bootstrap.ss
@@ -3917,7 +3959,7 @@ index 96e2c807d..3efe5cf3a 100644
              (let (path (path-expand "ready" directory))
                (using (listener (unix-listen (UnixAddress path)) : ServerSocket)
 diff --git a/src/std/ensemble/svc/sys/exec/owner.ss b/src/std/ensemble/svc/sys/exec/owner.ss
-index 0381d4c2c..73f071220 100644
+index 0381d4c2c..864fa1456 100644
 --- a/src/std/ensemble/svc/sys/exec/owner.ss
 +++ b/src/std/ensemble/svc/sys/exec/owner.ss
 @@ -2,6 +2,7 @@
@@ -3951,7 +3993,7 @@ index 0381d4c2c..73f071220 100644
      (using (copy (struct-copy params) : ExecParams)
        (set! copy.program runner)
        (set! copy.arguments ["--require-arch" program.arch
-@@ -102,8 +103,11 @@
+@@ -102,11 +103,18 @@
                                    (raise-context-error Exec.execute "no delegated cgroup root configured")))
                         (else (raise-context-error Exec.execute "cgroup execution unsupported on this platform"
                                                    (system-type-string)))))))
@@ -3965,6 +4007,13 @@ index 0381d4c2c..73f071220 100644
      (unless params.directory (create-directory* directory))
      (let* ((env (or params.environment config.environment))
             (path (if endpoint (path-expand "~~bin/gxrun") params.program))
++           (env (cond-expand
++                  ;; without it the runtime has no directory for its temporary files
++                  (windows (env-default env "TMP=" (and endpoint (current-temporary-directory))))
++                  (else env)))
+            (args (if endpoint ["std/ensemble/server/subserver" endpoint.path] params.arguments)))
+       (start-process! path (cons path args)
+         environment: (env-default env "TERM=" (and params.terminal params.term))
 diff --git a/src/std/ensemble/svc/sys/fs-test.ss b/src/std/ensemble/svc/sys/fs-test.ss
 index be0a606ec..8f3745e60 100644
 --- a/src/std/ensemble/svc/sys/fs-test.ss
@@ -4583,10 +4632,34 @@ index 667cf1e17..68678e882 100644
  (def default-connect-timeout
    (IOTimeout 5))
 diff --git a/src/std/io/socket/socket-test.ss b/src/std/io/socket/socket-test.ss
-index fcd621f85..8d7ead1db 100644
+index fcd621f85..b15a77658 100644
 --- a/src/std/io/socket/socket-test.ss
 +++ b/src/std/io/socket/socket-test.ss
-@@ -247,7 +247,10 @@
+@@ -97,6 +97,23 @@
+             (check-exception (Socket-close (stream-listen addr sockopts: options))
+                              contract-violation-error?))
+           [[SOL_SOCKET.SO_REUSEADDR] [[#f . 1]]])))
++    (test-case "a second listener on the address of a live one is refused"
++      (let* ((srv (tcp-listen (InetAddress localhost4 0)))
++             (addr (Socket-address srv)))
++        (unwind-protect
++          (check-exception (Socket-close (stream-listen addr)) OSError?)
++          (Socket-close srv))))
++    (test-case "sharing a port on purpose"
++      (let* ((options [[SOL_SOCKET.SO_REUSEPORT . 1] default-listen-sockopts ...])
++             (listen (cut stream-listen <> sockopts: options)))
++        (cond-expand
++          (windows
++           (check-exception (Socket-close (listen (InetAddress localhost4 0))) ContextError?))
++          (else
++           (let (one (listen (InetAddress localhost4 0)))
++             (unwind-protect
++               (Socket-close (listen (Socket-address one)))
++               (Socket-close one)))))))
+     (test-case "tcp connect completes handshake before returning"
+       (check (and (fixnum? ENOTCONN) (fxpositive? ENOTCONN)) => #t)
+       (let* ((srv (tcp-listen (InetAddress localhost4 0)))
+@@ -247,7 +264,10 @@
          (check (thread-join! server) => #!void)))
      (test-case "multicast echo"
        (let* ((input "the quick brown fox jumped over the fence")
@@ -10438,10 +10511,10 @@ index dbe27990c..5b872e3c9 100644
                           (type   :- :fixnum)
                           (proto  :- :fixnum))
 diff --git a/src/std/os/sockopt.md b/src/std/os/sockopt.md
-index af47b65f7..ab482a7c5 100644
+index af47b65f7..baac2c562 100644
 --- a/src/std/os/sockopt.md
 +++ b/src/std/os/sockopt.md
-@@ -111,6 +111,12 @@ Pass the `SockOpt` value to the device operations below.
+@@ -111,6 +111,13 @@ Pass the `SockOpt` value to the device operations below.
  `SOL_SOCKET.SO_TIMESTAMP`, `SOL_SOCKET.SO_TYPE`,
  `SOL_SOCKET.SO_USELOOPBACK`.
  
@@ -10449,16 +10522,31 @@ index af47b65f7..ab482a7c5 100644
 +programs from the port. `SO_REUSEADDR` isn't what it is elsewhere: it lets any
 +program take a port that is in use. A port that was just closed is free without
 +it. An option that Windows doesn't have raises an [OS error](error.md) for
-+`ENOPROTOOPT`.
++`ENOPROTOOPT`. For `SO_REUSEPORT` it is a `ContextError` that says so: sockets
++can't share a port there, so a server has one worker.
 +
  #### Socket constants
  
  `FIONREAD`, `IP_ADD_MEMBERSHIP`, `IP_ADD_SOURCE_MEMBERSHIP`,
 diff --git a/src/std/os/sockopt.ss b/src/std/os/sockopt.ss
-index 4ec5c4c57..e412b138d 100644
+index 4ec5c4c57..32f60e338 100644
 --- a/src/std/os/sockopt.ss
 +++ b/src/std/os/sockopt.ss
-@@ -61,15 +61,21 @@
+@@ -31,6 +31,13 @@
+ (def (socket-device-setsockopt (dev : SocketDevice)
+                                (opt : SockOpt)
+                                value)
++  (cond-expand
++    (windows
++     ;; SO_REUSEADDR isn't a replacement: with it any program can take the port
++     (when (eq? opt SOL_SOCKET.SO_REUSEPORT)
++       (raise-context-error setsockopt
++         "SO_REUSEPORT isn't supported on Windows: sockets can't share a port, use one worker" dev)))
++    (else))
+   (do-check-device-open getsockopt dev
+     (cond
+      (opt.setf
+@@ -61,15 +68,21 @@
  (import :std/ffi
          ./time)
  (C-ffi-macrology)
@@ -10489,7 +10577,7 @@ index 4ec5c4c57..e412b138d 100644
  
  (def-C-syscall (__getsockopt (fd    : :fixnum)
                               (level : :fixnum)
-@@ -393,7 +399,14 @@
+@@ -393,7 +406,14 @@
  (defsockopt IPPROTO_TCP TCP_KEEPINTVL            int    #t #t)
  (defsockopt IPPROTO_TCP TCP_MAXSEG               int    #t #t)
  (defsockopt IPPROTO_TCP TCP_NODELAY              int    #t #t)
@@ -11314,6 +11402,18 @@ index d792886b1..a6b61ee2a 100644
 +    (windows '("env" "gxrun" "gxtest" "gxpkg/lock" "gxpkg" "gxdoc" "gxtags" "gxprof"
 +               "gxhttpd/opt" "gxhttpd/config" "gxhttpd/server" "gxhttpd"))
 +    (else all-tool-modules)))
+diff --git a/src/tools/gxhttpd.md b/src/tools/gxhttpd.md
+index 5e6d4c78f..2c543ec4d 100644
+--- a/src/tools/gxhttpd.md
++++ b/src/tools/gxhttpd.md
+@@ -80,6 +80,7 @@ length and `--response-buffer n` for the response buffer size in bytes.
+ The initial values are 128 and 65536 respectively. Use `--reuse-port`
+ to allow independent workers to listen on the same port. Give each
+ worker a separate `--log-dir dir` for its rotating request log.
++Windows can't share a port, so `--reuse-port` is an error there: use one worker.
+ 
+ ### Sharing a port
+ 
 diff --git a/src/tools/gxpkg-test.ss b/src/tools/gxpkg-test.ss
 index f80395d24..5921f5a2a 100644
 --- a/src/tools/gxpkg-test.ss
