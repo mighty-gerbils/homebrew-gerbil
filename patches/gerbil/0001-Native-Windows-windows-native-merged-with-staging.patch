@@ -4,32 +4,6 @@ Date: Sat, 26 Dec 2026 17:11:02 -0700
 Subject: [PATCH] Native Windows: windows-native merged with staging
 
 ---
- configure                         |  16 +++-
- src/build.sh                      |  65 +++++++++++----
- src/build/build-bach.ss           |   2 +
- src/build/build-libgerbil.ss      |   2 +-
- src/gerbil/boot-gxi.c             |  17 ++++
- src/gerbil/compiler/driver.ss     | 131 ++++++++++++++++++++++++------
- src/gerbil/expander/root.ss       |   2 +
- src/gerbil/gxc-main.ss            |   2 +-
- src/gerbil/launcher.c             |  65 +++++++++++++++
- src/gerbil/main.ss                |   8 +-
- src/gerbil/runtime/init.ss        |   8 +-
- src/gerbil/runtime/util.ss        |   8 +-
- src/std/build-std.ss              |   7 +-
- src/std/build-windows.ss          |  69 ++++++++++++++++
- src/std/io/api.ss                 |  24 ++++--
- src/std/io/interface.ss           |  12 ++-
- src/std/make.ss                   | 124 ++++++++++++++++++++--------
- src/std/os/error.ss               |   5 ++
- src/std/os/process-signal-test.ss |  49 +++++++++++
- src/std/os/process.ss             |   5 +-
- src/std/time/date.ss              |  14 ++--
- src/tools/build-spec.ss           |   8 +-
- 22 files changed, 541 insertions(+), 102 deletions(-)
- create mode 100644 src/gerbil/launcher.c
- create mode 100644 src/std/build-windows.ss
- create mode 100644 src/std/os/process-signal-test.ss
 
 diff --git a/configure b/configure
 index a85574927..8f42af8df 100755
@@ -66,7 +40,7 @@ index a85574927..8f42af8df 100755
  case $(uname -sm) in
      "Linux x86_64") c_entries=auto ;;
 diff --git a/src/build.sh b/src/build.sh
-index 61b7c78c5..b9d002aa0 100755
+index 9b540adaf..ee5a3496f 100755
 --- a/src/build.sh
 +++ b/src/build.sh
 @@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
@@ -184,7 +158,7 @@ index 61b7c78c5..b9d002aa0 100755
             -dM -E -x c /dev/null 2>/dev/null | grep -q '^#define __x86_64__ '; then
          export CORCXXFLAGS_GAMBUILD="$flags -mno-vzeroupper"
        fi
-@@ -403,6 +432,12 @@ build_srfi() {
+@@ -408,6 +437,12 @@ build_srfi() {
  build_tools () {
    feedback_low "Building gerbil tools"
    (cd tools && gxi ./build.ss) || die
@@ -197,7 +171,7 @@ index 61b7c78c5..b9d002aa0 100755
    ${CC:-cc} -std=c11 -O2 -Wall -Wextra tools/gxexec.c -o "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" || die
    mv -f "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" "${GERBIL_BUILD_PREFIX}/bin/gxexec" || die
    link_tools
-@@ -414,7 +449,7 @@ link_tools () {
+@@ -419,7 +454,7 @@ link_tools () {
        # Test modules are run by gxtest, not installed as commands.
        case "${tool}" in *-test.ss) continue ;; esac
        toolname=$(basename "${tool}" .ss)
@@ -206,7 +180,7 @@ index 61b7c78c5..b9d002aa0 100755
    done
  }
  
-@@ -462,8 +497,10 @@ build_gerbil() {
+@@ -467,8 +502,10 @@ build_gerbil() {
    build_stage0     || die
    build_stage1     || die
    build_stdlib     || die
@@ -287,7 +261,7 @@ index c10d8484a..235643758 100644
  
  char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index 911f51dec..985f98b99 100644
+index ddc2c74cd..2ac632ff3 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -436,6 +436,9 @@ namespace: gxc
@@ -314,9 +288,9 @@ index 911f51dec..985f98b99 100644
  (def (make-atomic-temp-path target)
    (string-append (path-strip-extension target)
                   ".tmp."
-@@ -494,19 +490,45 @@ namespace: gxc
-                  (symbol->string (gensym))
-                  (path-extension target)))
+@@ -518,19 +514,45 @@ namespace: gxc
+              (cons "env" (append dyld args)))))))))
+    (else args)))
  
 -;; Keep the lock file: waiters must all lock the same inode. Recheck
 -;; freshness inside the lock and publish via atomic rename so concurrent
@@ -330,7 +304,7 @@ index 911f51dec..985f98b99 100644
 -        [ ! -f \"$dst\" ] || [ \"$src\" -nt \"$dst\" ] || exit 0
 -        trap 'rm -f \"$tmp\"' EXIT
 -        \"$@\" && mv -f \"$tmp\" \"$dst\""
--       "sh" source target tmp program (arguments tmp) ...])))
+-       "sh" source target tmp (preserve-dyld-command [program (arguments tmp) ...]) ...])))
 +(cond-expand
 +  ((or windows mingw64 mingw32)
 +   ;; There is no flock or sh. Concurrent builds may both compile an object, but
@@ -369,11 +343,11 @@ index 911f51dec..985f98b99 100644
 +           [ ! -f \"$dst\" ] || [ \"$src\" -nt \"$dst\" ] || exit 0
 +           trap 'rm -f \"$tmp\"' EXIT
 +           \"$@\" && mv -f \"$tmp\" \"$dst\""
-+          "sh" source target tmp program (arguments tmp) ...])))))
++          "sh" source target tmp (preserve-dyld-command [program (arguments tmp) ...]) ...])))))
  
  (def (writable-lock-path? lock-path)
    (with-catch
-@@ -1076,8 +1098,59 @@ namespace: gxc
+@@ -1100,8 +1122,59 @@ namespace: gxc
    (let ((values ssi-code phi-code)
          (generate-meta-code ctx))
      (compile-ssi ssi-code)
@@ -433,7 +407,7 @@ index 911f51dec..985f98b99 100644
  ;; Publish the complete sidecar by renaming a temporary file. Associate it with
  ;; this expansion only after the rename succeeds.
  (def (compile-ssxi-code (ctx :- module-context) records)
-@@ -1188,15 +1261,19 @@ namespace: gxc
+@@ -1212,15 +1285,19 @@ namespace: gxc
                                    " -I " (shell-quote user-staticdir))]))
  
  ;; Gambit evaluates -cc-options in a shell command, so a path in them must be
@@ -783,7 +757,7 @@ index 18ac99850..19bd1e4b0 100644
 +   (import ./interface/socket)
 +   (export (import: ./interface/socket))))
 diff --git a/src/std/make.ss b/src/std/make.ss
-index 4d21ca0eb..8dc88aecb 100644
+index 59f5939b5..64a7d94f6 100644
 --- a/src/std/make.ss
 +++ b/src/std/make.ss
 @@ -450,10 +450,16 @@ TODO:
@@ -864,7 +838,7 @@ index 4d21ca0eb..8dc88aecb 100644
 +        [path: "/bin/sh"
 +         arguments: ["-c" "make_log=$1; shift; exec \"$@\" < /dev/null >\"$make_log\" 2>&1"
 +                     "gerbil-make-worker" log
-+                     command ...]
++                     (preserve-dyld-command command) ...]
 +         stdin-redirection: #f stdout-redirection: #f stderr-redirection: #f])
 +      void))))
  
@@ -883,7 +857,7 @@ index 4d21ca0eb..8dc88aecb 100644
 -                            [path: "/bin/sh"
 -                             arguments: ["-c" "make_log=$1; shift; exec \"$@\" < /dev/null >\"$make_log\" 2>&1"
 -                                         "gerbil-make-worker" log
--                                         command ...]
+-                                         (preserve-dyld-command command) ...]
 -                             stdin-redirection: #f stdout-redirection: #f stderr-redirection: #f]))
 +             (let-values (((process finish-log) (open-worker-process command log)))
                 (hash-put! state.active process [srcpath log])
