@@ -25,5 +25,5 @@ jobs:
         with:
           msystem: UCRT64
           pacboy: gcc:p
-      - run: cd ctest && gcc -Wall -Wno-format-security -I. -o test.exe test.c -lws2_32 && ./test.exe
+      - run: cd ctest && mv fcntl.h fcntl.h.inc && gcc -Wall -Wno-format-security -I. -o test.exe test.c -lws2_32 && ./test.exe
         timeout-minutes: 3
