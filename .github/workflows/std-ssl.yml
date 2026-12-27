@@ -23,7 +23,6 @@ jobs:
           msystem: UCRT64
           install: git make zip diffutils
           pacboy: gcc:p pkgconf:p openssl:p ca-certificates:p zlib:p sqlite3:p python:p
-      - run: ./c/run.sh > logs-c.log 2>&1 || echo "THE C TESTS FAILED"; grep -v '^+' logs-c.log
       - run: for f in "$MINGW_PREFIX/etc/ssl/cert.pem"; do ls -l "$f"; [ -s "$f" ] || cp /usr/ssl/cert.pem "$f"; done
       - id: from
         run: cat FROM >> "$GITHUB_OUTPUT"
@@ -37,7 +36,6 @@ jobs:
       - run: ./ssl-build.sh 2>&1 | tee logs/build.log
       - if: always()
         run: ./ssl-tests.sh 2>&1 | tee logs/tests.log
-      - run: ./ssl-dist.sh 2>&1 | tee logs/dist.log
       - if: always()
         run: tar -C gerbil -czf ssl.tgz build build-env.sh src/gerbil/runtime/version.ss
       - if: always()

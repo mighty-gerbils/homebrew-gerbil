@@ -1,9 +1,7 @@
 #!/bin/bash
 # The zip's folder in another place, without MSYS2 on the PATH: TLS to public sites.
 set -uxo pipefail
-./package.sh > logs/package.log 2>&1 || { tail -30 logs/package.log; exit 1; }
-tail -4 logs/package.log
-d=/d/else; rm -rf $d; mkdir -p $d; mv dist/gerbil-*-windows-x86_64 $d/gerbil
+d=/d/else; rm -rf $d; mkdir -p $d; (cd $d && unzip -q "$OLDPWD"/dist/*.zip && mv gerbil-*-windows-x86_64 gerbil)
 ls $d/gerbil/bin/*.dll; ls -l $d/gerbil/etc/ssl
 cat > $d/tls.ss <<'S'
 (import :std/net/ssl :std/net/address :std/io :std/error)

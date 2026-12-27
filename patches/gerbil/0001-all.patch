@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 22:55:49 -0700
+Date: Sun, 27 Dec 2026 10:54:25 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -17,23 +17,33 @@ Subject: [PATCH] The changes for Windows
  src/gerbil/main.ss                            |   8 +-
  src/gerbil/runtime/init.ss                    |   8 +-
  src/gerbil/runtime/util.ss                    |   8 +-
- src/std/build-spec.ss                         |  34 +-
+ src/gerbil/test/compiler-test.ss              |  76 +++-
+ src/gerbil/test/gxc-test.ss                   |  34 +-
+ src/std/build-spec.ss                         |  35 +-
  src/std/build-std.ss                          |   7 +-
- src/std/build-windows.ss                      | 106 ++++++
+ src/std/build-windows.ss                      | 107 ++++++
  src/std/crypto/kdf.md                         |   6 +-
  src/std/crypto/kdf.ss                         |  39 +-
  src/std/crypto/libcrypto.ss                   | 179 ++++++---
  src/std/encoding/protobuf/protobuf-test.ss    |   3 +-
+ src/std/ensemble/keystore.md                  |   3 +-
+ src/std/ensemble/keystore/persistent-test.ss  |  39 +-
+ src/std/ensemble/keystore/persistent.ss       |  43 ++-
  src/std/interactive-test.ss                   |   4 +-
  src/std/io.md                                 |   4 +-
- src/std/io/bio/api.ss                         |  13 +-
+ src/std/io/bio/api.md                         |   2 +-
+ src/std/io/bio/api.ss                         |   4 +-
+ src/std/io/bio/port.ss                        |   7 +-
+ src/std/io/bio/types.md                       |  10 +
+ src/std/io/bio/types.ss                       |   8 +
  src/std/io/socket/api.ss                      |  11 +-
  src/std/io/socket/socket-test.ss              |   5 +-
- src/std/io/tempfile.md                        |   3 +
- src/std/io/tempfile.ss                        |  10 +-
+ src/std/io/tempfile.md                        |   5 +
+ src/std/io/tempfile.ss                        |  60 ++-
+ src/std/make-test.ss                          | 213 ++++++++---
  src/std/make.ss                               | 124 ++++--
  src/std/net/http/common/filename.ss           |  45 +++
- src/std/net/http/http-test.ss                 |  13 +-
+ src/std/net/http/http-test.ss                 |  23 +-
  src/std/net/http/server.md                    |   8 +-
  src/std/net/http/server/file-test.ss          |   8 +-
  src/std/net/http/server/handlers/directory.ss |   2 +
@@ -43,25 +53,29 @@ Subject: [PATCH] The changes for Windows
  src/std/net/ssl.md                            |   8 +
  src/std/net/ssl/authority-test.ss             |  16 +-
  src/std/net/ssl/authority.md                  |   2 +
- src/std/net/ssl/authority.ss                  | 139 ++++++-
+ src/std/net/ssl/authority.ss                  |  97 ++++-
  src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
  src/std/net/ssl/libssl.ss                     |  44 ++-
  src/std/net/ssl/mutual-tls-test.ss            |  18 +-
+ src/std/os.md                                 |   1 +
  src/std/os/device.md                          |   3 +
  src/std/os/device.ss                          | 139 +++++++
  src/std/os/error.md                           |   3 +
  src/std/os/error.ss                           | 130 +++++++
  src/std/os/fcntl.md                           |   4 +
  src/std/os/fcntl.ss                           | 118 +++++-
- src/std/os/file.md                            |   8 +
- src/std/os/file.ss                            | 264 ++++++++++++-
+ src/std/os/file.md                            |   9 +
+ src/std/os/file.ss                            | 271 +++++++++++++-
  src/std/os/flock.md                           |   4 +
  src/std/os/flock.ss                           |  50 ++-
  src/std/os/hostname.md                        |   2 +-
  src/std/os/hostname.ss                        |  34 +-
  src/std/os/pipe.md                            |   2 +
  src/std/os/pipe.ss                            |  13 +-
+ src/std/os/private-test.ss                    | 129 +++++++
+ src/std/os/private.md                         |  81 ++++
+ src/std/os/private.ss                         | 323 ++++++++++++++++
  src/std/os/process-signal-test.ss             |  49 +++
  src/std/os/process.ss                         |   5 +-
  src/std/os/shared-memory.md                   |   7 +-
@@ -72,12 +86,18 @@ Subject: [PATCH] The changes for Windows
  src/std/os/sockopt.md                         |   6 +
  src/std/os/sockopt.ss                         |  33 +-
  src/std/os/winsock.h                          | 353 ++++++++++++++++++
+ src/std/string/path.md                        |   2 +-
+ src/std/string/path.ss                        |  14 +-
+ src/std/text/markup/sink.ss                   |   2 +-
  src/std/time/date.ss                          |  14 +-
  src/tools/build-spec.ss                       |   9 +-
- 70 files changed, 2333 insertions(+), 273 deletions(-)
+ 87 files changed, 3246 insertions(+), 368 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
+ create mode 100644 src/std/os/private-test.ss
+ create mode 100644 src/std/os/private.md
+ create mode 100644 src/std/os/private.ss
  create mode 100644 src/std/os/process-signal-test.ss
  create mode 100644 src/std/os/winsock.h
 
@@ -116,7 +136,7 @@ index a85574927..8f42af8df 100755
  case $(uname -sm) in
      "Linux x86_64") c_entries=auto ;;
 diff --git a/src/build.sh b/src/build.sh
-index 61b7c78c5..df865541c 100755
+index 9b540adaf..39bee23ff 100755
 --- a/src/build.sh
 +++ b/src/build.sh
 @@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
@@ -234,7 +254,7 @@ index 61b7c78c5..df865541c 100755
             -dM -E -x c /dev/null 2>/dev/null | grep -q '^#define __x86_64__ '; then
          export CORCXXFLAGS_GAMBUILD="$flags -mno-vzeroupper"
        fi
-@@ -403,6 +432,12 @@ build_srfi() {
+@@ -408,6 +437,12 @@ build_srfi() {
  build_tools () {
    feedback_low "Building gerbil tools"
    (cd tools && gxi ./build.ss) || die
@@ -247,7 +267,7 @@ index 61b7c78c5..df865541c 100755
    ${CC:-cc} -std=c11 -O2 -Wall -Wextra tools/gxexec.c -o "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" || die
    mv -f "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" "${GERBIL_BUILD_PREFIX}/bin/gxexec" || die
    link_tools
-@@ -414,7 +449,7 @@ link_tools () {
+@@ -419,7 +454,7 @@ link_tools () {
        # Test modules are run by gxtest, not installed as commands.
        case "${tool}" in *-test.ss) continue ;; esac
        toolname=$(basename "${tool}" .ss)
@@ -256,7 +276,7 @@ index 61b7c78c5..df865541c 100755
    done
  }
  
-@@ -462,8 +497,10 @@ build_gerbil() {
+@@ -467,8 +502,10 @@ build_gerbil() {
    build_stage0     || die
    build_stage1     || die
    build_stdlib     || die
@@ -344,7 +364,7 @@ index c10d8484a..235643758 100644
  
  char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index 911f51dec..985f98b99 100644
+index ddc2c74cd..2ac632ff3 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -436,6 +436,9 @@ namespace: gxc
@@ -371,9 +391,9 @@ index 911f51dec..985f98b99 100644
  (def (make-atomic-temp-path target)
    (string-append (path-strip-extension target)
                   ".tmp."
-@@ -494,19 +490,45 @@ namespace: gxc
-                  (symbol->string (gensym))
-                  (path-extension target)))
+@@ -518,19 +514,45 @@ namespace: gxc
+              (cons "env" (append dyld args)))))))))
+    (else args)))
  
 -;; Keep the lock file: waiters must all lock the same inode. Recheck
 -;; freshness inside the lock and publish via atomic rename so concurrent
@@ -387,7 +407,7 @@ index 911f51dec..985f98b99 100644
 -        [ ! -f \"$dst\" ] || [ \"$src\" -nt \"$dst\" ] || exit 0
 -        trap 'rm -f \"$tmp\"' EXIT
 -        \"$@\" && mv -f \"$tmp\" \"$dst\""
--       "sh" source target tmp program (arguments tmp) ...])))
+-       "sh" source target tmp (preserve-dyld-command [program (arguments tmp) ...]) ...])))
 +(cond-expand
 +  ((or windows mingw64 mingw32)
 +   ;; There is no flock or sh. Concurrent builds may both compile an object, but
@@ -426,11 +446,11 @@ index 911f51dec..985f98b99 100644
 +           [ ! -f \"$dst\" ] || [ \"$src\" -nt \"$dst\" ] || exit 0
 +           trap 'rm -f \"$tmp\"' EXIT
 +           \"$@\" && mv -f \"$tmp\" \"$dst\""
-+          "sh" source target tmp program (arguments tmp) ...])))))
++          "sh" source target tmp (preserve-dyld-command [program (arguments tmp) ...]) ...])))))
  
  (def (writable-lock-path? lock-path)
    (with-catch
-@@ -1076,8 +1098,59 @@ namespace: gxc
+@@ -1100,8 +1122,59 @@ namespace: gxc
    (let ((values ssi-code phi-code)
          (generate-meta-code ctx))
      (compile-ssi ssi-code)
@@ -490,7 +510,7 @@ index 911f51dec..985f98b99 100644
  ;; Publish the complete sidecar by renaming a temporary file. Associate it with
  ;; this expansion only after the rename succeeds.
  (def (compile-ssxi-code (ctx :- module-context) records)
-@@ -1188,15 +1261,19 @@ namespace: gxc
+@@ -1212,15 +1285,19 @@ namespace: gxc
                                    " -I " (shell-quote user-staticdir))]))
  
  ;; Gambit evaluates -cc-options in a shell command, so a path in them must be
@@ -681,8 +701,217 @@ index c0431af83..629d7b5f4 100644
          => (lambda ((x :- :fixnum))
               (when (> x 0)
                 (create1 (substring dir 0 x)))
+diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
+index 69d012298..363b39a03 100644
+--- a/src/gerbil/test/compiler-test.ss
++++ b/src/gerbil/test/compiler-test.ss
+@@ -22,6 +22,37 @@
+ 
+ (def compiler-object-lock-test
+   (test-suite "compiler object locks"
++    (cond-expand
++     (windows ; without a lock both can compile, and the last one stays
++      (test-case "a complete object replaces the old one, and a partial one doesn't"
++        (call-with-temporary-directory "gxc-lock"
++          (lambda (dir)
++            (def source (path-expand "source file.scm" dir))
++            (def object (path-expand "object 'file.o" dir))
++            (def lock (string-append object ".lock"))
++            (def (build text status)
++              (gxc#invoke-with-object-file-lock lock object source (path-expand "~~bin/gxi")
++                (lambda (tmp)
++                  ["-e" (object->string `(call-with-output-file ,tmp (lambda (p) (display ,text p))))
++                   "-e" (object->string `(exit ,status))])))
++            (def (contents file)
++              (call-with-input-file file (cut read-line <> #f)))
++            (call-with-output-file source (cut display "source" <>))
++            (let ((first (spawn (cut build "good" 0)))
++                  (second (spawn (cut build "good" 0))))
++              (thread-join! first)
++              (thread-join! second))
++            (check (contents object) => "good")
++            (build "not needed" 0)
++            (check (contents object) => "good")
++            (thread-sleep! 1.1)
++            (call-with-output-file source (cut display "changed" <>))
++            (check-exception (build "partial" 1) syntax-error?)
++            (check (contents object) => "good")
++            (build "better" 0)
++            (check (contents object) => "better")
++            (check (length (directory-files dir)) => 2)))))
++     (else
+     (test-case "contenders recheck freshness under the same lock"
+       (call-with-temporary-directory "gxc-lock"
+         (lambda (dir)
+@@ -51,7 +82,7 @@
+                syntax-error?)
+               (check (contents object) => "good")
+               (check (length (directory-files dir)) => 4))
+-            (check-exception (build) syntax-error?)))))
++            (check-exception (build) syntax-error?)))))))
+     (cond-expand
+      (darwin
+       (test-case "Darwin object lock preserves DYLD library paths across SIP /bin/sh"
+@@ -111,6 +142,16 @@
+                   (setenv "DYLD_FALLBACK_LIBRARY_PATH"))))))))
+      (else (void)))))
+ 
++;; Whether files can be created in a directory. On Windows its access list says that.
++(def (set-read-only! dir read-only?)
++  (cond-expand
++    (windows
++     (run-process (if read-only?
++                    ["icacls" dir "/deny" "*S-1-1-0:(WD,AD)"]
++                    ["icacls" dir "/remove:d" "*S-1-1-0"])))
++    (else
++     (shell-command (string-append (if read-only? "chmod 555 " "chmod 755 ") (object->string dir))))))
++
+ (def compiler-exe-isolation-test
+   (test-suite "compiler executable dependency isolation and reuse"
+     (test-case "both linkers reject a shadowed runtime before writing the stub"
+@@ -134,6 +175,9 @@
+                 syntax-error?))
+              [#f #t])
+             (check (file-exists? (string-append exe "__exe.scm")) => #f)))))
++    (cond-expand
++     (windows (void)) ; it needs symbolic links
++     (else
+     (test-case "stale installed runtime artifacts recompile cleanly without writing to read-only prefix"
+       (call-with-temporary-directory "gxc-exe-stale"
+         (lambda (dir)
+@@ -187,7 +231,7 @@
+             (if saved-build-prefix
+               (setenv "GERBIL_BUILD_PREFIX" saved-build-prefix)
+               (setenv "GERBIL_BUILD_PREFIX"))
+-            (set-load-path! saved-load-path)))))
++            (set-load-path! saved-load-path)))))))
+     (test-case "writable dependencies reuse compiled objects while read-only dependencies isolate parallel builds"
+       (call-with-temporary-directory "gxc-exe-reuse-ro"
+         (lambda (dir)
+@@ -245,7 +289,7 @@
+               ;; Now remove compiled objects, make dep-static read-only, and build both in parallel.
+               (for-each (lambda (f) (when (file-exists? f) (delete-file f)))
+                         [dep-c dep-o (string-append dep-o ".lock") app1-bin app2-bin])
+-              (shell-command (string-append "chmod 555 " (object->string dep-static)))
++              (set-read-only! dep-static #t)
+               (let ((t1 (spawn (lambda ()
+                                  (parameterize ((current-expander-context (make-top-context)))
+                                    (compile-exe app1-src [output-file: app1-bin output-dir: app-lib invoke-gsc: #t optimize: #t])))))
+@@ -258,7 +302,7 @@
+               (check (run-process [app2-bin]) => "ok:two\n")
+               (check (directory-files dep-static) => '("reusetest__shared.scm")))
+             (when (file-exists? dep-static)
+-              (shell-command (string-append "chmod 755 " (object->string dep-static))))
++              (set-read-only! dep-static #f))
+             (set-load-path! saved-load-path)))))))
+ 
+ (def compiler-meta-jobs-test
+@@ -347,8 +391,9 @@
+             '(C js)))))))
+ 
+ (def (must-compile-and-execute path (dependencies []) (inspect-source #f))
+-  (let ((output-dir (make-temporary-file-name "compiler.out"))
+-        (current-load-path (load-path)))
++  (call-with-temporary-directory "compiler.out"
++   (lambda (output-dir)
++    (def current-load-path (load-path))
+     (add-load-path! output-dir)
+     (unwind-protect
+       ;; Fixture exports must not leak into another test's expander context.
+@@ -381,9 +426,7 @@
+           (eval `(import ,modid))
+           (when main-binding
+             ((eval (binding-id main-binding))))))
+-      (set-load-path! current-load-path)
+-      (when (file-exists? output-dir)
+-        (delete-file-or-directory output-dir #t)))))
++      (set-load-path! current-load-path)))))
+ 
+ (def (must-not-compile path)
+   (let (output-dir (make-temporary-file-name "compiler.out"))
+@@ -607,9 +650,18 @@
+         (lambda (out)
+           (def fixtures (path-expand "compiler-test-support" (this-source-directory)))
+           (def (run! . args)
+-            (run-process ["env" (string-append "GERBIL_LOADPATH=" out ":" (getenv "GERBIL_LOADPATH" ""))
+-                          args ...]
+-                         stderr-redirection: #t check-status: #f))
++            (cond-expand
++              (windows ; no env, and : is part of a path
++               (let (saved (getenv "GERBIL_LOADPATH" #f))
++                 (unwind-protect
++                   (begin
++                     (setenv "GERBIL_LOADPATH" (string-append out ";" (or saved "")))
++                     (run-process args stderr-redirection: #t check-status: #f))
++                   (if saved (setenv "GERBIL_LOADPATH" saved) (setenv "GERBIL_LOADPATH")))))
++              (else
++               (run-process ["env" (string-append "GERBIL_LOADPATH=" out ":" (getenv "GERBIL_LOADPATH" ""))
++                             args ...]
++                            stderr-redirection: #t check-status: #f))))
+           ;; each in a compiler of its own
+           (for-each
+             (lambda (name)
+diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
+index bb137d6a4..b2093e1b8 100644
+--- a/src/gerbil/test/gxc-test.ss
++++ b/src/gerbil/test/gxc-test.ss
+@@ -61,6 +61,31 @@
+ (def module-source-file
+   (path-expand "test-lib.ss" this-directory))
+ 
++;; Start gxc with a directory added to the load path. Its output has the errors too.
++(def (open-test-compiler dir args)
++  (cond-expand
++    (windows ; no env, and : is part of a path
++     (let (saved (getenv "GERBIL_LOADPATH" #f))
++       (unwind-protect
++         (begin
++           (setenv "GERBIL_LOADPATH" (string-append dir ";" (or saved "")))
++           (open-input-process [path: "gxc" arguments: args stderr-redirection: #t]))
++         (if saved (setenv "GERBIL_LOADPATH" saved) (setenv "GERBIL_LOADPATH")))))
++    (else
++     (let (path (string-append "GERBIL_LOADPATH=" dir ":" (getenv "GERBIL_LOADPATH" "")))
++       (open-input-process [path: "env" arguments: [path "gxc" args ...] stderr-redirection: #t])))))
++
++;; A message has a path of Windows as Scheme writes it, with \\ twice, or with / as it was given.
++(def (contains-path? text path)
++  (cond-expand
++    (windows
++     (def (same-separators str)
++       (string-join (filter (lambda (x) (not (string-empty? x)))
++                            (string-split (string-map (lambda (c) (if (eq? c #\\) #\/ c)) str) #\/))
++                    #\/))
++     (string-contains (same-separators text) (same-separators path)))
++    (else (string-contains text path))))
++
+ (def (call-with-test-compiler name test)
+   (call-with-temporary-directory name
+     (lambda (dir)
+@@ -70,10 +95,7 @@
+             (display "package: test\n" port)
+             (for-each (lambda (form) (write form port) (newline port)) forms))))
+       (def (compile! name status . flags)
+-        (let* ((path (string-append "GERBIL_LOADPATH=" dir ":" (getenv "GERBIL_LOADPATH" "")))
+-               (child (open-input-process
+-                       [path: "env" arguments: [path "gxc" "-d" dir flags ... (path-expand name dir)]
+-                        stderr-redirection: #t]))
++        (let* ((child (open-test-compiler dir ["-d" dir flags ... (path-expand name dir)]))
+                (out (read-line child #f)))
+           (unwind-protect
+             (check (zero? (process-status child)) => status)
+@@ -602,8 +624,8 @@
+                (lambda (flags)
+                  (let (out (apply compile! "use.ss" #f "-S" "-exe" flags))
+                    (check (string-contains out "cannot replace an installed :std module") ? integer?)
+-                   (check (string-contains out installed) ? integer?)
+-                   (check (string-contains out override) ? integer?)))
++                   (check (contains-path? out installed) ? integer?)
++                   (check (contains-path? out override) ? integer?)))
+                [[] ["-full-program-optimization"]])
+               (delete-file override)))
+           (write-source! "use.ss" '((import :std/struct/queue) (export main) (def (main) (void))))
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 5282147d4..4913f6e46 100644
+index 732ca45d6..7061f22a2 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
 @@ -3,6 +3,12 @@
@@ -698,7 +927,7 @@ index 5282147d4..4913f6e46 100644
  (def (build-spec . _)
    `(;; v0.19 stdlib
      (gxc: "build-config" (extra-inputs: ("build-features.ss")))
-@@ -57,20 +63,20 @@
+@@ -57,20 +63,21 @@
      "ffi"
      "ffi-test-support"
      "os/error"
@@ -707,6 +936,7 @@ index 5282147d4..4913f6e46 100644
 -    "os/fcntl"
 -    "os/flock"
 +    (gxc: "os/device" ,@winsock-options ,@(include-gambit-sharp))
++    "os/private"
 +    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE" ,@winsock-options)
 +    (gxc: "os/fcntl" ,@winsock-options)
 +    (gxc: "os/flock" ,@winsock-options)
@@ -727,7 +957,7 @@ index 5282147d4..4913f6e46 100644
      (gxc: "os/memory-native" (extra-inputs: ("os/memory-native.h")))
      "os/memory"
      "os/pid"
-@@ -291,6 +297,12 @@
+@@ -291,6 +298,12 @@
                             (if (enable-shared?)
                               [(string-append "-L" (gerbil-libdir)) "-lgambit"]
                               []))))
@@ -740,7 +970,7 @@ index 5282147d4..4913f6e46 100644
        (else
         `(gxc: "net/ssl/libssl"
  	      "-ld-options" ,(ldflags "libssl" "-lssl"))))
-@@ -302,7 +314,10 @@
+@@ -302,7 +315,10 @@
      (gxc: "net/ssl/authority"
            "-cc-options" ,(cppflags "libssl" "")
            "-ld-options" ,(append-options (ldflags "libssl" "-lssl")
@@ -752,7 +982,7 @@ index 5282147d4..4913f6e46 100644
      "net/ssl/interface"
      "net/ssl/socket"
      "net/ssl/client"
-@@ -368,6 +383,7 @@
+@@ -368,6 +384,7 @@
  
      "net/uri"
      "net/url"
@@ -780,10 +1010,10 @@ index 49f42ec01..14be73000 100644
 +    (apply make spec dependency-processes: #t args)))
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
 new file mode 100644
-index 000000000..38374d1ba
+index 000000000..27a7e428a
 --- /dev/null
 +++ b/src/std/build-windows.ss
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,107 @@
 +;;; -*- Gerbil -*-
 +;;; The modules of build-spec.ss that work on Windows. The rest needs what :std doesn't have
 +;;; there yet: sockets, signals and processes, or a module that uses them.
@@ -814,7 +1044,7 @@ index 000000000..38374d1ba
 +    "net/smtp/interface" "net/smtp/session" "net/smtp/client" "net/smtp/connection"
 +    "net/smtp/auth" "net/smtp/api" "net/smtp" "net/repl" "net/s3/client" "net/s3"
 +    "net/waf/operator" "net/waf/rule" "net/waf/url" "net/waf"
-+    "os/fcntl" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
++    "os/fcntl" "os/private" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
 +    "log/rotate" "log/api" "log" "db/connpool" "db"
 +    "encoding/protobuf/google/protobuf/any" "encoding/protobuf/google/protobuf/descriptor"
 +    "encoding/protobuf/google/protobuf/duration" "encoding/protobuf/google/protobuf/empty"
@@ -883,7 +1113,8 @@ index 000000000..38374d1ba
 +    "ensemble/ucan/interface" "ensemble/ucan/did" "ensemble/ucan/util" "ensemble/ucan/signing"
 +    "ensemble/ucan/cap" "ensemble/ucan/ext" "ensemble/ucan/db" "ensemble/ucan/context"
 +    "ensemble/keystore/interface" "ensemble/keystore/crypto" "ensemble/keystore/store"
-+    "ensemble/keystore/memory"
++    "ensemble/keystore/memory" "ensemble/keystore/persistent"
++    "ensemble/keystore/api" "ensemble/keystore"
 +    "net/http/server/encoding"))
 +
 +(def (windows-build-spec spec)
@@ -1265,6 +1496,202 @@ index 33437ed96..b700255f0 100644
                            args ...]
                           stderr-redirection: #t check-status: #f))
            (create-directory src)
+diff --git a/src/std/ensemble/keystore.md b/src/std/ensemble/keystore.md
+index 1aa7adcea..51cb012fc 100644
+--- a/src/std/ensemble/keystore.md
++++ b/src/std/ensemble/keystore.md
+@@ -54,7 +54,8 @@ It contains `keys` (the encrypted identity snapshot), individual `pass-<hex>`
+ credential records and `lock` (a stable advisory lock file), each owned by that user with mode `0600`. Regular files must have one
+ link. Unsafe file types, symlinks, ownership, or modes are rejected rather
+ than repaired. Parent directories must be trusted: path-replacement and
+-symlink races are outside the threat model.
++symlink races are outside the threat model. On Windows, where files have no such
++modes, they must be [private](../os/private.md) instead.
+ 
+ Readers acquire a shared lock; insertion and generation acquire an exclusive
+ lock. Each operation reads its selected snapshot or credential record while locked,
+diff --git a/src/std/ensemble/keystore/persistent-test.ss b/src/std/ensemble/keystore/persistent-test.ss
+index 2e1b62a9a..c1a23436a 100644
+--- a/src/std/ensemble/keystore/persistent-test.ss
++++ b/src/std/ensemble/keystore/persistent-test.ss
+@@ -16,6 +16,9 @@
+         :std/ensemble/ucan/did
+         :std/ensemble/keystore
+         ./crypto)
++(cond-expand
++  (windows (import :std/os/private))
++  (else))
+ (export persistent-test)
+ 
+ ;; Read a test-owned snapshot verbatim to detect unintended on-disk changes.
+@@ -30,10 +33,34 @@
+ 
+ ;; Use argv, not a shell, and never repair modes in the implementation under test.
+ (def (test-chmod (path : :string) (mode : :string)) => :string
+-  (run-process ["chmod" mode path]))
++  (cond-expand
++    (windows
++     ;; an access list instead of a mode: only whether others can read
++     (run-process
++       (if (member mode '("0700" "0600"))
++         ["icacls" path "/remove" "*S-1-1-0"]
++         ["icacls" path "/grant" "*S-1-1-0:R"])))
++    (else (run-process ["chmod" mode path]))))
+ 
+ (def (test-file-mode (path : :string)) => :fixnum
+-  (bitwise-and #o7777 (file-info-mode (file-info path))))
++  (cond-expand
++    (windows
++     (let ((directory? (eq? (file-type path) 'directory)) (private? (private-path? path)))
++       (if directory? (if private? #o700 #o755) (if private? #o600 #o644))))
++    (else (bitwise-and #o7777 (file-info-mode (file-info path))))))
++
++;; Windows lets everybody make a junction, or another name of a file, but not a symbolic link.
++(def (test-link (target : :string) (path : :string)) => :void
++  (cond-expand
++    (windows
++     (run-process ["cmd" "/c" "mklink" (if (eq? (file-type target) 'directory) "/J" "/H") path target])
++     (void))
++    (else (create-symbolic-link target path))))
++
++(def (test-delete-link (path : :string)) => :void
++  (cond-expand
++    (windows (delete-file-or-directory path))
++    (else (delete-file path))))
+ 
+ ;; Recognize expected storage failures, unwrapping Gambit runtime exceptions
+ ;; without treating unrelated programming errors as successful rejection tests.
+@@ -255,24 +282,24 @@
+                      [lock-path "0644" "0600"]])
+                   (unwind-protect
+                     (begin
+-                      (create-symbolic-link path alias)
++                      (test-link path alias)
+                       (test-reject-open alias pass)
+                       (check-exception
+                         (let (s (create-persistent-keystore alias pass))
+                           (unwind-protect (void) (Closer-close s)))
+                          test-storage-error?))
+-                    (when (file-exists? alias) (delete-file alias)))
++                    (when (file-exists? alias) (test-delete-link alias)))
+                   (for-each
+                     (lambda (target)
+                       (let (saved (string-append target ".saved"))
+                         (rename-file target saved)
+                         (unwind-protect
+                           (begin
+-                            (create-symbolic-link saved target)
++                            (test-link saved target)
+                             (test-reject-open path pass)
+                             (check (test-read-snapshot key-path) => good))
+                           (begin
+-                            (when (file-exists? target) (delete-file target))
++                            (when (file-exists? target) (test-delete-link target))
+                             (rename-file saved target)))))
+                     [key-path lock-path])
+                   (let (tampered (u8vector-copy good))
+diff --git a/src/std/ensemble/keystore/persistent.ss b/src/std/ensemble/keystore/persistent.ss
+index 802175d8c..8687a36de 100644
+--- a/src/std/ensemble/keystore/persistent.ss
++++ b/src/std/ensemble/keystore/persistent.ss
+@@ -14,11 +14,14 @@
+         ./interface
+         ./crypto
+         ./store)
++(cond-expand
++  (windows (import :std/os/private))
++  (else))
+ (export create-persistent-keystore
+         open-persistent-keystore)
+ 
+ ;; Persistent backend state. The lock device is stable across snapshot renames;
+-;; lock-info records its identity so replacing the sidecar is detected.
++;; lock-id records its identity so replacing the sidecar is detected.
+ (defstruct (persistent-keystore-impl keystore)
+   ((path :- :string)
+    (owner :- :t)
+@@ -26,7 +29,7 @@
+    (lock-path :- :string)
+    (directory :- :t)
+    (lock :- :t)
+-   (lock-info :- :t))
++   (lock-id :- :t))
+   final: #t transparent: #f)
+ 
+ ;; Path-based checks assume trusted ancestors and exclude symlink/replacement
+@@ -61,12 +64,21 @@
+   => :file-info
+   (let (info (file-info path #f))
+     (unless (and (eq? (file-info-type info) type)
+-                 (fx= (fxand (file-info-mode info) #o7777) mode)
+-                 (fx= (file-info-owner info) owner)
+-                 (or (eq? type 'directory) (fx= (file-info-number-of-links info) 1)))
++                 (cond-expand
++                   (windows (private-path? path))
++                   (else
++                    (and (fx= (fxand (file-info-mode info) #o7777) mode)
++                         (fx= (file-info-owner info) owner)
++                         (or (eq? type 'directory) (fx= (file-info-number-of-links info) 1))))))
+       (raise-io-error persistent-keystore "unsafe keystore file type, owner or permissions"))
+     info))
+ 
++;; Tell whether two checks of a path met the same file.
++(def (keystore-file-identity (path : :string) (info : :file-info)) => :t
++  (cond-expand
++    (windows (file-identity path))
++    (else [(file-info-device info) (file-info-inode info)])))
++
+ ;; Determine the owner assigned to files created by this process using an
+ ;; exclusively created temporary file, which the helper closes and deletes.
+ (def (keystore-current-owner) => :fixnum
+@@ -99,8 +111,7 @@
+       (begin
+         (keystore-check-path self.path 'directory #o700 self.owner)
+         (let (info (keystore-check-path self.lock-path 'regular #o600 self.owner))
+-          (unless (and (= (file-info-device info) (file-info-device self.lock-info))
+-                       (= (file-info-inode info) (file-info-inode self.lock-info)))
++          (unless (equal? (keystore-file-identity self.lock-path info) self.lock-id)
+             (raise-io-error persistent-keystore "keystore lock file replaced")))
+         (set! validated? #t))
+       (unless validated? (persistent-keystore-unlock! self)))))
+@@ -220,14 +231,18 @@
+       ;; keystore-init! must unwind its transaction lock before devices close.
+       (unwind-protect
+         (begin
+-          (when create? (create-directory [path: path permissions: #o700]))
++          (when create?
++            (cond-expand
++              (windows (create-private-directory path))
++              (else (create-directory [path: path permissions: #o700]))))
+           (keystore-check-path path 'directory #o700 owner)
+           (set! self.directory (open-file-device path (fxior O_RDONLY O_DIRECTORY O_NOFOLLOW) 0))
+           (unless create? (keystore-check-path lock-path 'regular #o600 owner))
+           (set! self.lock
+             (open-file-device lock-path
+               (fxior O_RDWR O_NOFOLLOW (if create? (fxior O_CREAT O_EXCL) 0)) #o600))
+-          (set! self.lock-info (keystore-check-path lock-path 'regular #o600 owner))
++          (set! self.lock-id
++            (keystore-file-identity lock-path (keystore-check-path lock-path 'regular #o600 owner)))
+           (persistent-keystore-lock! self create?)
+           (unwind-protect!
+             (if create?
+@@ -245,8 +260,14 @@
+                     (raise-io-error persistent-keystore
+                       "keystore created; parent directory fsync failed" e))
+                   (lambda ()
+-                    (let (parent (open-input-file/lock (path-directory path)
+-                                   flags: (fxior O_RDONLY O_DIRECTORY)))
++                    (let (parent (cond-expand
++                                   ;; a directory can't have a lock on Windows
++                                   (windows
++                                    (open-file-device (path-directory path)
++                                                      (fxior O_RDONLY O_DIRECTORY) 0))
++                                   (else
++                                    (open-input-file/lock (path-directory path)
++                                      flags: (fxior O_RDONLY O_DIRECTORY)))))
+                       (unwind-protect!
+                         (file-device-sync parent)
+                         (device-close parent))))))
 diff --git a/src/std/interactive-test.ss b/src/std/interactive-test.ss
 index 13e5ccc78..f3d1a6069 100644
 --- a/src/std/interactive-test.ss
@@ -1309,42 +1736,103 @@ index f6392b3be..155a8ad72 100644
  #### unix-connect
  
  ```scheme def
+diff --git a/src/std/io/bio/api.md b/src/std/io/bio/api.md
+index 634fde542..89df4ab6f 100644
+--- a/src/std/io/bio/api.md
++++ b/src/std/io/bio/api.md
+@@ -126,7 +126,7 @@ See [`open-memory-buffered-writer`](../../io.md#open-memory-buffered-reader) in
+ 
+ For textual ports, wraps via string-port-output-buffer so that complete
+ UTF-8 sequences are flushed as chars to the port. For binary ports, wraps
+-directly via port-output-buffer.
++directly via port-output-buffer. The console of Windows counts as textual.
+ 
+ See [`open-output-port-buffered-writer`](../../io.md#open-input-port-buffered-reader) in the Buffered byte streams reference.
+ 
 diff --git a/src/std/io/bio/api.ss b/src/std/io/bio/api.ss
-index d97785302..0e952912b 100644
+index d97785302..d77387ba1 100644
 --- a/src/std/io/bio/api.ss
 +++ b/src/std/io/bio/api.ss
-@@ -63,12 +63,21 @@
-   (BufferedWriter
-    (make-memory-output-buffer buffer #f cached? 0)))
- 
-+;; The console of Windows has characters of 16 bits: bytes given to its port are taken as halves of characters.
-+(cond-expand
-+  ((and ,(compilation-target? C) windows)
-+   (def (byte-port? port)
-+     => :boolean
-+     (and (binary-port? port) (not (tty? port)))))
-+  (else
-+   (defrule (byte-port? port) (binary-port? port))))
-+
- ;; Gambit disallows byte reads while decoded characters or a peeked EOF
- ;; are pending. Keep reading such a port as text for the reader's lifetime
+@@ -68,7 +68,7 @@
  ;; so we don't mix a UTF-8 prefix with bytes in the port's original encoding.
  (def (open-input-port-buffered-reader (port : :port) (buffer-or-size default-buffer-size))
    => BufferedReader
 -  (if (and (binary-port? port) (zero? (input-port-characters-buffered port)))
-+  (if (and (byte-port? port) (zero? (input-port-characters-buffered port)))
++  (if (and (port-of-bytes? port) (zero? (input-port-characters-buffered port)))
      (BufferedReader (make-port-input-buffer port #f #f 0 0))
      (open-string-port-buffered-reader port buffer-or-size)))
  
-@@ -77,7 +86,7 @@
+@@ -77,7 +77,7 @@
  ;; For binary ports, wraps directly via port-output-buffer.
  (def (open-output-port-buffered-writer (port : :port) (buffer-or-size default-buffer-size))
    => BufferedWriter
 -  (if (binary-port? port)
-+  (if (byte-port? port)
++  (if (port-of-bytes? port)
      (BufferedWriter (make-port-output-buffer port #f))
      (open-string-port-buffered-writer port buffer-or-size)))
  
+diff --git a/src/std/io/bio/port.ss b/src/std/io/bio/port.ss
+index d7e0027b3..b5a3a8d0b 100644
+--- a/src/std/io/bio/port.ss
++++ b/src/std/io/bio/port.ss
+@@ -541,7 +541,12 @@
+ (def (string-port-flush (spob : string-port-output-buffer))
+   => :void
+   (__check-buffer-open! string-port-flush spob)
+-  (__bio-flush-output spob __string-port-drain!))
++  (__bio-flush-output spob __string-port-drain!)
++  ;; the console is a port of bytes elsewhere, and port-flush forces its output
++  (cond-expand
++    ((and ,(compilation-target? C) windows)
++     (when (tty? spob.port) (force-output spob.port)))
++    (else (void))))
+ 
+ (defrule (string-port-output-close-impl! output-buffer)
+   (using (spob output-buffer :- string-port-output-buffer)
+diff --git a/src/std/io/bio/types.md b/src/std/io/bio/types.md
+index 4071b3530..d6a0d7a4d 100644
+--- a/src/std/io/bio/types.md
++++ b/src/std/io/bio/types.md
+@@ -25,6 +25,7 @@ bytes, and unused capacity. Only the middle interval belongs to the next read.
+ | [`message-input-buffer`](#message-input-buffer) | Tracks a framed message received from an underlying reader. |
+ | [`message-output-buffer`](#message-output-buffer) | Accumulates one message before sending its length and contents. |
+ | [`port-input-buffer`](#port-input-buffer) | Adapts a byte input port and tracks bytes put back by the reader. |
++| [`port-of-bytes?`](#port-of-bytes) | Test whether a port takes and gives bytes. |
+ | [`port-output-buffer`](#port-output-buffer) | Adapt a byte port's output buffer to `BufferedWriter`. |
+ | [`reader-input-buffer`](#reader-input-buffer) | Refills its byte buffer through a `Reader`. |
+ | [`sink-output-buffer`](#sink-output-buffer) | Drains buffered bytes through a `Sink`. |
+@@ -140,6 +141,15 @@ Accumulates one message before sending its length and contents.
+ 
+ Adapts a byte input port and tracks bytes put back by the reader.
+ 
++#### port-of-bytes?
++
++```scheme def
++(def (port-of-bytes? (port : :port)) => :boolean)
++```
++
++Test whether a port takes and gives bytes. It is false for the console on
++Windows, which has characters only.
++
+ #### port-output-buffer
+ 
+ ```scheme def
+diff --git a/src/std/io/bio/types.ss b/src/std/io/bio/types.ss
+index a923a03ff..5ec658608 100644
+--- a/src/std/io/bio/types.ss
++++ b/src/std/io/bio/types.ss
+@@ -83,3 +83,11 @@
+ (defstruct (string-port-output-buffer basic-output-buffer)
+   ((port :- :port))   ; the underlying textual port
+   final: #t)
++
++;; Does the port take and give bytes? On Windows the console has UTF-16 characters,
++;; though Gambit counts it as a binary port.
++(def (port-of-bytes? (port : :port)) => :boolean
++  (and (binary-port? port)
++       (cond-expand
++         ((and ,(compilation-target? C) windows) (not (tty? port)))
++         (else #t))))
 diff --git a/src/std/io/socket/api.ss b/src/std/io/socket/api.ss
 index 667cf1e17..68678e882 100644
 --- a/src/std/io/socket/api.ss
@@ -1384,21 +1872,23 @@ index fcd621f85..8d7ead1db 100644
               (_ (thread-yield!))
               (cli (udp-socket)))
 diff --git a/src/std/io/tempfile.md b/src/std/io/tempfile.md
-index b8930e401..e00083e4e 100644
+index b8930e401..e09982f0f 100644
 --- a/src/std/io/tempfile.md
 +++ b/src/std/io/tempfile.md
-@@ -12,6 +12,9 @@ returns.
+@@ -12,6 +12,11 @@ returns.
  (import :std/io/tempfile)
  ```
  
 +The directory is `TMPDIR`, or `/tmp`. On Windows it is `TMPDIR`, `TMP`, `TEMP` or
-+`USERPROFILE`, the first that is set.
++`USERPROFILE`, the first that is set. Windows doesn't delete the file of a compiled
++module that the program has loaded: `call-with-temporary-directory` then prints a
++warning, and the directory stays.
 +
  ## Exports
  
  | Binding | Description |
 diff --git a/src/std/io/tempfile.ss b/src/std/io/tempfile.ss
-index 2c0d4b96a..11f3ccc65 100644
+index 2c0d4b96a..aa6cbc49c 100644
 --- a/src/std/io/tempfile.ss
 +++ b/src/std/io/tempfile.ss
 @@ -15,7 +15,15 @@
@@ -1418,8 +1908,331 @@ index 2c0d4b96a..11f3ccc65 100644
  
  (def {R} (call-with-temporary-file-name (prefix : :string)
                                          (proc   : (Fn (:string) R))
+@@ -48,12 +56,50 @@
+                                         (proc   : (Fn (:string) R))
+                                         suffix: (suffix : :string := ""))
+   => (:- R)
+-  (call-with-temporary-file-name
+-   prefix
+-   (lambda (tmp)
+-     (create-directory tmp)
+-     (proc tmp))
+-   suffix: suffix))
++  (let (tmp (make-temporary-file-name prefix suffix: suffix))
++    (unwind-protect
++      (begin
++        (create-directory tmp)
++        (proc tmp))
++      (clear-temporary-directory! tmp))))
++
++(cond-expand
++  (windows
++   ;; Windows doesn't delete the object file of a module that is loaded. The directory
++   ;; stays then, with a warning; any other error is still raised.
++   (def (clear-temporary-directory! (name : :string))
++     => :void
++     (with-catch
++      (lambda (e)
++        (if (object-file-below? name)
++          (let (port (current-error-port))
++            (display "*** WARNING cannot delete a temporary directory with a loaded module: " port)
++            (display name port)
++            (newline port))
++          (raise e)))
++      (cut clear-temporary-file! name)))
++
++   (def (object-file-below? (directory : :string))
++     => :boolean
++     (ormap (lambda (name)
++              (let (path (path-expand name directory))
++                (if (eq? (file-type path) 'directory)
++                  (object-file-below? path)
++                  (object-file? name))))
++            (directory-files [path: directory ignore-hidden: 'dot-and-dot-dot])))
++
++   ;; module~0.o1
++   (def (object-file? (name : :string))
++     => :boolean
++     (let (extension (path-extension name))
++       (and (fx> (string-length extension) 2)
++            (string-prefix? ".o" extension)
++            (string->number (substring extension 2 (string-length extension)))
++            #t))))
++  (else
++   (def (clear-temporary-directory! (name : :string))
++     => :void
++     (clear-temporary-file! name))))
+ 
+ (def (make-temporary-file-name (prefix : :string)
+                                suffix: (suffix : :string := ""))
+diff --git a/src/std/make-test.ss b/src/std/make-test.ss
+index d26c15efe..047674235 100644
+--- a/src/std/make-test.ss
++++ b/src/std/make-test.ss
+@@ -16,6 +16,125 @@
+         ./make)
+ (export make-test)
+ 
++;; What stands in for a compiler and always fails.
++(def (failing-program directory)
++  (cond-expand
++    (windows
++     (let (path (path-expand "false.cmd" directory))
++       (write-file-string path "@exit /b 1\n")
++       path))
++    (else "/bin/false")))
++
++(cond-expand
++  (windows
++   ;; Windows doesn't run shell scripts, and cmd parses arguments again. This is one program
++   ;; for all the wrappers of these tests; a copy does what its name says.
++   (def worker-source
++     '((import :std/ffi)
++       (export main)
++       (C-ffi-macrology)
++       (C-include "<process.h>")
++       (def-C-lambda getpid () int "_getpid")
++       (def pid (number->string (getpid)))
++       (def (note directory name (text ""))
++         (call-with-output-file (path-expand name directory) (cut display text <>)))
++       (def (files directory prefix)
++         (filter (cut string-prefix? prefix <>) (directory-files directory)))
++       (def (run program args)
++         (let (process (open-process [path: program arguments: args stdin-redirection: #f
++                                      stdout-redirection: #f stderr-redirection: #f]))
++           (quotient (process-status process) 256)))
++       (def (has? args text)
++         (ormap (cut string-contains <> text) args))
++       ;; a compiler that fails, and one that runs until it is killed
++       (def (cancel args)
++         (let (state (getenv "GERBIL_MAKE_TEST_STATE"))
++           (cond
++            ((and (getenv "GERBIL_MAKE_TEST_NATIVE" #f) (has? args "blocked.ss"))
++             (run (getenv "GERBIL_MAKE_TEST_GXC") args))
++            ((has? args "failure.ss")
++             (let loop ()
++               (unless (file-exists? (path-expand "blocked.pid" state))
++                 (thread-sleep! .01)
++                 (loop)))
++             (let loop ((i 0))
++               (when (< i 32768)
++                 (display "worker output exceeds pipe capacity\n")
++                 (loop (+ i 1))))
++             (force-output)
++             (display "final worker diagnostic\n" (current-error-port))
++             17)
++            (else
++             (note state "blocked.pid.new" (string-append pid "\n"))
++             (rename-file (path-expand "blocked.pid.new" state) (path-expand "blocked.pid" state))
++             (thread-sleep! 60)
++             0))))
++       ;; the real compiler, with a record of how many run
++       (def (count-active program args check-parallel?)
++         (let ((state (getenv "GERBIL_MAKE_SCHED_STATE"))
++               (active (string-append "active." pid)) (native (string-append "root-native." pid)))
++           (note state active)
++           (let (count (length (files state "active.")))
++             (let retry ((attempts 100))
++               (with-catch
++                (lambda (e) (if (zero? attempts) (raise e) (begin (thread-sleep! .01) (retry (- attempts 1)))))
++                (lambda ()
++                  (call-with-output-file [path: (path-expand "counts.log" state) append: #t]
++                    (lambda (port) (display (string-append (number->string count) "\n") port)))))))
++           (when (and check-parallel?
++                      (ormap (lambda (arg) (and (string-contains arg "root") (string-contains arg ".scm"))) args))
++             (note state native)
++             (let loop ((i 0))
++               (cond
++                ((>= (length (files state "root-native.")) 2)
++                 (note state "root-native-parallel" "parallel"))
++                ((< i 100) (thread-sleep! .05) (loop (+ i 1))))))
++           (let (status (run program args))
++             (for-each (lambda (name)
++                         (let (path (path-expand name state))
++                           (when (file-exists? path) (delete-file path))))
++                       [active native])
++             status)))
++       (def (main . args)
++         (let (name (path-strip-extension (path-strip-directory (car (command-line)))))
++           (exit
++             (cond
++              ((equal? name "gxc-wrap") (count-active (getenv "GERBIL_MAKE_TEST_GXC") args #f))
++              ((equal? name "gsc-wrap") (count-active (getenv "GERBIL_MAKE_TEST_GSC") args #t))
++              (else (cancel args))))))))
++
++   (def worker-program #f)
++   (def (install-worker! path)
++     (unless worker-program
++       (let* ((directory (make-temporary-file-name "gerbil-make-worker-"))
++              (source (path-expand "wrapper.ss" directory))
++              (program (path-expand "wrapper.exe" directory)))
++         (create-directory directory)
++         (call-with-output-file source
++           (lambda (port)
++             (display "package: make-test\n" port)
++             (for-each (lambda (form) (write form port) (newline port)) worker-source)))
++         (let (process (open-process [path: (path-expand "~~bin/gxc") stdout-redirection: #f stderr-redirection: #f
++                                      arguments: ["-exe" "-d" directory "-o" program source]]))
++           (check (process-status process) => 0))
++         (set! worker-program program)))
++     (copy-file worker-program (string-append path ".exe"))))
++  (else))
++
++(def (process-alive? pid)
++  (cond-expand
++    (windows
++     (let (process (open-process [path: "tasklist" arguments: ["/NH" "/FI" (string-append "PID eq " pid)]
++                                  stderr-redirection: #t]))
++       (try (and (string-contains (or (read-line process #f) "") pid) #t)
++            (finally (close-port process)))))
++    (else
++     (let (process (open-process
++                    [path: "/bin/sh"
++                     arguments: ["-c" "kill -0 \"$1\" 2>/dev/null" "worker-probe" pid]]))
++       (try (zero? (process-status process))
++            (finally (close-port process)))))))
++
+ (def (test-build-lock)
+   (call-with-temporary-directory "gerbil-make-lock-"
+     (lambda (directory)
+@@ -576,7 +695,7 @@
+       (write-source "upstream.ss" '((export value) (def (value) => :fixnum 7)))
+       ;; Failing native compilation leaves the provider pending. Its dependent
+       ;; must not publish any output until the repaired provider is usable.
+-      (setenv "GERBIL_GSC" "/bin/false")
++      (setenv "GERBIL_GSC" (failing-program directory))
+       (check-exception (build)
+                        (lambda (exn)
+                          (syntax-error? (if (uncaught-exception? exn)
+@@ -621,14 +740,20 @@
+         ["dependent.ss" . "(import ./failure ./blocked) (def result value)\n"]])
+       ;; Both children are running before failure. The blocked child ignores TERM
+       ;; so cancellation must also exercise its bounded KILL/reap fallback.
+-      (with-output-to-file [path: wrapper permissions: #o755]
+-        (lambda ()
+-          (display "#!/bin/sh\n")
+-          (when native?
+-            (display "case \"$*\" in *blocked.ss*) exec ")
+-            (write (path-expand "~~bin/gxc"))
+-            (display " \"$@\";; esac\n"))
+-          (display "case \"$*\" in\n*failure.ss*)\n  while [ ! -f \"$GERBIL_MAKE_TEST_STATE/blocked.pid\" ]; do sleep 0.01; done\n  awk 'BEGIN { for (i=0; i<32768; i++) print \"worker output exceeds pipe capacity\" }'\n  echo 'final worker diagnostic' >&2\n  exit 17;;\n*)\n  trap '' TERM\n  echo $$ > \"$GERBIL_MAKE_TEST_STATE/blocked.pid\"\n  exec sleep 60;;\nesac\n")))
++      (cond-expand
++        (windows
++         (install-worker! wrapper)
++         (setenv "GERBIL_MAKE_TEST_GXC" (path-expand "~~bin/gxc"))
++         (if native? (setenv "GERBIL_MAKE_TEST_NATIVE" "1") (setenv "GERBIL_MAKE_TEST_NATIVE")))
++        (else
++         (with-output-to-file [path: wrapper permissions: #o755]
++           (lambda ()
++             (display "#!/bin/sh\n")
++             (when native?
++               (display "case \"$*\" in *blocked.ss*) exec ")
++               (write (path-expand "~~bin/gxc"))
++               (display " \"$@\";; esac\n"))
++             (display "case \"$*\" in\n*failure.ss*)\n  while [ ! -f \"$GERBIL_MAKE_TEST_STATE/blocked.pid\" ]; do sleep 0.01; done\n  awk 'BEGIN { for (i=0; i<32768; i++) print \"worker output exceeds pipe capacity\" }'\n  echo 'final worker diagnostic' >&2\n  exit 17;;\n*)\n  trap '' TERM\n  echo $$ > \"$GERBIL_MAKE_TEST_STATE/blocked.pid\"\n  exec sleep 60;;\nesac\n")))))
+       (setenv "GERBIL_GXC" wrapper)
+       (when native? (setenv "GERBIL_GSC" wrapper))
+       (setenv "GERBIL_MAKE_TEST_STATE" directory)
+@@ -652,13 +777,7 @@
+                    (time->seconds (file-last-modification-time pidfile)))
+                 45)
+              => #t)
+-      (let (process (open-process
+-                     [path: "/bin/sh"
+-                      arguments: ["-c" "kill -0 \"$1\" 2>/dev/null" "worker-probe"
+-                                  (call-with-input-file pidfile read-line)]]))
+-        (try
+-         (check (zero? (process-status process)) => #f)
+-         (finally (close-port process))))
++      (check (process-alive? (call-with-input-file pidfile read-line)) => #f)
+       (finally
+        (if saved-gxc (setenv "GERBIL_GXC" saved-gxc) (setenv "GERBIL_GXC"))
+        (if saved-gsc (setenv "GERBIL_GSC" saved-gsc) (setenv "GERBIL_GSC"))
+@@ -688,7 +807,7 @@
+                   "(export value)\n(begin-foreign (c-declare \"#ifndef MAKE_TEST_OPTION\\n#error missing native option\\n#endif\\n\"))\n(def value 7)\n")
+       ;; foreground: must bypass the child executable, and the trailing native
+       ;; options must survive normalization of the preceding copy specification.
+-      (setenv "GERBIL_GXC" "/bin/false")
++      (setenv "GERBIL_GXC" (failing-program directory))
+       (with-output-to-string
+         (lambda ()
+           (make '((copy: "payload.txt")
+@@ -734,32 +853,38 @@
+           ((null? rest) #f)
+           ((pred (car rest)) i)
+           (else (loop (cdr rest) (fx1+ i))))))
+-     (def (write-wrapper path target check-parallel?)
+-       (with-output-to-file [path: path permissions: #o755]
+-         (lambda ()
+-           (display "#!/bin/sh\n")
+-           (display "touch \"$GERBIL_MAKE_SCHED_STATE/active.$$\"\n")
+-           (display "count=$(ls \"$GERBIL_MAKE_SCHED_STATE\"/active.* 2>/dev/null | wc -l | tr -d ' ')\n")
+-           (display "echo \"$count\" >> \"$GERBIL_MAKE_SCHED_STATE/counts.log\"\n")
+-           (when check-parallel?
+-             (display "case \"$*\" in *root*.scm*)\n")
+-             (display "  touch \"$GERBIL_MAKE_SCHED_STATE/root-native.$$\"\n")
+-             (display "  i=0\n")
+-             (display "  while [ \"$i\" -lt 100 ]; do\n")
+-             (display "    n=$(ls \"$GERBIL_MAKE_SCHED_STATE\"/root-native.* 2>/dev/null | wc -l | tr -d ' ')\n")
+-             (display "    if [ \"$n\" -ge 2 ]; then\n")
+-             (display "      echo parallel > \"$GERBIL_MAKE_SCHED_STATE/root-native-parallel\"\n")
+-             (display "      break\n")
+-             (display "    fi\n")
+-             (display "    sleep 0.05\n")
+-             (display "    i=$((i + 1))\n")
+-             (display "  done;;\n")
+-             (display "esac\n"))
+-           (write target)
+-           (display " \"$@\"\n")
+-           (display "rc=$?\n")
+-           (display "rm -f \"$GERBIL_MAKE_SCHED_STATE/active.$$\" \"$GERBIL_MAKE_SCHED_STATE/root-native.$$\"\n")
+-           (display "exit $rc\n"))))
++     (cond-expand
++       (windows
++        (def (write-wrapper path target check-parallel?)
++          (install-worker! path)
++          (setenv (if check-parallel? "GERBIL_MAKE_TEST_GSC" "GERBIL_MAKE_TEST_GXC") target)))
++       (else
++        (def (write-wrapper path target check-parallel?)
++          (with-output-to-file [path: path permissions: #o755]
++            (lambda ()
++              (display "#!/bin/sh\n")
++              (display "touch \"$GERBIL_MAKE_SCHED_STATE/active.$$\"\n")
++              (display "count=$(ls \"$GERBIL_MAKE_SCHED_STATE\"/active.* 2>/dev/null | wc -l | tr -d ' ')\n")
++              (display "echo \"$count\" >> \"$GERBIL_MAKE_SCHED_STATE/counts.log\"\n")
++              (when check-parallel?
++                (display "case \"$*\" in *root*.scm*)\n")
++                (display "  touch \"$GERBIL_MAKE_SCHED_STATE/root-native.$$\"\n")
++                (display "  i=0\n")
++                (display "  while [ \"$i\" -lt 100 ]; do\n")
++                (display "    n=$(ls \"$GERBIL_MAKE_SCHED_STATE\"/root-native.* 2>/dev/null | wc -l | tr -d ' ')\n")
++                (display "    if [ \"$n\" -ge 2 ]; then\n")
++                (display "      echo parallel > \"$GERBIL_MAKE_SCHED_STATE/root-native-parallel\"\n")
++                (display "      break\n")
++                (display "    fi\n")
++                (display "    sleep 0.05\n")
++                (display "    i=$((i + 1))\n")
++                (display "  done;;\n")
++                (display "esac\n"))
++              (write target)
++              (display " \"$@\"\n")
++              (display "rc=$?\n")
++              (display "rm -f \"$GERBIL_MAKE_SCHED_STATE/active.$$\" \"$GERBIL_MAKE_SCHED_STATE/root-native.$$\"\n")
++              (display "exit $rc\n"))))))
+      (try
+       (create-directory srcdir)
+       (create-directory state)
+@@ -842,7 +967,7 @@
+             (diagnostics (open-output-string)))
+         (try
+          (if saved-gxc (setenv "GERBIL_GXC" saved-gxc) (setenv "GERBIL_GXC"))
+-         (setenv "GERBIL_GSC" "/bin/false")
++         (setenv "GERBIL_GSC" (failing-program directory))
+          (delete-file (path-expand (string-append prefix "/leaf1.ssi") libdir))
+          (parameterize ((current-error-port diagnostics))
+            (check-exception
 diff --git a/src/std/make.ss b/src/std/make.ss
-index 4d21ca0eb..8dc88aecb 100644
+index 59f5939b5..64a7d94f6 100644
 --- a/src/std/make.ss
 +++ b/src/std/make.ss
 @@ -450,10 +450,16 @@ TODO:
@@ -1500,7 +2313,7 @@ index 4d21ca0eb..8dc88aecb 100644
 +        [path: "/bin/sh"
 +         arguments: ["-c" "make_log=$1; shift; exec \"$@\" < /dev/null >\"$make_log\" 2>&1"
 +                     "gerbil-make-worker" log
-+                     command ...]
++                     (preserve-dyld-command command) ...]
 +         stdin-redirection: #f stdout-redirection: #f stderr-redirection: #f])
 +      void))))
  
@@ -1519,7 +2332,7 @@ index 4d21ca0eb..8dc88aecb 100644
 -                            [path: "/bin/sh"
 -                             arguments: ["-c" "make_log=$1; shift; exec \"$@\" < /dev/null >\"$make_log\" 2>&1"
 -                                         "gerbil-make-worker" log
--                                         command ...]
+-                                         (preserve-dyld-command command) ...]
 -                             stdin-redirection: #f stdout-redirection: #f stderr-redirection: #f]))
 +             (let-values (((process finish-log) (open-worker-process command log)))
                 (hash-put! state.active process [srcpath log])
@@ -1646,10 +2459,10 @@ index 000000000..aef2d0c29
 +     => :boolean
 +     (equal? ".ss" (path-extension path)))))
 diff --git a/src/std/net/http/http-test.ss b/src/std/net/http/http-test.ss
-index edb97a7e2..10af4306f 100644
+index edb97a7e2..e7b6f81af 100644
 --- a/src/std/net/http/http-test.ss
 +++ b/src/std/net/http/http-test.ss
-@@ -16,6 +16,8 @@
+@@ -16,12 +16,18 @@
  (def assets-dir (path-expand "assets" log-dir))
  (def test-file-path (path-expand "resource.txt" log-dir))
  (def private-dir (path-expand "assets-private" log-dir))
@@ -1657,8 +2470,21 @@ index edb97a7e2..10af4306f 100644
 +(def links? (cond-expand (windows #f) (else #t)))
  
  ;; the same directory as path, relative to the current directory
++;; (on Windows, only when they are on the same drive)
  (def (relative-path path)
-@@ -69,7 +71,8 @@
+-  (let (up (filter (lambda (name) (not (string-empty? name)))
+-                   (string-split (current-directory) #\/)))
+-    (string-append "." (apply string-append (map (lambda (_) "/..") up)) path)))
++  (let* ((local (lambda (path) (string-append "/" (path-strip-volume path))))
++         (cwd (list->string (map (lambda (c) (if (eqv? c (cond-expand (windows #\\) (else #\/))) #\/ c))
++                                 (string->list (local (current-directory))))))
++         (up (filter (lambda (name) (not (string-empty? name)))
++                     (string-split cwd #\/))))
++    (string-append "." (apply string-append (map (lambda (_) "/..") up)) (local path))))
+ 
+ (def server
+   (delay
+@@ -69,7 +75,8 @@
               (path-expand "site/page.txt" private-dir)])
    (call-with-output-file (path-expand "private.txt" private-dir)
      (cut display "private" <>))
@@ -1668,7 +2494,7 @@ index edb97a7e2..10af4306f 100644
    (using (server (force server) : Server)
      (server.start!)))
  
-@@ -194,15 +197,17 @@
+@@ -194,15 +201,17 @@
                "/home/../private.txt"])
           (check (get* paths) => (map (lambda (path) [path 404]) paths)))
         (let (expected
@@ -1914,10 +2740,10 @@ index d63e899d5..358a01eff 100644
  procedure raises an `IOError` and removes any file it created.
  
 diff --git a/src/std/net/ssl/authority.ss b/src/std/net/ssl/authority.ss
-index 90cd097b7..00e4aad77 100644
+index 90cd097b7..e498336c3 100644
 --- a/src/std/net/ssl/authority.ss
 +++ b/src/std/net/ssl/authority.ss
-@@ -10,7 +10,15 @@
+@@ -10,7 +10,17 @@
          make-issuing-ssl-context)
  
  (C-ffi-macrology)
@@ -1925,16 +2751,18 @@ index 90cd097b7..00e4aad77 100644
 +;; windows.h has macros, such as X509_NAME, that the headers of OpenSSL remove if it is first
 +(cond-expand
 +  (windows
-+   (import (only-in :std/os/error C-windows-errors))
++   (import (only-in :std/os/error C-windows-errors)
++           (only-in :std/os/private C-windows-private))
 +   (C-windows-errors)
-+   (C-include "<ws2tcpip.h>" "<sddl.h>" "<io.h>"))
++   (C-windows-private)
++   (C-include "<ws2tcpip.h>" "<io.h>"))
 +  (else
 +   (C-include "<sys/socket.h>" "<netinet/in.h>" "<arpa/inet.h>")))
 +(C-include "<sys/types.h>" "<sys/stat.h>"
             "<ctype.h>" "<errno.h>" "<fcntl.h>" "<stdio.h>" "<stdlib.h>" "<string.h>" "<time.h>" "<unistd.h>"
             "<openssl/bio.h>" "<openssl/bn.h>" "<openssl/ec.h>" "<openssl/err.h>" "<openssl/evp.h>"
             "<openssl/pem.h>" "<openssl/rand.h>" "<openssl/ssl.h>" "<openssl/x509.h>" "<openssl/x509v3.h>")
-@@ -60,7 +68,7 @@ static int ffi_ca_extension(X509 *cert, X509 *issuer, int nid, const char *value
+@@ -60,7 +70,7 @@ static int ffi_ca_extension(X509 *cert, X509 *issuer, int nid, const char *value
  
  /* a certificate of version 3 for the key, with a serial number of 127 random bits, valid from an hour ago (clocks
     differ) for so many seconds from now */
@@ -1943,7 +2771,7 @@ index 90cd097b7..00e4aad77 100644
  {
   unsigned char bytes[16];
   BIGNUM *serial = NULL;
-@@ -72,7 +80,7 @@ static X509 *ffi_ca_blank(EVP_PKEY *key, long seconds)
+@@ -72,7 +82,7 @@ static X509 *ffi_ca_blank(EVP_PKEY *key, long seconds)
       && BN_to_ASN1_INTEGER(serial, X509_get_serialNumber(cert))
       && X509_set_version(cert, 2) == 1
       && X509_gmtime_adj(X509_getm_notBefore(cert), -3600)
@@ -1952,78 +2780,34 @@ index 90cd097b7..00e4aad77 100644
       && X509_set_pubkey(cert, key) == 1) {
    BN_free(serial);
    return cert;
-@@ -94,33 +102,132 @@ static const EVP_MD *ffi_ca_digest(EVP_PKEY *key)
+@@ -94,33 +104,88 @@ static const EVP_MD *ffi_ca_digest(EVP_PKEY *key)
   return EVP_sha256();
  }
  
 +#ifdef _WIN32
 +/* The functions that a key's file needs, for a path in UTF-8. They set errno. */
-+static wchar_t *ffi_ca_wide(const char *path)
-+{
-+ int len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-+ wchar_t *wide = len > 0 ? malloc(len * sizeof(wchar_t)) : NULL;
-+ if (len <= 0) {
-+  errno = EINVAL;
-+ } else if (!wide) {
-+  errno = ENOMEM;
-+ } else {
-+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, len);
-+ }
-+ return wide;
-+}
-+
 +static int ffi_ca_unlink(const char *path)
 +{
-+ wchar_t *wide = ffi_ca_wide(path);
++ wchar_t *wide = gerbil_wide_path(path);
 + int r = wide ? _wunlink(wide) : -1;
 + free(wide);
 + return r;
-+}
-+
-+/* The mode of a file has no permissions on Windows. This is 0600: full access for the user of the process, and for
-+   SYSTEM and the administrators, who can take it anyway, and nothing from the directory. NULL when it fails; the caller
-+   frees it with LocalFree. */
-+static PSECURITY_DESCRIPTOR ffi_ca_private(void)
-+{
-+ PSECURITY_DESCRIPTOR descriptor = NULL;
-+ HANDLE token = NULL;
-+ LPWSTR sid = NULL;
-+ wchar_t sddl[320];
-+ union { TOKEN_USER user; char bytes[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } info;
-+ DWORD size;
-+ if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)
-+     && GetTokenInformation(token, TokenUser, &info, sizeof info, &size)
-+     && ConvertSidToStringSidW(info.user.User.Sid, &sid)
-+     && wcslen(sid) < 200) {
-+  wcscpy(sddl, L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;");
-+  wcscat(sddl, sid);
-+  wcscat(sddl, L")");
-+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, NULL)) {
-+   descriptor = NULL;
-+  }
-+ }
-+ if (sid) {
-+  LocalFree(sid);
-+ }
-+ if (token) {
-+  CloseHandle(token);
-+ }
-+ return descriptor;
 +}
 +
 +/* like open with O_CREAT | O_EXCL. A mode without permissions for others makes the file private from the start. */
 +static int ffi_ca_create(const char *path, int mode)
 +{
 + SECURITY_ATTRIBUTES attributes = { sizeof attributes, NULL, FALSE };
-+ wchar_t *wide = ffi_ca_wide(path);
++ wchar_t *wide = gerbil_wide_path(path);
 + HANDLE file;
 + int fd;
 + if (!wide) {
 +  return -1;
 + }
-+ if (!(mode & 077) && !(attributes.lpSecurityDescriptor = ffi_ca_private())) {
++ if (!(mode & 077) && !(attributes.lpSecurityDescriptor = gerbil_private_descriptor(0))) {
++  int err = errno;
 +  free(wide);
-+  errno = EACCES;
++  errno = err;
 +  return -1;
 + }
 + file = CreateFileW(wide, GENERIC_WRITE, FILE_SHARE_READ, &attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -2091,7 +2875,7 @@ index 90cd097b7..00e4aad77 100644
    ffi_ca_fail("cannot write", path, err ? strerror(err) : ffi_ca_openssl_reason());
   }
   return ok;
-@@ -134,7 +241,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+@@ -134,7 +199,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
   int ok = 0;
   ERR_clear_error();
   key = EVP_EC_gen("P-384");
@@ -2100,7 +2884,7 @@ index 90cd097b7..00e4aad77 100644
   subject = X509_NAME_new();
   if (!cert || !subject
       || X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_UTF8, (const unsigned char *)name, -1, -1, 0) != 1
-@@ -149,7 +256,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+@@ -149,7 +214,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
   } else if (ffi_ca_write(key_path, 0600, key, NULL)) {
    ok = ffi_ca_write(cert_path, 0644, NULL, cert);
    if (!ok) {
@@ -2109,7 +2893,7 @@ index 90cd097b7..00e4aad77 100644
    }
   }
   X509_NAME_free(subject);
-@@ -162,7 +269,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+@@ -162,7 +227,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
     with the context and never written. The certificates issued are kept, the one used last first, and at most
     FFI_CA_KEPT of them: a client chooses the names, so their number has no other limit. */
  #define FFI_CA_KEPT 256
@@ -2118,7 +2902,7 @@ index 90cd097b7..00e4aad77 100644
  #define FFI_CA_NAME 254
  
  struct ffi_ca_issued {
-@@ -422,12 +529,16 @@ fail:
+@@ -422,12 +487,16 @@ fail:
  END-C
  )
  
@@ -2343,6 +3127,18 @@ index 1671972df..cf1923ff1 100644
             (server-outcome (thread-join! thread 5 'timeout)))
        (listener.close)
        [client-outcome server-outcome])))
+diff --git a/src/std/os.md b/src/std/os.md
+index 79893f84f..2ec4d9583 100644
+--- a/src/std/os.md
++++ b/src/std/os.md
+@@ -20,6 +20,7 @@ modules expose those operations individually.
+ | [`:std/os/pty`](os/pty.md) | Allocate a pseudoterminal. |
+ | [`:std/os/device`](os/device.md) | Read, write and close native devices. |
+ | [`:std/os/file`](os/file.md) | Open, seek and synchronize files. |
++| [`:std/os/private`](os/private.md) | Create and check files that only the user can access. |
+ | [`:std/os/fcntl`](os/fcntl.md) | Inspect or change descriptor flags. |
+ | [`:std/os/flock`](os/flock.md) | Coordinate access with file locks. |
+ | [`:std/os/memory`](os/memory.md) | Work with native memory. |
 diff --git a/src/std/os/device.md b/src/std/os/device.md
 index 7940f3067..e41046d15 100644
 --- a/src/std/os/device.md
@@ -2821,10 +3617,10 @@ index 101171919..b1fcc1753 100644
     (def-C-const*
       F_GETFL
 diff --git a/src/std/os/file.md b/src/std/os/file.md
-index 620b5291f..3a561fa43 100644
+index 620b5291f..898371c3d 100644
 --- a/src/std/os/file.md
 +++ b/src/std/os/file.md
-@@ -11,6 +11,14 @@ component will close the descriptor.
+@@ -11,6 +11,15 @@ component will close the descriptor.
  (import :std/os/file)
  ```
  
@@ -2832,7 +3628,8 @@ index 620b5291f..3a561fa43 100644
 +
 +- `X_OK` asks for a directory or a file named `.exe`, `.com`, `.bat` or `.cmd`.
 +- Other programs can delete and rename an open file, as on POSIX.
-+- A mode without the right to write makes a read-only file. Its other bits have no effect.
++- A mode without the right to write makes a read-only file. One with nothing for others, such as
++  `#o600`, makes a new file [private](private.md). Its other bits have no effect.
 +- `file-device-sync` needs a file open for writing, or a directory open with `O_DIRECTORY`.
 +- `same-file-mount?` compares volumes. `fchdir` raises `ENOSYS`.
 +
@@ -2840,10 +3637,20 @@ index 620b5291f..3a561fa43 100644
  
  | Binding | Purpose |
 diff --git a/src/std/os/file.ss b/src/std/os/file.ss
-index c41619e60..e7ba565ef 100644
+index c41619e60..d295cb977 100644
 --- a/src/std/os/file.ss
 +++ b/src/std/os/file.ss
-@@ -18,16 +18,17 @@
+@@ -4,7 +4,8 @@
+ (import :std/error
+         ./error
+         ./device
+-        ./fcntl)
++        ./fcntl
++        (only-in ./private C-windows-private))
+ (export #t)
+ 
+ (defstruct (FileDevice OSDevice)
+@@ -18,16 +19,17 @@
    => FileDevice
    (let* ((flags
            (cond-expand
@@ -2865,7 +3672,7 @@ index c41619e60..e7ba565ef 100644
           (dir (file-raw-device-direction flags))
           (raw
            (with-error (__close-fd fd)
-@@ -73,6 +74,261 @@
+@@ -73,6 +75,265 @@
        (raise-bad-argument file-raw-device-direction "direction control flags" flags)))))
  
  (cond-expand
@@ -2875,6 +3682,7 @@ index c41619e60..e7ba565ef 100644
 +   (C-windows-errors)
 +   (C-windows-devices)
 +   (C-windows-fcntl)
++   (C-windows-private)
 +   (C-declare #<<END-C
 +#include <stdlib.h>
 +#include <direct.h>
@@ -2884,18 +3692,6 @@ index c41619e60..e7ba565ef 100644
 +#define W_OK 2
 +#define R_OK 4
 +#endif
-+
-+/* the path in UTF-16, to free; or NULL, with errno set */
-+static wchar_t *gerbil_wide_path (const char *path)
-+{
-+  wchar_t *wide = NULL;
-+  int n = MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-+  if (n == 0)
-+    errno = gerbil_errno (GetLastError ());
-+  else if ((wide = malloc (n * sizeof (wchar_t))) != NULL)
-+    MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, n);
-+  return wide;
-+}
 +
 +/* the tag of a symbolic link or a junction, or 0 */
 +static DWORD gerbil_link_tag (HANDLE h)
@@ -2910,17 +3706,32 @@ index c41619e60..e7ba565ef 100644
 +
 +static HANDLE gerbil_create_file (const wchar_t *path, int flags, int mode, DWORD access, int follow)
 +{
++  HANDLE h;
 +  SECURITY_ATTRIBUTES security = { sizeof (security), NULL, !(flags & O_CLOEXEC) };
++  /* A mode with nothing for others makes a new file private from the start. */
++  if ((flags & O_CREAT) && !(mode & 077) &&
++      (security.lpSecurityDescriptor = gerbil_private_descriptor (0)) == NULL)
++    {
++      SetLastError (ERROR_ACCESS_DENIED);
++      return INVALID_HANDLE_VALUE;
++    }
 +  /* Others can delete and rename an open file, as on POSIX; _wopen doesn't allow it. */
-+  return CreateFileW (path, access,
-+                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-+                      &security,
-+                      !(flags & O_CREAT) ? OPEN_EXISTING : (flags & O_EXCL) ? CREATE_NEW : OPEN_ALWAYS,
-+                      ((flags & O_CREAT) && !(mode & 0200) ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL) |
-+                      FILE_FLAG_BACKUP_SEMANTICS | /* for directories */
-+                      (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT) |
-+                      ((flags & O_SYNC) ? FILE_FLAG_WRITE_THROUGH : 0),
-+                      NULL);
++  h = CreateFileW (path, access,
++                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                   &security,
++                   !(flags & O_CREAT) ? OPEN_EXISTING : (flags & O_EXCL) ? CREATE_NEW : OPEN_ALWAYS,
++                   ((flags & O_CREAT) && !(mode & 0200) ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL) |
++                   FILE_FLAG_BACKUP_SEMANTICS | /* for directories */
++                   (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT) |
++                   ((flags & O_SYNC) ? FILE_FLAG_WRITE_THROUGH : 0),
++                   NULL);
++  if (security.lpSecurityDescriptor)
++    {
++      DWORD code = GetLastError ();
++      LocalFree (security.lpSecurityDescriptor);
++      SetLastError (code);
++    }
++  return h;
 +}
 +
 +/* A negative errno if the open file isn't what the flags ask for. This truncates it, too. */
@@ -3230,7 +4041,7 @@ index 5e46a9a1e..63cf95f66 100644
  #### hostname
  
 diff --git a/src/std/os/hostname.ss b/src/std/os/hostname.ss
-index b4dd8946e..ec7f1d9b7 100644
+index b4dd8946e..ab4622d02 100644
 --- a/src/std/os/hostname.ss
 +++ b/src/std/os/hostname.ss
 @@ -2,6 +2,9 @@
@@ -3268,7 +4079,7 @@ index b4dd8946e..ec7f1d9b7 100644
 +  unsigned long hash = 2166136261u;
 +  char *p;
 +  if (RegGetValueA (HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", "MachineGuid",
-+                    RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, guid, &size) != ERROR_SUCCESS)
++                    RRF_RT_REG_SZ, NULL, guid, &size) != ERROR_SUCCESS)
 +    return 0;
 +  for (p = guid; *p; p++)
 +    hash = (hash ^ (unsigned char)*p) * 16777619u;
@@ -3339,6 +4150,557 @@ index 5139fd116..3db6ff971 100644
    (else
     (def-C-syscall (__pipe-syscall (fds :- pipe_fds))
       "pipe(___arg1->fd)")))
+diff --git a/src/std/os/private-test.ss b/src/std/os/private-test.ss
+new file mode 100644
+index 000000000..cdfea7a4d
+--- /dev/null
++++ b/src/std/os/private-test.ss
+@@ -0,0 +1,129 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Files and directories of one user
++(import :std/test
++        :std/io/file
++        :std/io/tempfile
++        :std/misc/process
++        :std/os/fcntl
++        :std/os/file
++        :std/os/device
++        :std/os/private)
++(export private-test)
++
++(def (create-file path mode)
++  (device-close (open-file-device path (fxior O_WRONLY O_CREAT O_EXCL) mode)))
++
++;; Let everybody read a file, or nobody else.
++(def (share path)
++  (cond-expand
++    (windows (run-process ["icacls" path "/grant" "*S-1-1-0:R"]))
++    (else (run-process ["chmod" "go+r" path]))))
++(def (unshare path)
++  (cond-expand
++    (windows (run-process ["icacls" path "/remove" "*S-1-1-0"]))
++    (else (run-process ["chmod" "go-r" path]))))
++
++(def private-test
++  (test-suite "private files and directories"
++    (test-case "directories"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def path (path-expand "Ζωή é" root))
++          (create-private-directory path)
++          (check (private-path? path) => #t)
++          (check (file-type path) => 'directory)
++          (check-exception (create-private-directory path) true)
++          (share path)
++          (check (private-path? path) => #f)
++          (unshare path)
++          (check (private-path? path) => #t)
++          (check-exception (private-path? (path-expand "missing" root)) true))))
++
++    (test-case "missing ancestors"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def path (path-expand "c" (path-expand "b" (path-expand "a" root))))
++          (create-private-directory* path)
++          (check (private-path? path) => #t)
++          (check (private-path? (path-expand "a" root)) => #t)
++          (create-private-directory* path)
++          (create-file (path-expand "file" root) #o600)
++          (check-exception (create-private-directory* (path-expand "x" (path-expand "file" root))) true))))
++
++    (test-case "files"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def path (path-expand "key" root))
++          (def other (path-expand "other" root))
++          (create-file path #o600)
++          (check (private-path? path) => #t)
++          (share path)
++          (check (private-path? path) => #f)
++          (unshare path)
++          (check (private-path? path) => #t)
++          ;; writing and renaming keep it private
++          (call-with-output-file [path: path truncate: #t] (cut display "x" <>))
++          (check (private-path? path) => #t)
++          (rename-file path other)
++          (check (private-path? other) => #t)
++          ;; a new file in a private directory, with the default mode of windows
++          (cond-expand
++            (windows
++             (def directory (path-expand "d" root))
++             (def inside (path-expand "inside" directory))
++             (create-private-directory directory)
++             (call-with-output-file inside (cut display "x" <>))
++             (check (private-path? inside) => #t))
++            (else)))))
++
++    (test-case "temporary files"
++      (call-with-temporary-file "private-"
++        (lambda (io)
++          (let (path (FileDevice-path (FileIO-dev io)))
++            (check (private-path? path) => #t)
++            path))))
++
++    (test-case "a hard link"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def path (path-expand "key" root))
++          (def name (path-expand "name" root))
++          (create-file path #o600)
++          (cond-expand
++            (windows (run-process ["cmd" "/c" "mklink" "/H" name path]))
++            (else (create-link path name)))
++          (check (private-path? path) => #f)
++          (check (file-identity path) => (file-identity name))
++          (delete-file name)
++          (check (private-path? path) => #t))))
++
++    (test-case "a link to a directory"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def path (path-expand "d" root))
++          (def link (path-expand "link" root))
++          (create-private-directory path)
++          (cond-expand
++            (windows (run-process ["cmd" "/c" "mklink" "/J" link path])) ; needs no rights
++            (else (create-symbolic-link path link)))
++          (check (private-path? link) => #f)
++          (check (equal? (file-identity path) (file-identity link)) => #f)
++          (cond-expand
++            (windows (delete-directory link))
++            (else (delete-file link)))
++          (check (file-exists? path) => #t))))
++
++    (test-case "identity"
++      (call-with-temporary-directory "private-"
++        (lambda (root)
++          (def a (path-expand "a" root))
++          (def b (path-expand "b" root))
++          (create-file a #o600)
++          (create-file b #o600)
++          (def identity (file-identity a))
++          (check (file-identity a) => identity)
++          (check (equal? (file-identity b) identity) => #f)
++          (rename-file b a)
++          (check (equal? (file-identity a) identity) => #f)
++          (check (equal? (file-identity root) identity) => #f))))))
+diff --git a/src/std/os/private.md b/src/std/os/private.md
+new file mode 100644
+index 000000000..815cbe09b
+--- /dev/null
++++ b/src/std/os/private.md
+@@ -0,0 +1,81 @@
++# Private files and directories
++
++Keep keys, tokens and the sockets of a user's own services where no other user
++can read or replace them. This module creates directories for one user, and
++checks files and directories before a program trusts what is in them.
++
++A service that reads a token checks the file first, and refuses one that others
++can change.
++
++```scheme
++(import :std/os/private)
++```
++
++On most systems private means mode `0700` or `0600`. A mode has no such meaning
++on Windows: there it means an access list with only the user, `SYSTEM` and the
++administrators, who can take access anyway. A new file is private on Windows too
++when [`open-file-device`](file.md#open-file-device) or a writer of
++`:std/io` creates it with a mode that has nothing for others, such as `#o600`.
++The `permissions:` of `create-directory` and `call-with-output-file` have no effect there, but
++what a program creates in a private directory is private.
++
++## Exports
++
++| Binding | Purpose |
++| --- | --- |
++| [`create-private-directory`](#create-private-directory) | Create a directory for the user. |
++| [`create-private-directory*`](#create-private-directory-1) | Create a directory and its missing ancestors. |
++| [`private-path?`](#private-path) | Check that others have no access. |
++| [`file-identity`](#file-identity) | Tell whether two paths are the same file. |
++
++`C-windows-private` has C code for the other modules of the library on Windows.
++
++See also [Native files](file.md).
++
++## Reference
++
++### Procedures
++
++#### create-private-directory
++
++```scheme def
++(def (create-private-directory (path : :string))
++  => :void)
++```
++
++Create a directory that only the user can access. Raises an error if the path
++exists.
++
++#### create-private-directory*
++
++```scheme def
++(def (create-private-directory* (path : :string))
++  => :void)
++```
++
++Create a directory and its missing ancestors, all of them private. Directories
++that exist stay as they are: check them with `private-path?`.
++
++#### private-path?
++
++```scheme def
++(def (private-path? (path : :string))
++  => :boolean)
++```
++
++True if `path` is a file or a directory that belongs to the user, and others
++have no access to it. A symbolic link isn't private, and neither is a file with
++more than one hard link. Raises an error if there is nothing at `path`.
++
++The check doesn't look at the directories above. Somebody who can rename those can
++still replace the file.
++
++#### file-identity
++
++```scheme def
++(def (file-identity (path : :string))
++  => :t)
++```
++
++An object that is `equal?` for paths of the same file or directory, while it
++exists. Links aren't followed.
+diff --git a/src/std/os/private.ss b/src/std/os/private.ss
+new file mode 100644
+index 000000000..e09708de6
+--- /dev/null
++++ b/src/std/os/private.ss
+@@ -0,0 +1,323 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Files and directories that only the user can access
++(import ./error)
++(export private-path?
++        file-identity
++        create-private-directory
++        create-private-directory*
++        C-windows-private)
++
++;; Create a directory with nothing for other users. Raises an error if the path exists.
++(def (create-private-directory (path : :string))
++  => :void
++  (make-private-directory path))
++
++;; Create a directory and its missing ancestors, all of them private. An existing directory
++;; stays as it is.
++(def (create-private-directory* (path : :string))
++  => :void
++  (let loop ((path (path-strip-trailing-directory-separator (path-expand path))))
++    (unless (file-exists? path)
++      (let (parent (path-strip-trailing-directory-separator (path-directory path)))
++        (unless (string=? parent path)
++          (loop parent)))
++      (with-catch
++       (lambda (e)
++         ;; another process or thread can create it first
++         (unless (and (file-exists? path) (eq? (file-type path) 'directory))
++           (raise e)))
++       (cut make-private-directory path)))))
++
++(cond-expand
++  ((and ,(compilation-target? C) windows)
++   (import :std/ffi)
++
++   ;; For the C code of a module that has (C-ffi-macrology) and (C-windows-errors):
++   ;; - gerbil_wide_path(path) is a path of UTF-8 in UTF-16, to free, or NULL with errno set;
++   ;; - gerbil_private_descriptor(directory) is what mode 0600 or 0700 is on other systems: all
++   ;;   access for the user of the process, and for SYSTEM and the administrators, who can take
++   ;;   it anyway, and nothing from the directory above. What is created in a private directory
++   ;;   gets the same. Free it with LocalFree; it is NULL with errno set for an error.
++   (defrule (C-windows-private)
++     (C-declare #<<END-C
++#ifndef ___GERBIL_WINDOWS_PRIVATE
++#define ___GERBIL_WINDOWS_PRIVATE
++#include <stdlib.h>
++#include <wchar.h>
++#include <sddl.h>
++
++static ___GERBIL_UNUSED wchar_t *gerbil_wide_path (const char *path)
++{
++  wchar_t *wide = NULL;
++  int n = MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
++  if (n == 0)
++    errno = gerbil_errno (GetLastError ());
++  else if ((wide = malloc (n * sizeof (wchar_t))) != NULL)
++    MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, n);
++  return wide;
++}
++
++typedef union
++{
++  TOKEN_USER user;
++  char bytes[sizeof (TOKEN_USER) + SECURITY_MAX_SID_SIZE];
++} gerbil_user;
++
++/* the user of the process, or 0 with errno set */
++static ___GERBIL_UNUSED int gerbil_current_user (gerbil_user *user)
++{
++  HANDLE token;
++  DWORD size;
++  int ok = OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token);
++  if (ok)
++    {
++      ok = GetTokenInformation (token, TokenUser, user, sizeof (*user), &size);
++      if (!ok)
++        errno = gerbil_errno (GetLastError ());
++      CloseHandle (token);
++    }
++  else
++    errno = gerbil_errno (GetLastError ());
++  return ok;
++}
++
++static ___GERBIL_UNUSED PSECURITY_DESCRIPTOR gerbil_private_descriptor (int directory)
++{
++  PSECURITY_DESCRIPTOR descriptor = NULL;
++  gerbil_user user;
++  LPWSTR sid;
++  wchar_t text[320]; /* a SID in text has at most 184 characters */
++  const wchar_t *inherit = directory ? L"OICI" : L"";
++  if (!gerbil_current_user (&user))
++    return NULL;
++  if (!ConvertSidToStringSidW (user.user.User.Sid, &sid))
++    {
++      errno = gerbil_errno (GetLastError ());
++      return NULL;
++    }
++  if (_snwprintf (text, 319, L"D:P(A;%ls;FA;;;SY)(A;%ls;FA;;;BA)(A;%ls;FA;;;%ls)",
++                  inherit, inherit, inherit, sid) < 0)
++    errno = EINVAL;
++  else
++    {
++      text[319] = 0;
++      if (!ConvertStringSecurityDescriptorToSecurityDescriptorW (text, SDDL_REVISION_1,
++                                                                 &descriptor, NULL))
++        {
++          errno = gerbil_errno (GetLastError ());
++          descriptor = NULL;
++        }
++    }
++  LocalFree (sid);
++  return descriptor;
++}
++#endif
++END-C
++))
++
++   (C-ffi-macrology)
++   (C-windows-errors)
++   (C-windows-private)
++   (C-declare #<<END-C
++#include <aclapi.h>
++#include <string.h>
++
++/* the file or directory itself, and not what a link names */
++static HANDLE gerbil_open_path (const char *path, DWORD access)
++{
++  HANDLE h;
++  wchar_t *wide = gerbil_wide_path (path);
++  if (wide == NULL)
++    return INVALID_HANDLE_VALUE;
++  h = CreateFileW (wide, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++  if (h == INVALID_HANDLE_VALUE)
++    errno = gerbil_errno (GetLastError ());
++  free (wide);
++  return h;
++}
++
++static int gerbil_trusted_sid (PSID sid, PSID user)
++{
++  return EqualSid (sid, user) ||
++         IsWellKnownSid (sid, WinLocalSystemSid) ||
++         IsWellKnownSid (sid, WinBuiltinAdministratorsSid);
++}
++
++/* Whether the owner and all that the list allows are the user, SYSTEM or the administrators.
++   Without a list, everybody has access. */
++static int gerbil_private_acl (PSID owner, PACL acl, PSID user)
++{
++  DWORD i;
++  if (owner == NULL || acl == NULL || !gerbil_trusted_sid (owner, user))
++    return 0;
++  for (i=0; i<acl->AceCount; i++)
++    {
++      ACE_HEADER *ace;
++      if (!GetAce (acl, i, (LPVOID *)&ace))
++        return 0;
++      switch (ace->AceType)
++        {
++        case ACCESS_ALLOWED_ACE_TYPE:
++          if (!gerbil_trusted_sid ((PSID)&((ACCESS_ALLOWED_ACE *)ace)->SidStart, user))
++            return 0;
++          break;
++        case ACCESS_DENIED_ACE_TYPE:
++        case ACCESS_DENIED_OBJECT_ACE_TYPE:
++        case ACCESS_DENIED_CALLBACK_ACE_TYPE:
++        case ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE:
++          break;
++        default:
++          return 0;
++        }
++    }
++  return 1;
++}
++
++/* 1, 0 or a negative errno */
++static int gerbil_private_path (const char *path)
++{
++  BY_HANDLE_FILE_INFORMATION info;
++  PSECURITY_DESCRIPTOR descriptor;
++  PSID owner;
++  PACL acl;
++  gerbil_user user;
++  int result;
++  DWORD code;
++  HANDLE h;
++  if (!gerbil_current_user (&user))
++    return -errno;
++  h = gerbil_open_path (path, READ_CONTROL | FILE_READ_ATTRIBUTES);
++  if (h == INVALID_HANDLE_VALUE)
++    return -errno;
++  if (!GetFileInformationByHandle (h, &info))
++    result = -gerbil_errno (GetLastError ());
++  else if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
++           (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && info.nNumberOfLinks != 1))
++    result = 0;
++  else
++    {
++      code = GetSecurityInfo (h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
++                              &owner, NULL, &acl, NULL, &descriptor);
++      if (code != ERROR_SUCCESS)
++        result = -gerbil_errno (code);
++      else
++        {
++          result = gerbil_private_acl (owner, acl, user.user.User.Sid);
++          LocalFree (descriptor);
++        }
++    }
++  CloseHandle (h);
++  return result;
++}
++
++/* the volume and the number of the file on it, in 24 bytes */
++static int gerbil_file_identity (const char *path, void *identity)
++{
++  FILE_ID_INFO id;
++  BY_HANDLE_FILE_INFORMATION info;
++  int result = 0;
++  HANDLE h = gerbil_open_path (path, FILE_READ_ATTRIBUTES);
++  if (h == INVALID_HANDLE_VALUE)
++    return -errno;
++  memset (identity, 0, 24);
++  if (GetFileInformationByHandleEx (h, FileIdInfo, &id, sizeof (id)))
++    {
++      memcpy (identity, &id.VolumeSerialNumber, 8);
++      memcpy ((char *)identity + 8, &id.FileId, 16);
++    }
++  else if (GetFileInformationByHandle (h, &info)) /* a file system without them, such as FAT */
++    {
++      memcpy (identity, &info.dwVolumeSerialNumber, 4);
++      memcpy ((char *)identity + 8, &info.nFileIndexLow, 4);
++      memcpy ((char *)identity + 12, &info.nFileIndexHigh, 4);
++    }
++  else
++    result = -gerbil_errno (GetLastError ());
++  CloseHandle (h);
++  return result;
++}
++
++static int gerbil_create_private_directory (const char *path)
++{
++  int result;
++  SECURITY_ATTRIBUTES security = { sizeof (security), NULL, FALSE };
++  wchar_t *wide = gerbil_wide_path (path);
++  if (wide == NULL)
++    return -errno;
++  security.lpSecurityDescriptor = gerbil_private_descriptor (1);
++  if (security.lpSecurityDescriptor == NULL)
++    result = -errno;
++  else
++    {
++      result = ___TRAP_WIN32 (CreateDirectoryW (wide, &security));
++      LocalFree (security.lpSecurityDescriptor);
++    }
++  free (wide);
++  return result;
++}
++END-C
++)
++
++   (def-C-lambda (private-path-syscall (path : nonnull-UTF-8-string))
++     => int
++     "gerbil_private_path")
++
++   (def-C-lambda (file-identity-syscall (path : nonnull-UTF-8-string) (identity : scheme-object))
++     => int
++     "___result = gerbil_file_identity (___arg1, U8_DATA (___arg2));")
++
++   (def-C-lambda (private-directory-syscall (path : nonnull-UTF-8-string))
++     => int
++     "gerbil_create_private_directory")
++
++   (def (make-private-directory (path :- :string))
++     (do-syscall (private-directory-syscall (path-expand path)))
++     (void))
++
++   ;; Whether nobody but the user, SYSTEM and the administrators has access to a file or
++   ;; directory, and it belongs to one of them. A link isn't private, nor a file with
++   ;; another name.
++   (def (private-path? (path : :string))
++     => :boolean
++     (fx= 1 (do-syscall (private-path-syscall (path-expand path)))))
++
++   ;; What is equal? for the same file or directory. A link has its own.
++   (def (file-identity (path : :string))
++     => :t
++     (let (identity (make-u8vector 24))
++       (do-syscall (file-identity-syscall (path-expand path) identity))
++       identity)))
++  (else
++   (defrule (C-windows-private) (void))
++
++   (cond-expand
++     (,(compilation-target? C)
++      (import :std/ffi)
++      (C-ffi-macrology)
++      (C-include "<sys/types.h>"
++                 "<unistd.h>")
++      (def-C-lambda (effective-user)
++        => unsigned-int
++        "geteuid"))
++     (,(compilation-target? js)
++      (def (effective-user)
++        (##inline-host-expression "@host2scm@(process.geteuid())"))))
++
++   (def (make-private-directory (path :- :string))
++     (create-directory [path: path permissions: #o700]))
++
++   (def (private-path? (path : :string))
++     => :boolean
++     (let (info (file-info path #f))
++       (and (memq (file-info-type info) '(regular directory))
++            (or (eq? (file-info-type info) 'directory)
++                (= (file-info-number-of-links info) 1))
++            (= (file-info-owner info) (effective-user))
++            (fxzero? (fxand (file-info-mode info) #o077)))))
++
++   (def (file-identity (path : :string))
++     => :t
++     (let (info (file-info path #f))
++       [(file-info-device info) (file-info-inode info)]))))
 diff --git a/src/std/os/process-signal-test.ss b/src/std/os/process-signal-test.ss
 new file mode 100644
 index 000000000..4dd0235ff
@@ -4111,6 +5473,57 @@ index 000000000..373259b51
 +#define setsockopt(fd, level, name, value, len) gerbil_setsockopt (fd, level, name, value, len)
 +
 +#endif
+diff --git a/src/std/string/path.md b/src/std/string/path.md
+index ff28700fb..cc2b94fae 100644
+--- a/src/std/string/path.md
++++ b/src/std/string/path.md
+@@ -426,7 +426,7 @@ Given a `path`, keep only its directory portion, then simplify it.
+ 
+ Given a `top` path and any number of `sub-components`, all of them strings,
+ construct a path made by joining `top` and all the `sub-components` in order
+-into a subpath of the `top` path.
++into a subpath of the `top` path. The separator is `/`, on Windows too.
+ 
+ ::: tip Examples:
+ ```scheme
+diff --git a/src/std/string/path.ss b/src/std/string/path.ss
+index 4af943dee..2ab4a2c43 100644
+--- a/src/std/string/path.ss
++++ b/src/std/string/path.ss
+@@ -28,7 +28,19 @@
+ 
+ (def (subpath (top : :string) . sub-components)
+   => :string
+-  (path-expand (string-join sub-components "/") top))
++  (let (sub (string-join sub-components "/"))
++    (cond-expand
++      (windows
++       ;; path-expand adds \ there
++       (if (or (string-empty? top)
++               (memv (string-ref top (fx1- (string-length top))) '(#\\ #\:))
++               (string-prefix? "~" sub)
++               (path-absolute? sub)
++               (string-prefix? "\\" sub)
++               (not (string-empty? (path-volume sub))))
++         (path-expand sub top)
++         (string-append top (if (string-suffix? "/" top) "" "/") sub)))
++      (else (path-expand sub top)))))
+ 
+ ;; If `maybe-subpath` is lexically under `base-path`, return the relative
+ ;; suffix. Otherwise return #f. Canonicalize first if "." or ".." should
+diff --git a/src/std/text/markup/sink.ss b/src/std/text/markup/sink.ss
+index 958821fa8..f32db1bd0 100644
+--- a/src/std/text/markup/sink.ss
++++ b/src/std/text/markup/sink.ss
+@@ -49,7 +49,7 @@
+     (using (out (make-memory-output) :- memory-output-buffer)
+       (emit! out)
+       (using (writer (open-output-port-buffered-writer sink) :- BufferedWriter)
+-        (if (binary-port? sink)
++        (if (port-of-bytes? sink)
+           (writer.write out.buf 0 out.whi)
+           (through-temporary-buffer! writer
+                                      (lambda (_) (writer.write out.buf 0 out.whi))))))
 diff --git a/src/std/time/date.ss b/src/std/time/date.ss
 index fa07e7cad..71a071a6c 100644
 --- a/src/std/time/date.ss

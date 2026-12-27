@@ -59,7 +59,12 @@ Gerbil $version for Windows, x86-64: an experiment, not a release.
   bin\\gxc.exe      the compiler; it needs gcc of a MinGW-w64 with UCRT on the PATH
 
 The folder can be anywhere. What works and what is missing: std-modules.txt has the modules
-of the standard library that this build has. There are no sockets, processes or raw devices of :std yet, and no gxpkg or gxtest.
+of the standard library that this build has. There are no processes and actors of :std yet, and no gxpkg or gxtest.
+
+HTTPS and SSL check certificates with etc\\ssl\\cert.pem, Mozilla's list of the day of this build,
+as OpenSSL doesn't use the certificates of Windows. The variable SSL_CERT_FILE can name another
+file. A program of gxc -exe that uses SSL needs the libssl and libcrypto DLLs beside it, and
+etc\\ssl beside its folder: app\\bin\\program.exe and app\\etc\\ssl\\cert.pem.
 R
 (cd "$out/lib/std" && find . -name '*.ssi' | sed 's,^\./,,;s,\.ssi$,,' | sort) > "$out/std-modules.txt"
 wc -l "$out/std-modules.txt"
