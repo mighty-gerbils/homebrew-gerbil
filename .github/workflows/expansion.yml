@@ -1,10 +1,10 @@
-# What code for phase sections costs when the compiler runs: https://git.cons.io/mighty-gerbils/gerbil/pulls/1794
+# What code for phase sections costs when the compiler runs: https://git.cons.io/mighty-gerbils/gerbil/pulls/1821
 # Per variant: stage1, its own bootstrap, and stage1 again, so that the new compiler has compiled
 # the core. Then 3 consecutive runs per group on one core, groups in the order A B B A.
 name: expansion
 on:
   push:
-    branches: ["measure/phase-data-pr"]
+    branches: ["measure/phase-data-head"]
 permissions:
   contents: read
 defaults:
@@ -17,7 +17,7 @@ jobs:
       matrix:
         variant: [phase-data]
     runs-on: ubuntu-24.04
-    container: ubuntu:26.04
+    container: { image: "ubuntu:26.04", options: --init }
     timeout-minutes: 355
     env:
       GERBIL_BUILD_CORES: 4
@@ -31,7 +31,7 @@ jobs:
           git config --global --add safe.directory '*'
           git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
           cd /var/tmp/gerbil
-          git checkout -q -B measured 3c98785b3bf2a83d4d9a714a053eb02785e2efaf
+          git checkout -q -B measured b4d82ba8f3dacf615349c609f7aeb2d7e0e3d0c9
           ./configure --prefix=/var/tmp/prefix --enable-march= --enable-c-entries=192
           make -j4 boot > /tmp/log 2>&1 || { tail -60 /tmp/log; exit 1; }
           cp -a /var/tmp/gerbil /var/tmp/clean
@@ -41,7 +41,7 @@ jobs:
           for v in before ${{ matrix.variant }}; do
             cd /var/tmp; rm -rf gerbil; cp -a clean gerbil; cd gerbil
             case $v in
-              phase-data) git merge -q -m merge origin/phase-data;;
+              phase-data) git merge -q -m merge c9d7507e997ad32de55dce0f657051747a61f385;;
               data) git merge -q -m merge origin/phase-init-data;;
               data-split) git merge -q -m merge origin/phase-init-data
                 sed -i 's/^    \["-no-c-entries"\]$/    []/' src/gerbil/compiler/driver.ss
@@ -66,7 +66,7 @@ jobs:
                 { echo "RESULT $v compiler-test FAILED"; tail -40 /tmp/log; }
             fi
             # both compilers are timed on the same sources
-            git checkout -q 3c98785b3bf2a83d4d9a714a053eb02785e2efaf -- src/gerbil
+            git checkout -q b4d82ba8f3dacf615349c609f7aeb2d7e0e3d0c9 -- src/gerbil
             cd ..; mv gerbil tree-$v
           done
       - name: Measure
