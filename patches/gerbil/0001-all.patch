@@ -1,62 +1,73 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 21:54:26 -0700
+Date: Sat, 26 Dec 2026 22:00:42 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
- configure                         |  16 +-
- src/build.sh                      |  65 ++++--
- src/build/build-bach.ss           |   2 +
- src/build/build-libgerbil.ss      |   2 +-
- src/gambit                        |   2 +-
- src/gerbil/boot-gxi.c             |  17 ++
- src/gerbil/compiler/driver.ss     | 131 +++++++++---
- src/gerbil/expander/root.ss       |   2 +
- src/gerbil/gxc-main.ss            |   2 +-
- src/gerbil/launcher.c             |  65 ++++++
- src/gerbil/main.ss                |   8 +-
- src/gerbil/runtime/init.ss        |   8 +-
- src/gerbil/runtime/util.ss        |   8 +-
- src/std/build-spec.ss             |  23 ++-
- src/std/build-std.ss              |   7 +-
- src/std/build-windows.ss          |  93 +++++++++
- src/std/crypto/kdf.md             |   6 +-
- src/std/crypto/kdf.ss             |  39 +++-
- src/std/crypto/libcrypto.ss       | 179 ++++++++++++-----
- src/std/io/socket/api.ss          |  11 +-
- src/std/io/tempfile.md            |   3 +
- src/std/io/tempfile.ss            |  10 +-
- src/std/make.ss                   | 124 +++++++++---
- src/std/net/ssl.md                |   6 +
- src/std/net/ssl/authority.md      |   2 +
- src/std/net/ssl/authority.ss      | 139 +++++++++++--
- src/std/net/ssl/error.ss          |  12 +-
- src/std/net/ssl/libssl.ss         |  36 +++-
- src/std/os/device.md              |   3 +
- src/std/os/device.ss              | 139 +++++++++++++
- src/std/os/error.md               |   3 +
- src/std/os/error.ss               | 130 ++++++++++++
- src/std/os/fcntl.md               |   4 +
- src/std/os/fcntl.ss               | 118 +++++++++--
- src/std/os/file.md                |   8 +
- src/std/os/file.ss                | 264 +++++++++++++++++++++++-
- src/std/os/flock.md               |   4 +
- src/std/os/flock.ss               |  50 ++++-
- src/std/os/hostname.ss            |  34 +++-
- src/std/os/pipe.md                |   2 +
- src/std/os/pipe.ss                |  13 +-
- src/std/os/process-signal-test.ss |  49 +++++
- src/std/os/process.ss             |   5 +-
- src/std/os/shared-memory.ss       |  75 ++++++-
- src/std/os/sockaddr.ss            |  25 ++-
- src/std/os/socket.ss              |  36 +++-
- src/std/os/sockopt.ss             |  33 ++-
- src/std/os/winsock.h              | 322 ++++++++++++++++++++++++++++++
- src/std/time/date.ss              |  14 +-
- src/tools/build-spec.ss           |   8 +-
- 50 files changed, 2120 insertions(+), 237 deletions(-)
+ configure                                     |  16 +-
+ src/build.sh                                  |  65 +++-
+ src/build/build-bach.ss                       |   2 +
+ src/build/build-libgerbil.ss                  |   2 +-
+ src/gambit                                    |   2 +-
+ src/gerbil/boot-gxi.c                         |  17 +
+ src/gerbil/compiler/driver.ss                 | 131 +++++--
+ src/gerbil/expander/root.ss                   |   2 +
+ src/gerbil/gxc-main.ss                        |   2 +-
+ src/gerbil/launcher.c                         |  65 ++++
+ src/gerbil/main.ss                            |   8 +-
+ src/gerbil/runtime/init.ss                    |   8 +-
+ src/gerbil/runtime/util.ss                    |   8 +-
+ src/std/build-spec.ss                         |  32 +-
+ src/std/build-std.ss                          |   7 +-
+ src/std/build-windows.ss                      | 106 ++++++
+ src/std/crypto/kdf.md                         |   6 +-
+ src/std/crypto/kdf.ss                         |  39 ++-
+ src/std/crypto/libcrypto.ss                   | 179 +++++++---
+ src/std/interactive-test.ss                   |   4 +-
+ src/std/io.md                                 |   4 +-
+ src/std/io/socket/api.ss                      |  11 +-
+ src/std/io/socket/socket-test.ss              |   5 +-
+ src/std/io/tempfile.md                        |   3 +
+ src/std/io/tempfile.ss                        |  10 +-
+ src/std/make.ss                               | 124 +++++--
+ src/std/net/http/common/filename.ss           |  45 +++
+ src/std/net/http/server/handlers/directory.ss |   2 +
+ src/std/net/http/server/mux/dynamic.ss        |   5 +-
+ src/std/net/ssl.md                            |   6 +
+ src/std/net/ssl/authority.md                  |   2 +
+ src/std/net/ssl/authority.ss                  | 139 +++++++-
+ src/std/net/ssl/error.ss                      |  12 +-
+ src/std/net/ssl/libssl.ss                     |  36 +-
+ src/std/os/device.md                          |   3 +
+ src/std/os/device.ss                          | 139 ++++++++
+ src/std/os/error.md                           |   3 +
+ src/std/os/error.ss                           | 130 +++++++
+ src/std/os/fcntl.md                           |   4 +
+ src/std/os/fcntl.ss                           | 118 ++++++-
+ src/std/os/file.md                            |   8 +
+ src/std/os/file.ss                            | 264 +++++++++++++-
+ src/std/os/flock.md                           |   4 +
+ src/std/os/flock.ss                           |  50 ++-
+ src/std/os/hostname.md                        |   2 +-
+ src/std/os/hostname.ss                        |  34 +-
+ src/std/os/pipe.md                            |   2 +
+ src/std/os/pipe.ss                            |  13 +-
+ src/std/os/process-signal-test.ss             |  49 +++
+ src/std/os/process.ss                         |   5 +-
+ src/std/os/shared-memory.md                   |   7 +-
+ src/std/os/shared-memory.ss                   |  75 +++-
+ src/std/os/sockaddr.ss                        |  25 +-
+ src/std/os/socket.md                          |   5 +
+ src/std/os/socket.ss                          |  36 +-
+ src/std/os/sockopt.md                         |   6 +
+ src/std/os/sockopt.ss                         |  33 +-
+ src/std/os/winsock.h                          | 322 ++++++++++++++++++
+ src/std/time/date.ss                          |  14 +-
+ src/tools/build-spec.ss                       |   9 +-
+ 60 files changed, 2215 insertions(+), 250 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
+ create mode 100644 src/std/net/http/common/filename.ss
  create mode 100644 src/std/os/process-signal-test.ss
  create mode 100644 src/std/os/winsock.h
 
@@ -95,7 +106,7 @@ index a85574927..8f42af8df 100755
  case $(uname -sm) in
      "Linux x86_64") c_entries=auto ;;
 diff --git a/src/build.sh b/src/build.sh
-index 61b7c78c5..b9d002aa0 100755
+index 61b7c78c5..df865541c 100755
 --- a/src/build.sh
 +++ b/src/build.sh
 @@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
@@ -218,7 +229,7 @@ index 61b7c78c5..b9d002aa0 100755
    feedback_low "Building gerbil tools"
    (cd tools && gxi ./build.ss) || die
 +  if [ "${windows}" = t ]; then
-+    for tool in gxrun gxdoc gxprof; do
++    for tool in gxrun gxdoc gxprof gxhttpd; do
 +      link_tool "${GERBIL_BUILD_PREFIX}/bin" "${tool}"
 +    done
 +    return
@@ -661,25 +672,47 @@ index c0431af83..629d7b5f4 100644
               (when (> x 0)
                 (create1 (substring dir 0 x)))
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 5282147d4..350edfb95 100644
+index 5282147d4..a157b46bd 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
-@@ -68,9 +68,15 @@
+@@ -3,6 +3,12 @@
+ ;; gerbil stdlib build spec
+ (def (gerbil-libdir) (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
+ 
++;; for the modules that have (C-windows-devices); a DLL can't be linked with symbols missing
++(def winsock-options
++  (cond-expand
++    (windows '("-ld-options" "-lws2_32"))
++    (else '())))
++
+ (def (build-spec . _)
+   `(;; v0.19 stdlib
+     (gxc: "build-config" (extra-inputs: ("build-features.ss")))
+@@ -57,10 +63,10 @@
+     "ffi"
+     "ffi-test-support"
+     "os/error"
+-    (gxc: "os/device" ,@(include-gambit-sharp))
+-    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE")
+-    "os/fcntl"
+-    "os/flock"
++    (gxc: "os/device" ,@winsock-options ,@(include-gambit-sharp))
++    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE" ,@winsock-options)
++    (gxc: "os/fcntl" ,@winsock-options)
++    (gxc: "os/flock" ,@winsock-options)
+     "os/shared-memory"
+     (gxc: "os/pipe" "-cc-options" "-D _GNU_SOURCE")
+     ,@(cond-expand
+@@ -68,9 +74,9 @@
          (else '()))
      "os/time"
      "os/sockaddr"
 -    (gxc: "os/socket" "-cc-options" "-D _GNU_SOURCE")
 -    "os/sockopt"
 -    "os/hostname"
-+    ,@(cond-expand
-+        (windows
-+         '((gxc: "os/socket" (extra-inputs: ("os/winsock.h")) "-ld-options" "-lws2_32")
-+           (gxc: "os/sockopt" (extra-inputs: ("os/winsock.h")) "-ld-options" "-lws2_32")
-+           (gxc: "os/hostname" (extra-inputs: ("os/winsock.h")) "-ld-options" "-lws2_32")))
-+        (else
-+         '((gxc: "os/socket" "-cc-options" "-D _GNU_SOURCE")
-+           "os/sockopt"
-+           "os/hostname")))
++    (gxc: "os/socket" (extra-inputs: ("os/winsock.h")) "-cc-options" "-D _GNU_SOURCE" ,@winsock-options)
++    (gxc: "os/sockopt" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
++    (gxc: "os/hostname" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
      (gxc: "os/memory-native" (extra-inputs: ("os/memory-native.h")))
      "os/memory"
      "os/pid"
@@ -708,6 +741,14 @@ index 5282147d4..350edfb95 100644
      "net/ssl/interface"
      "net/ssl/socket"
      "net/ssl/client"
+@@ -368,6 +383,7 @@
+ 
+     "net/uri"
+     "net/url"
++    "net/http/common/filename"
+     "net/http/common/ioutil"
+     "net/http/common/chunked"
+     "net/http/client/request"
 diff --git a/src/std/build-std.ss b/src/std/build-std.ss
 index 49f42ec01..14be73000 100644
 --- a/src/std/build-std.ss
@@ -728,10 +769,10 @@ index 49f42ec01..14be73000 100644
 +    (apply make spec dependency-processes: #t args)))
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
 new file mode 100644
-index 000000000..5bebc8e7c
+index 000000000..38374d1ba
 --- /dev/null
 +++ b/src/std/build-windows.ss
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,106 @@
 +;;; -*- Gerbil -*-
 +;;; The modules of build-spec.ss that work on Windows. The rest needs what :std doesn't have
 +;;; there yet: sockets, signals and processes, or a module that uses them.
@@ -749,6 +790,19 @@ index 000000000..5bebc8e7c
 +    "io/interface/socket" "io/socket/types" "io/socket/sockaddr" "io/socket/socket"
 +    "io/socket/basic" "io/socket/client" "io/socket/stream" "io/socket/server"
 +    "io/socket/datagram" "io/socket/api"
++    "net/url" "net/http/common/filename" "net/http/common/ioutil" "net/http/common/chunked" "net/http/client/request"
++    "net/http/client/methods" "net/http/client/api" "net/http/client" "net/request"
++    "net/http/server/interface" "net/http/server/status"
++    "net/http/server/handlers/empty" "net/http/server/handlers/file"
++    "net/http/server/handlers/directory" "net/http/server/handlers/closure"
++    "net/http/server/handlers/proxy" "net/http/server/handlers/rate-limit"
++    "net/http/server/handlers/ban" "net/http/server/handlers/waf" "net/http/server/mux/static"
++    "net/http/server/request" "net/http/server/server" "net/http/server/api" "net/http/server"
++    "net/http/server/mux/dynamic" "net/websocket/interface" "net/websocket/socket"
++    "net/websocket/client" "net/websocket/server" "net/websocket/api" "net/websocket" "net/json-rpc" "net/socks/interface" "net/socks/client" "net/socks/server" "net/socks/api" "net/socks"
++    "net/smtp/interface" "net/smtp/session" "net/smtp/client" "net/smtp/connection"
++    "net/smtp/auth" "net/smtp/api" "net/smtp" "net/repl" "net/s3/client" "net/s3"
++    "net/waf/operator" "net/waf/rule" "net/waf/url" "net/waf"
 +    "os/fcntl" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
 +    "log/rotate" "log/api" "log" "db/connpool" "db"
 +    "encoding/protobuf/google/protobuf/any" "encoding/protobuf/google/protobuf/descriptor"
@@ -1184,6 +1238,50 @@ index bf6a40297..f5c4c06ef 100644
   return job;
  }
  
+diff --git a/src/std/interactive-test.ss b/src/std/interactive-test.ss
+index 13e5ccc78..f3d1a6069 100644
+--- a/src/std/interactive-test.ss
++++ b/src/std/interactive-test.ss
+@@ -3,6 +3,7 @@
+ ;;; test for :std/interactive
+ (import :std/test
+         :std/interactive
++        (only-in :std/io/tempfile make-temporary-file-name)
+         (only-in :std/format/api format))
+ (export interactive-test)
+ 
+@@ -19,8 +20,7 @@
+     (only-an-example ("std/example" 5 2))))
+ 
+ (def (with-index thunk)
+-  (let (file (path-expand (string-append "doc-index-" (number->string (random-integer 1000000000)) ".scm")
+-                          (or (getenv "TMPDIR" #f) "/tmp")))
++  (let (file (make-temporary-file-name "doc-index"))
+     (call-with-output-file file (cut write index <>))
+     (setenv "GERBIL_DOC_INDEX" file)
+     (unwind-protect
+diff --git a/src/std/io.md b/src/std/io.md
+index f6392b3be..155a8ad72 100644
+--- a/src/std/io.md
++++ b/src/std/io.md
+@@ -415,7 +415,7 @@ Buffer sizes are measured in bytes. Pass an explicit size or storage to the buff
+ (def default-listen-sockopts [[SOL_SOCKET.SO_REUSEADDR . 1]])
+ ```
+ 
+-The initial connection timeout is five seconds. The default listener backlog is five and the socket options enable address reuse.
++The initial connection timeout is five seconds. The default listener backlog is five and the socket options enable address reuse. On Windows the options are `[[SOL_SOCKET.SO_EXCLUSIVEADDRUSE . 1]]`: an address can be used again at once there, and `SO_REUSEADDR` would let other programs take it.
+ 
+ #### default-file-reader-flags
+ 
+@@ -828,6 +828,8 @@ Pass an `InetAddress`. The client returns a stream socket. The listener returns
+ 
+ Use the multicast constructor to join a group or the ordinary constructor for unicast traffic.
+ 
++`loopback:` tells if what the socket sends to the group also goes to this machine. On Windows it is for what the socket receives: without it, the socket doesn't get what any program on this machine sends to the group.
++
+ #### unix-connect
+ 
+ ```scheme def
 diff --git a/src/std/io/socket/api.ss b/src/std/io/socket/api.ss
 index 667cf1e17..68678e882 100644
 --- a/src/std/io/socket/api.ss
@@ -1206,6 +1304,22 @@ index 667cf1e17..68678e882 100644
  (def default-listen-backlog 5)
  (def default-connect-timeout
    (IOTimeout 5))
+diff --git a/src/std/io/socket/socket-test.ss b/src/std/io/socket/socket-test.ss
+index fcd621f85..8d7ead1db 100644
+--- a/src/std/io/socket/socket-test.ss
++++ b/src/std/io/socket/socket-test.ss
+@@ -247,7 +247,10 @@
+         (check (thread-join! server) => #!void)))
+     (test-case "multicast echo"
+       (let* ((input "the quick brown fox jumped over the fence")
+-             (srv (udp-multicast-socket echo-server-multicast-ip-address echo-server-address-any))
++             ;; loopback: is about sending, but about receiving on Windows
++             (loopback? (cond-expand (windows #t) (else #f)))
++             (srv (udp-multicast-socket echo-server-multicast-ip-address echo-server-address-any
++                                        loopback: loopback?))
+              (server (spawn/name 'echo-server-udp echo-server-udp srv))
+              (_ (thread-yield!))
+              (cli (udp-socket)))
 diff --git a/src/std/io/tempfile.md b/src/std/io/tempfile.md
 index b8930e401..e00083e4e 100644
 --- a/src/std/io/tempfile.md
@@ -1417,6 +1531,103 @@ index 4d21ca0eb..8dc88aecb 100644
      (cond
       ((gerbil-runtime-smp?)
        `("-e" "(define-cond-expand-feature|enable-smp|)"
+diff --git a/src/std/net/http/common/filename.ss b/src/std/net/http/common/filename.ss
+new file mode 100644
+index 000000000..aef2d0c29
+--- /dev/null
++++ b/src/std/net/http/common/filename.ss
+@@ -0,0 +1,45 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; The names of files in request paths
++(import :std/text/rx)
++(export file-names?
++        servlet-file?)
++
++(cond-expand
++  (windows
++   ;; the names of devices are in every directory, with any extension
++   (def device-rx
++     (compile-rx "^(con|prn|aux|nul|conin[$]|conout[$]|(com|lpt)[0-9¹²³]) *([.].*)?$" caseless: #t))
++
++   (def (special-char? (c : :char))
++     => :boolean
++     (or (char<? c #\space)
++         (and (memv c '(#\\ #\: #\* #\? #\" #\< #\> #\|)) #t)))
++
++   (def (file-name? (name : :string))
++     => :boolean
++     (or (string-empty? name)
++         (equal? name ".")
++         (not (or (string-index name special-char?)
++                  (memv (string-ref name (fx1- (string-length name))) '(#\. #\space))
++                  (rx-match? device-rx name)))))
++
++   ;; Whether each part of the path, between slashes, is the name of a file and nothing else.
++   ;; On Windows, \ is a separator too, : is for drives and streams, and dots and spaces at the
++   ;; end of a name are dropped, so that "a.ss." is a.ss. The caller checks for "..".
++   (def (file-names? (path : :string))
++     => :boolean
++     (andmap file-name? (string-split path #\/)))
++
++   ;; the names of files ignore case
++   (def (servlet-file? (path : :string))
++     => :boolean
++     (string-ci=? ".ss" (path-extension path))))
++  (else
++   (def (file-names? (path : :string))
++     => :boolean
++     #t)
++
++   (def (servlet-file? (path : :string))
++     => :boolean
++     (equal? ".ss" (path-extension path)))))
+diff --git a/src/std/net/http/server/handlers/directory.ss b/src/std/net/http/server/handlers/directory.ss
+index 5d1a5f245..3f6937d36 100644
+--- a/src/std/net/http/server/handlers/directory.ss
++++ b/src/std/net/http/server/handlers/directory.ss
+@@ -4,6 +4,7 @@
+ (import :std/error
+         :std/interface
+         :std/io
++        ../../common/filename
+         ../interface
+         ../status
+         ./empty
+@@ -53,6 +54,7 @@
+                  ;; would give a leading ~ or / a meaning.
+                  (target (string-append (path-expand self.path) "/" subpath))
+                  (info (and (not (member ".." (string-split subpath #\/)))
++                            (file-names? subpath)
+                             (try (file-info target)
+                                  (catch (e) #f)))))
+             (if info
+diff --git a/src/std/net/http/server/mux/dynamic.ss b/src/std/net/http/server/mux/dynamic.ss
+index faaa08f7d..1a659249a 100644
+--- a/src/std/net/http/server/mux/dynamic.ss
++++ b/src/std/net/http/server/mux/dynamic.ss
+@@ -5,6 +5,7 @@
+         :std/dynamic
+         :std/error
+         :std/iter
++        :std/net/http/common/filename
+         :std/net/http/server
+         :std/serde/deserialize
+         :std/serde/interface)
+@@ -132,10 +133,12 @@
+                ((find-handler self.handlers server-path)
+                 => (lambda (handler)
+                      (cache-entry handler expire (lambda () #t))))
++               ((not (file-names? server-path))
++                (not-found-cache-entry expire))
+                (else
+                 (let (file-path (string-append self.root server-path))
+                   (if (file-exists? file-path)
+-                    (if (and self.servlets (equal? ".ss" (path-extension file-path)))
++                    (if (and self.servlets (servlet-file? file-path))
+                       (file-cache-entry file-path expire now
+                                         (find-servlet-handler self.servlets self.mx file-path self.cfg))
+                       (file-cache-entry file-path expire now
 diff --git a/src/std/net/ssl.md b/src/std/net/ssl.md
 index f53cdb7bb..34e66bc99 100644
 --- a/src/std/net/ssl.md
@@ -2664,6 +2875,19 @@ index ca8ffd685..b835a9e4f 100644
    (,(compilation-target? C)
     (import :std/ffi)
     (C-ffi-macrology)
+diff --git a/src/std/os/hostname.md b/src/std/os/hostname.md
+index 5e46a9a1e..63cf95f66 100644
+--- a/src/std/os/hostname.md
++++ b/src/std/os/hostname.md
+@@ -30,7 +30,7 @@ happen to have the same process ID.
+   => :string)
+ ```
+ 
+-Join the cached hostname, `+` and the decimal system host ID. Later calls reuse the result.
++Join the cached hostname, `+` and the decimal system host ID. Later calls reuse the result. Windows has no numeric host ID, so there it is a hash of the GUID of the installation.
+ 
+ #### hostname
+ 
 diff --git a/src/std/os/hostname.ss b/src/std/os/hostname.ss
 index b4dd8946e..ec7f1d9b7 100644
 --- a/src/std/os/hostname.ss
@@ -2845,6 +3069,24 @@ index 6d3ac740d..5830e85eb 100644
          (set! self.stopper
            (spawn-thread
             (lambda ()
+diff --git a/src/std/os/shared-memory.md b/src/std/os/shared-memory.md
+index 44a312e8e..7adba6a79 100644
+--- a/src/std/os/shared-memory.md
++++ b/src/std/os/shared-memory.md
+@@ -8,9 +8,10 @@ a file locks it, while it is sized and set up.
+ (import :std/os/shared-memory)
+ ```
+ 
+-The module needs a POSIX system with `mmap` (Linux, the BSDs, macOS) and a C
+-compiler with the GCC atomic builtins (GCC, Clang). It is not available in
+-JavaScript.
++The module needs a POSIX system with `mmap` (Linux, the BSDs, macOS) or Windows,
++and a C compiler with the GCC atomic builtins (GCC, Clang). It is not available in
++JavaScript. On Windows a file that is mapped can't be made smaller, and it can't
++be deleted until every process has unmapped it.
+ 
+ ## Overview
+ 
 diff --git a/src/std/os/shared-memory.ss b/src/std/os/shared-memory.ss
 index d9000a7b7..22f23631a 100644
 --- a/src/std/os/shared-memory.ss
@@ -3013,6 +3255,22 @@ index 9203d2389..404ec54bc 100644
  (def-C (sockaddr_un-path-size)
    => :fixnum
    "sizeof(((struct sockaddr_un *)0)->sun_path)")
+diff --git a/src/std/os/socket.md b/src/std/os/socket.md
+index 944a34dcd..9f6d5b781 100644
+--- a/src/std/os/socket.md
++++ b/src/std/os/socket.md
+@@ -27,6 +27,11 @@ within the buffer. A nonnegative count may be shorter than requested.
+ A pending operation can return `-EAGAIN` or `-EWOULDBLOCK`. Wait for
+ readiness before retrying. Other failures raise [OS errors](error.md).
+ 
++On Windows the descriptor is one of the C library that owns a socket of Winsock.
++Its errors become the same `errno` values as on other systems. Local sockets
++(`AF_UNIX`) are only for streams there. An IPv6 socket is for IPv4 too, unless
++`IPV6_V6ONLY` is set.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/socket.ss b/src/std/os/socket.ss
 index dbe27990c..f94355f49 100644
 --- a/src/std/os/socket.ss
@@ -3084,6 +3342,23 @@ index dbe27990c..f94355f49 100644
  #else
  #define GERBIL_SOCKADDR_LEN(sa, obj) ((socklen_t)___U8VECTORSIZE(obj))
  #endif
+diff --git a/src/std/os/sockopt.md b/src/std/os/sockopt.md
+index af47b65f7..ab482a7c5 100644
+--- a/src/std/os/sockopt.md
++++ b/src/std/os/sockopt.md
+@@ -111,6 +111,12 @@ Pass the `SockOpt` value to the device operations below.
+ `SOL_SOCKET.SO_TIMESTAMP`, `SOL_SOCKET.SO_TYPE`,
+ `SOL_SOCKET.SO_USELOOPBACK`.
+ 
++On Windows there is also `SOL_SOCKET.SO_EXCLUSIVEADDRUSE`, which keeps other
++programs from the port. `SO_REUSEADDR` isn't what it is elsewhere: it lets any
++program take a port that is in use. A port that was just closed is free without
++it. An option that Windows doesn't have raises an [OS error](error.md) for
++`ENOPROTOOPT`.
++
+ #### Socket constants
+ 
+ `FIONREAD`, `IP_ADD_MEMBERSHIP`, `IP_ADD_SOURCE_MEMBERSHIP`,
 diff --git a/src/std/os/sockopt.ss b/src/std/os/sockopt.ss
 index 4ec5c4c57..e412b138d 100644
 --- a/src/std/os/sockopt.ss
@@ -3519,7 +3794,7 @@ index fa07e7cad..71a071a6c 100644
       (inexact->exact (floor (time->seconds (current-time)))))
  
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index d792886b1..ae532dfa9 100644
+index d792886b1..11dff3f5e 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
 @@ -1,6 +1,6 @@
@@ -3530,13 +3805,14 @@ index d792886b1..ae532dfa9 100644
    '("env"
      "gxrun"
      "gxensemble/options"
-@@ -26,3 +26,9 @@
+@@ -26,3 +26,10 @@
      "gxhttpd/config"
      "gxhttpd/server"
      "gxhttpd"))
 +
 +(def tool-modules
 +  (cond-expand
-+    ;; the others need the sockets, processes and raw files of :std
-+    (windows '("env" "gxrun" "gxdoc" "gxprof"))
++    ;; the others need the processes of :std
++    (windows '("env" "gxrun" "gxdoc" "gxprof"
++               "gxhttpd/opt" "gxhttpd/config" "gxhttpd/server" "gxhttpd"))
 +    (else all-tool-modules)))
