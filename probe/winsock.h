@@ -137,6 +137,15 @@ static ___GERBIL_UNUSED int gerbil_is_loopback (struct sockaddr *sa)
   return 0;
 }
 
+static ___GERBIL_UNUSED int gerbil_path_exists (const char *path, int size)
+{
+  WCHAR wide[sizeof (((struct sockaddr_un *)0)->sun_path) + 1];
+  int n = MultiByteToWideChar (CP_UTF8, 0, path, strnlen (path, size), wide,
+                               sizeof (wide) / sizeof (WCHAR) - 1);
+  wide[n] = 0;
+  return GetFileAttributesW (wide) != INVALID_FILE_ATTRIBUTES;
+}
+
 static ___GERBIL_UNUSED int gerbil_connect (int fd, struct sockaddr *sa, int len)
 {
   SOCKET s = gerbil_fd_socket (fd);
@@ -157,15 +166,19 @@ static ___GERBIL_UNUSED int gerbil_connect (int fd, struct sockaddr *sa, int len
       errno = EINPROGRESS;
       return -1;
     }
-  return gerbil_wsa_result (SOCKET_ERROR);
+  gerbil_wsa_result (SOCKET_ERROR);
+  if (sa->sa_family == AF_UNIX &&
+      !gerbil_path_exists (((struct sockaddr_un *)sa)->sun_path,
+                           sizeof (((struct sockaddr_un *)sa)->sun_path)))
+    errno = ENOENT; /* Winsock says that it is refused, or that the network is down */
+  return -1;
 }
 
-static ___GERBIL_UNUSED int gerbil_socket_type (SOCKET s)
+/* => 0 if it fails */
+static ___GERBIL_UNUSED int gerbil_socket_info (SOCKET s, WSAPROTOCOL_INFOW *info)
 {
-  int type = 0;
-  int len = sizeof (type);
-  getsockopt (s, SOL_SOCKET, SO_TYPE, (char *)&type, &len);
-  return type;
+  int len = sizeof (*info);
+  return getsockopt (s, SOL_SOCKET, SO_PROTOCOL_INFOW, (char *)info, &len) == 0;
 }
 
 /* Winsock reports a datagram that is larger than the buffer as an error, after filling it. */
@@ -197,8 +210,9 @@ static ___GERBIL_UNUSED int gerbil_recvfrom (int fd, void *buf, int count, int f
 static ___GERBIL_UNUSED int gerbil_getpeername (int fd, struct sockaddr *sa, socklen_t *len)
 {
   SOCKET s = gerbil_fd_socket (fd);
+  WSAPROTOCOL_INFOW info;
   int r = gerbil_wsa_result (getpeername (s, sa, len));
-  if (r == 0 && sa->sa_family != AF_UNIX && gerbil_socket_type (s) == SOCK_STREAM)
+  if (r == 0 && gerbil_socket_info (s, &info) && info.iSocketType == SOCK_STREAM)
     {
       /* it also succeeds while the connection is being made */
       DWORD secs;
@@ -221,8 +235,7 @@ static ___GERBIL_UNUSED int gerbil_getsockname (int fd, struct sockaddr *sa, soc
     {
       /* not bound yet: the null address, as on other systems */
       WSAPROTOCOL_INFOW info;
-      int n = sizeof (info);
-      if (getsockopt (s, SOL_SOCKET, SO_PROTOCOL_INFOW, (char *)&info, &n) == 0)
+      if (gerbil_socket_info (s, &info))
         {
           memset (sa, 0, *len);
           sa->sa_family = (ADDRESS_FAMILY)info.iAddressFamily;
@@ -272,6 +285,14 @@ static ___GERBIL_UNUSED int gerbil_setsockopt (int fd, int level, int name, void
       struct timeval *tv = (struct timeval *)value;
       DWORD ms = tv->tv_sec * 1000 + (tv->tv_usec + 999) / 1000;
       return gerbil_wsa_result (setsockopt (s, level, name, (char *)&ms, sizeof (ms)));
+    }
+  if (level == SOL_SOCKET && (name == SO_REUSEADDR || name == SO_EXCLUSIVEADDRUSE))
+    {
+      /* As on other systems, this does nothing for a local socket. Winsock accepts SO_REUSEADDR
+         there, but then bind fails. */
+      WSAPROTOCOL_INFOW info;
+      if (gerbil_socket_info (s, &info) && info.iAddressFamily == AF_UNIX)
+        return 0;
     }
   if (level == IPPROTO_IP && name == IP_MULTICAST_IF && len == sizeof (struct ip_mreq))
     return gerbil_wsa_result (setsockopt (s, level, name,

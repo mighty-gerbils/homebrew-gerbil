@@ -111,9 +111,9 @@ int main ()
   printf ("-- unix\n");
   l = socket (AF_UNIX, SOCK_STREAM, 0); printf ("socket %s; ", err (l)); printf ("dgram %s\n", err (socket (AF_UNIX, SOCK_DGRAM, 0)));
   memset (&a, 0, sizeof a); a.un.sun_family = AF_UNIX; strcpy (a.un.sun_path, "no-dir/x.sock");
-  c = socket (AF_UNIX, SOCK_STREAM, 0); r = connect (c, &a.sa, LEN); printf ("connect missing dir %s wsa %d", err (r), WSAGetLastError ()); printf (" wait %d so_error %d\n", wait_out (c, 1000), so_error (c)); gerbil_close_socket (c);
+  c = socket (AF_UNIX, SOCK_STREAM, 0); r = connect (c, &a.sa, LEN); printf ("connect missing dir %s", err (r)); printf (" wait %d so_error %d\n", wait_out (c, 1000), so_error (c)); gerbil_close_socket (c);
   strcpy (a.un.sun_path, "x.sock");
-  c = socket (AF_UNIX, SOCK_STREAM, 0); r = connect (c, &a.sa, LEN); printf ("connect missing file %s wsa %d", err (r), WSAGetLastError ()); printf (" wait %d so_error %d\n", wait_out (c, 1000), so_error (c)); gerbil_close_socket (c);
+  c = socket (AF_UNIX, SOCK_STREAM, 0); r = connect (c, &a.sa, LEN); printf ("connect missing file %s", err (r)); printf (" wait %d so_error %d\n", wait_out (c, 1000), so_error (c)); gerbil_close_socket (c);
   printf ("reuse %s\n", err (opt (l, SOL_SOCKET, SO_REUSEADDR, 1)));
   printf ("exclusive %s\n", err (opt (l, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1)));
   printf ("bind %s listen", err (bind (l, &a.sa, LEN))); printf (" %s\n", err (listen (l, 5)));
