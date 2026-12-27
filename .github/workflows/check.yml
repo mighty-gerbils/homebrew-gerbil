@@ -1,0 +1,99 @@
+# Branch js-trim-referenced-names: v0.19.1-staging e1582ae144d0d447c6b174d62adf1875b44670f2 of https://git.cons.io/mighty-gerbils/gerbil with
+# patches/js-trim-referenced-names.patch (gerbil-scheme/trim: keep what the code references, not every word in it): the build with target js, build.sh, the npm packages'
+# build and tests, and the doc app (doc/app) built with gerbil({ trim: true }), with this
+# patch's gerbil-scheme/src and with the base's, for the sizes. The packages' dist is an
+# artifact.
+name: check js-trim-referenced-names
+on:
+  push:
+    branches: ["check/js-trim-referenced-names"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  SRC: /var/tmp/gerbil
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 12.4.1 }
+      - uses: actions/checkout@v5
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
+      - name: Source
+        run: |
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
+          git -C "$SRC" checkout -q e1582ae144d0d447c6b174d62adf1875b44670f2
+          git -C "$SRC" -c user.name=ci -c user.email=ci@localhost am "$GITHUB_WORKSPACE/patches/js-trim-referenced-names.patch"
+          git -C "$SRC" log -2 --format='%H %s'
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --enable-targets=js
+          make -j"$(nproc)"
+      - name: build.sh
+        working-directory: /var/tmp/gerbil
+        run: ./run.sh src/gerbil/js/build.sh /var/tmp/gerbil/build-js
+      - name: pnpm install and build
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
+          BUILD_DIR=/var/tmp/gerbil/build-js pnpm build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: js-dist
+          path: |
+            /var/tmp/gerbil/src/gerbil/js/gerbil-*/dist
+            /var/tmp/gerbil/src/gerbil/js/gambit/*/dist
+          retention-days: 14
+      - name: Tests of the packages
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          set +e
+          status=0; summary=""
+          for p in gambit/gambit-scheme gambit/gambit-loader gerbil-scheme gerbil-loader socket-proxy; do
+            echo "::group::test $p"
+            (cd "$p" && timeout 1800 pnpm test); r=$?
+            echo "::endgroup::"
+            summary="$summary$p exit $r"$'\n'; [ $r = 0 ] || status=1
+          done
+          timeout 600 pnpm exec tsc; r=$?
+          summary="${summary}tsc exit $r"$'\n'; [ $r = 0 ] || status=1
+          printf '%s' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: The doc app with trim, this patch and the base
+        if: success() || failure()
+        working-directory: /var/tmp/gerbil/doc/app
+        run: |
+          pnpm install --no-frozen-lockfile
+          sed -i 's/gerbil()\]/gerbil({ trim: true })]/' vite.config.js
+          grep -n 'trim: true' vite.config.js
+          dist=/var/tmp/gerbil/src/gerbil/js/gerbil-scheme/dist
+          sizes() {
+            node -e '
+              const fs = require("fs"), zlib = require("zlib"), dir = process.argv[1];
+              let total = [0, 0];
+              for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".js")).sort()) {
+                const b = fs.readFileSync(dir + "/" + f);
+                const br = zlib.brotliCompressSync(b, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
+                console.log(f.padEnd(40), String(b.length).padStart(9), String(br).padStart(8));
+              }' "$1"
+          }
+          time pnpm exec vite build --outDir /var/tmp/doc-patch --emptyOutDir > /var/tmp/doc-patch.log 2>&1 || { tail -40 /var/tmp/doc-patch.log; exit 1; }
+          for f in trim.js runtime.js; do
+            cp "$dist/$f" "/var/tmp/$f.patch"
+            git -C "$SRC" show "HEAD~1:src/gerbil/js/gerbil-scheme/src/$f" > "$dist/$f"
+          done
+          time pnpm exec vite build --outDir /var/tmp/doc-base --emptyOutDir > /var/tmp/doc-base.log 2>&1 || { tail -40 /var/tmp/doc-base.log; exit 1; }
+          for f in trim.js runtime.js; do cp "/var/tmp/$f.patch" "$dist/$f"; done
+          { echo '```'; echo "doc app, base (raw, brotli 11)"; sizes /var/tmp/doc-base/app
+            echo "doc app, this patch"; sizes /var/tmp/doc-patch/app; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

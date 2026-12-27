@@ -1,0 +1,86 @@
+From 1cafc5583af51b1167d6c6729dcffe3031758b6a Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sun, 27 Dec 2026 10:38:06 -0700
+Subject: [PATCH] gerbil-scheme/trim: keep what the code references, not every
+ word in it
+
+trimRuntime took every word and string of the code that will run on the
+runtime as a name to keep, CSS and third-party JavaScript included, and
+a symbol such as 'x kept the procedure x. Now it takes only what
+referencedNames finds, the globals, primitives and exports that compiled
+code names, as missingNames checks. A symbol becomes a reference only
+through eval, which loads gerbil-rest.js, or ##global-var-ref.
+---
+ src/gerbil/js/gerbil-loader/test/test.mjs |  7 +++++++
+ src/gerbil/js/gerbil-scheme/README.md     |  3 ++-
+ src/gerbil/js/gerbil-scheme/src/trim.js   | 15 ++++++++++-----
+ 3 files changed, 19 insertions(+), 6 deletions(-)
+
+diff --git a/src/gerbil/js/gerbil-loader/test/test.mjs b/src/gerbil/js/gerbil-loader/test/test.mjs
+index 32e155f21..380294707 100644
+--- a/src/gerbil/js/gerbil-loader/test/test.mjs
++++ b/src/gerbil/js/gerbil-loader/test/test.mjs
+@@ -336,6 +336,13 @@ await test('trim, cutNames of the minified bundle', true, () =>
+   cutNames(evalTrimmed.output.find((c) => /trimmed=/.test(c.code ?? '')).code).has('fxabs'));
+ await test('trim, cutNames past an annotation', ['a', 'b'], () =>
+   [...cutNames('RTS.trimmed={cut:/* @__PURE__ */ "a,b".split(","),checked:!0}')]);
++// a symbol isn't a reference: only eval or ##global-var-ref could make it one
++const { trimRuntime } = await import('gerbil-scheme/trim');
++await test('trim, a symbol keeps no procedure', [false, true], async () => {
++  const runtime = fileURLToPath(import.meta.resolve('gerbil-scheme/runtime')).replace(/runtime\.js$/, 'trim/gerbil.js');
++  const { kept } = await trimRuntime(fs.readFileSync(runtime, 'utf8'), ['_i("fxabs")', '_g["fxsquare"]']);
++  return [kept.includes('fxabs'), kept.includes('fxsquare')];
++});
+ 
+ // The cache: a later process takes what an earlier one compiled, as long as the files, those that
+ // they import and include, and the compiler are the same
+diff --git a/src/gerbil/js/gerbil-scheme/README.md b/src/gerbil/js/gerbil-scheme/README.md
+index 4a98a9e50..13a8ab09f 100644
+--- a/src/gerbil/js/gerbil-scheme/README.md
++++ b/src/gerbil/js/gerbil-scheme/README.md
+@@ -107,7 +107,8 @@ import gerbil from 'gerbil-loader/vite';
+ export default { plugins: [gerbil({ trim: true })] };
+ ```
+ 
+-Then `gerbil.js` has only what the bundle's code names, and the rest is in a file of its own,
++Then `gerbil.js` has only what the bundle's code names as a variable or a procedure (a symbol,
++such as `'car`, doesn't count), and the rest is in a file of its own,
+ `gerbil-rest.js`, which is only loaded if something may need it: the first `eval`, or a
+ module that names a procedure left out and comes from the `library` option or is passed to
+ `gerbil.load` or `gerbil.import`. The build checks the bundle's compiled code, and fails if
+diff --git a/src/gerbil/js/gerbil-scheme/src/trim.js b/src/gerbil/js/gerbil-scheme/src/trim.js
+index 07bc3d49e..3415add2e 100644
+--- a/src/gerbil/js/gerbil-scheme/src/trim.js
++++ b/src/gerbil/js/gerbil-scheme/src/trim.js
+@@ -10,10 +10,12 @@
+ // label or by name, `_g["car"]`, `_e["##+"]`. Compiled modules loaded later only by name,
+ // through those tables, or by a symbol that `##global-var-ref` looks up (import-values,
+ // eval). So: the roots are every statement that isn't a procedure or a constant (the
+-// runtime, each module's initialization) and every name that appears in the code that will
+-// run on it; a procedure is kept when a kept statement names its label, or a string in it its
+-// name. What is left out goes to gerbil-rest.js, which runtime.js loads before code that names
+-// one of them runs, unless the build checked that no such code is there (`checked`).
++// runtime, each module's initialization) and every global that the code that will run on it
++// names (referencedNames), but not a symbol: only eval, which loads gerbil-rest.js, or
++// ##global-var-ref make one a reference. A procedure is kept when a kept statement names its
++// label, or a string in it its name. What is left out goes to gerbil-rest.js, which
++// runtime.js loads before code that names one of them runs, unless the build checked that
++// no such code is there (`checked`).
+ // Code that builds a name at run time, such as (eval (string->symbol s)), can still reach
+ // something that is gone: it is unbound then.
+ //
+@@ -250,7 +252,10 @@ export function cutNames(gerbilJs) {
+  */
+ export async function trimRuntime(source, texts, options) {
+   const names = new Set();
+-  for (const text of texts) namesIn(text, names);
++  for (const text of texts) {
++    const found = referencedNames(text);
++    for (const kind of ['global', 'entry', 'export']) for (const name of found[kind]) names.add(name);
++  }
+   const { code, rest, kept, removed } = trim(source, names, options);
+   const restMin = await swcMinify(rest, { module: true, mangle: true, compress: { sequences: false } });
+   return { code: await minify(code), rest: restMin.code, kept, removed };
+-- 
+2.56.1
+
