@@ -1,0 +1,55 @@
+From 334f7443b566f4f395b2aee6938545756fa8a937 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 18:09:49 -0700
+Subject: [PATCH 3/3] doc app: the search reads what was typed when it is typed
+
+find! often runs after the input event has been dispatched, and by then
+the event's target is the <gerbil-doc>, retargeted out of its shadow
+root: it read undefined, raised an error, and the results stayed those
+of an earlier query. A filter takes the value at once.
+---
+ doc/app/src/app.ss | 21 ++++++++++++---------
+ 1 file changed, 12 insertions(+), 9 deletions(-)
+
+diff --git a/doc/app/src/app.ss b/doc/app/src/app.ss
+index 52735948e..a6f836cd3 100644
+--- a/doc/app/src/app.ss
++++ b/doc/app/src/app.ss
+@@ -174,14 +174,16 @@
+         (set! results (search query))
+         (update!)))))
+ 
+-(def (find! event)
+-  (let (text (js-get event 'target 'value))
+-    (set! query text)
+-    (load-search!)
+-    (let (found (search text))
+-      (when (equal? text query)
+-        (set! results found)
+-        (update!)))))
++;; What was typed: find! runs after the event, when its target is the <gerbil-doc>.
++(def input-filter "(event) => event.target.value")
++
++(def (find! text)
++  (set! query text)
++  (load-search!)
++  (let (found (search text))
++    (when (equal? text query)
++      (set! results found)
++      (update!))))
+ 
+ ;;; The REPL
+ 
+@@ -402,7 +404,8 @@
+      (nav class: "ml-4 hidden gap-4 text-sm md:flex"
+       ,(render-header-links))
+      (div class: "relative ml-auto w-full max-w-md"
+-      (input type: "search" placeholder: "Search  /" value: ,query on-input: ,find! on-focus: ,load-search!
++      (input type: "search" placeholder: "Search  /" value: ,query
++             on-input: ,(on find! input-filter) on-focus: ,load-search!
+              class: "w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-1 text-sm dark:border-slate-700 dark:bg-slate-900")
+       ,(render-results))
+      ,(theme-button)
+-- 
+2.56.1
+

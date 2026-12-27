@@ -1,0 +1,27 @@
+From 94db9d9b2e9ec6624520dadd8f28625e91ad766c Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 18:03:32 -0700
+Subject: [PATCH 2/3] doc app: build with the trimmed runtime
+
+gerbil({ trim: true }) keeps in the bundle the part of the runtime that
+the app's code uses and moves the rest to gerbil-rest.js, which loads
+only if something needs it, such as eval. The app doesn't: the bundle goes
+from 7.4 MB to 4.6 MB (from 952 KB to 651 KB with brotli).
+---
+ doc/app/vite.config.js | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/doc/app/vite.config.js b/doc/app/vite.config.js
+index 8645764cd..12f7c4fbd 100644
+--- a/doc/app/vite.config.js
++++ b/doc/app/vite.config.js
+@@ -12,5 +12,5 @@ export default defineConfig(({ command }) => ({
+   publicDir: command === 'serve' ? site : false,
+   build: { outDir: site, emptyOutDir: false, assetsDir: 'app' },
+   server: { port: 5190 },
+-  plugins: [tailwindcss(), cssShadowDOM({ command }), gerbil()],
++  plugins: [tailwindcss(), cssShadowDOM({ command }), gerbil({ trim: true })],
+ }))
+-- 
+2.56.1
+
