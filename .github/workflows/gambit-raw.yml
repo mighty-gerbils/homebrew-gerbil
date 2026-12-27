@@ -23,14 +23,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "as Gerbil, base, 0", system: UCRT64, where: fork, opts: gerbil, tree: base }
-          - { name: "as Gerbil, base, 1", system: UCRT64, where: fork, opts: gerbil, tree: base }
-          - { name: "as Gerbil, base, 2", system: UCRT64, where: fork, opts: gerbil, tree: base }
-          - { name: "as Gerbil, base, 3", system: UCRT64, where: fork, opts: gerbil, tree: base }
-          - { name: "as Gerbil, changed, 0", system: UCRT64, where: fork, opts: gerbil, tree: changed }
-          - { name: "as Gerbil, changed, 1", system: UCRT64, where: fork, opts: gerbil, tree: changed }
-          - { name: "as Gerbil, changed, 2", system: UCRT64, where: fork, opts: gerbil, tree: changed }
-          - { name: "as Gerbil, changed, 3", system: UCRT64, where: fork, opts: gerbil, tree: changed }
+          - { name: "UCRT64, fork", system: UCRT64, where: fork, opts: ci }
+          - { name: "UCRT64, fork, base", system: UCRT64, where: fork, opts: ci, tree: base }
+          - { name: "UCRT64, fork, as Gerbil", system: UCRT64, where: fork, opts: gerbil }
+          - { name: "UCRT64, upstream", system: UCRT64, where: upstream, opts: ci }
+          - { name: "MINGW64 (msvcrt), upstream", system: MINGW64, where: upstream, opts: ci }
     defaults:
       run:
         shell: msys2 {0}
@@ -54,12 +51,87 @@ jobs:
         run: |
           export LIBS=-l:libwinpthread.a CFLAGS="-foptimize-sibling-calls -D___PASS_HOT_PS_IN_HOST_PROC_PARAMS"
           echo BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 >> "$(cygpath -u "$GITHUB_ENV")"
-          BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 ./run.sh ${{ matrix.where }} ${{ matrix.tree }} $GERBIL_OPTS
-      - timeout-minutes: 40
-        run: |
-          cd gambit/tests; ls unit-tests/06-thread | head -3
-          bad=0
-          for i in $(seq 3000); do
-            ../gsi/gsi.exe -:~~bin=../bin,~~lib=../lib,~~include=../include,debug-settings=-,io-settings=lu -f unit-tests/06-thread/thread_interrupt.scm > out.txt 2>&1 || { bad=$((bad+1)); head -1 out.txt; }
-          done
-          echo "RESULT ${{ matrix.tree }}: $bad of 3000 failed"
+          BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 ./run.sh ${{ matrix.where }} changed $GERBIL_OPTS
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}${{ matrix.tree }}
+          path: logs
+          retention-days: 14
+      - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
+        run: ./others.sh
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: others-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}${{ matrix.tree }}
+          path: logs
+          retention-days: 14
+
+  msvc:
+    name: Microsoft's compiler, ${{ matrix.where }}, ${{ matrix.tree }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        where: [fork, upstream]
+        tree: [changed]
+        include:
+          - { where: fork, tree: base }
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          path-type: inherit
+          install: git make diffutils patch tar
+      - run: ./run.sh ${{ matrix.where }} ${{ matrix.tree }} ${CI_OPTS//-O0/-Od} CC=cl
+        timeout-minutes: 12
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-msvc-${{ matrix.where }}-${{ matrix.tree }}
+          path: logs
+          retention-days: 14
+      - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
+        run: ./others.sh
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: others-msvc-${{ matrix.where }}-${{ matrix.tree }}
+          path: logs
+          retention-days: 14
+
+  unix:
+    name: ${{ matrix.os }}, ${{ matrix.tree }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        tree: [changed, base]
+    steps:
+      - uses: actions/checkout@v6
+      - run: ./run.sh fork ${{ matrix.tree }} $CI_OPTS
+        timeout-minutes: 12
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-${{ matrix.os }}-${{ matrix.tree }}
+          path: logs
+          retention-days: 14
+      - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
+        run: ./others.sh
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: others-${{ matrix.os }}-${{ matrix.tree }}
+          path: logs
+          retention-days: 14
