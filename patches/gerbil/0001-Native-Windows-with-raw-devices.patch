@@ -1,36 +1,9 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 21:36:14 -0700
-Subject: [PATCH] Native Windows, with raw devices
+Subject: [PATCH] Native Windows: files, sockets, HTTP, crypto and SSL
 
 ---
- configure                         |  16 +++-
- src/build.sh                      |  65 +++++++++++----
- src/build/build-bach.ss           |   2 +
- src/build/build-libgerbil.ss      |   2 +-
- src/gambit                        |   2 +-
- src/gerbil/boot-gxi.c             |  17 ++++
- src/gerbil/compiler/driver.ss     | 131 ++++++++++++++++++++++++------
- src/gerbil/expander/root.ss       |   2 +
- src/gerbil/gxc-main.ss            |   2 +-
- src/gerbil/launcher.c             |  65 +++++++++++++++
- src/gerbil/main.ss                |   8 +-
- src/gerbil/runtime/init.ss        |   8 +-
- src/gerbil/runtime/util.ss        |   8 +-
- src/std/build-std.ss              |   7 +-
- src/std/build-windows.ss          |  69 ++++++++++++++++
- src/std/io/api.ss                 |  24 ++++--
- src/std/io/interface.ss           |  12 ++-
- src/std/make.ss                   | 124 ++++++++++++++++++++--------
- src/std/os/error.ss               |   5 ++
- src/std/os/process-signal-test.ss |  49 +++++++++++
- src/std/os/process.ss             |   5 +-
- src/std/time/date.ss              |  14 ++--
- src/tools/build-spec.ss           |   8 +-
- 23 files changed, 542 insertions(+), 103 deletions(-)
- create mode 100644 src/gerbil/launcher.c
- create mode 100644 src/std/build-windows.ss
- create mode 100644 src/std/os/process-signal-test.ss
 
 diff --git a/configure b/configure
 index a85574927..8f42af8df 100755
@@ -67,7 +40,7 @@ index a85574927..8f42af8df 100755
  case $(uname -sm) in
      "Linux x86_64") c_entries=auto ;;
 diff --git a/src/build.sh b/src/build.sh
-index 61b7c78c5..b9d002aa0 100755
+index 61b7c78c5..df865541c 100755
 --- a/src/build.sh
 +++ b/src/build.sh
 @@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
@@ -190,7 +163,7 @@ index 61b7c78c5..b9d002aa0 100755
    feedback_low "Building gerbil tools"
    (cd tools && gxi ./build.ss) || die
 +  if [ "${windows}" = t ]; then
-+    for tool in gxrun gxdoc gxprof; do
++    for tool in gxrun gxdoc gxprof gxhttpd; do
 +      link_tool "${GERBIL_BUILD_PREFIX}/bin" "${tool}"
 +    done
 +    return
@@ -632,6 +605,85 @@ index c0431af83..629d7b5f4 100644
          => (lambda ((x :- :fixnum))
               (when (> x 0)
                 (create1 (substring dir 0 x)))
+diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
+index 5282147d4..4913f6e46 100644
+--- a/src/std/build-spec.ss
++++ b/src/std/build-spec.ss
+@@ -3,6 +3,12 @@
+ ;; gerbil stdlib build spec
+ (def (gerbil-libdir) (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
+ 
++;; for the modules that have (C-windows-devices); a DLL can't be linked with symbols missing
++(def winsock-options
++  (cond-expand
++    (windows '("-ld-options" "-lws2_32"))
++    (else '())))
++
+ (def (build-spec . _)
+   `(;; v0.19 stdlib
+     (gxc: "build-config" (extra-inputs: ("build-features.ss")))
+@@ -57,20 +63,20 @@
+     "ffi"
+     "ffi-test-support"
+     "os/error"
+-    (gxc: "os/device" ,@(include-gambit-sharp))
+-    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE")
+-    "os/fcntl"
+-    "os/flock"
++    (gxc: "os/device" ,@winsock-options ,@(include-gambit-sharp))
++    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE" ,@winsock-options)
++    (gxc: "os/fcntl" ,@winsock-options)
++    (gxc: "os/flock" ,@winsock-options)
+     "os/shared-memory"
+     (gxc: "os/pipe" "-cc-options" "-D _GNU_SOURCE")
+     ,@(cond-expand
+         (linux '("os/inotify"))
+         (else '()))
+     "os/time"
+-    "os/sockaddr"
+-    (gxc: "os/socket" "-cc-options" "-D _GNU_SOURCE")
+-    "os/sockopt"
+-    "os/hostname"
++    (gxc: "os/sockaddr" ,@winsock-options)
++    (gxc: "os/socket" (extra-inputs: ("os/winsock.h")) "-cc-options" "-D _GNU_SOURCE" ,@winsock-options)
++    (gxc: "os/sockopt" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
++    (gxc: "os/hostname" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
+     (gxc: "os/memory-native" (extra-inputs: ("os/memory-native.h")))
+     "os/memory"
+     "os/pid"
+@@ -291,6 +297,12 @@
+                            (if (enable-shared?)
+                              [(string-append "-L" (gerbil-libdir)) "-lgambit"]
+                              []))))
++      (windows
++       ;; a DLL can't be linked with symbols missing
++       `(gxc: "net/ssl/libssl"
++	      "-ld-options" ,(append-options (ldflags "libssl" "-lssl")
++			                     (ldflags "libcrypto" "-lcrypto")
++			                     "-lws2_32")))
+       (else
+        `(gxc: "net/ssl/libssl"
+ 	      "-ld-options" ,(ldflags "libssl" "-lssl"))))
+@@ -302,7 +314,10 @@
+     (gxc: "net/ssl/authority"
+           "-cc-options" ,(cppflags "libssl" "")
+           "-ld-options" ,(append-options (ldflags "libssl" "-lssl")
+-                                        (ldflags "libcrypto" "-lcrypto")))
++                                        (ldflags "libcrypto" "-lcrypto")
++                                        (cond-expand
++                                          (windows "-lws2_32 -ladvapi32")
++                                          (else ""))))
+     "net/ssl/interface"
+     "net/ssl/socket"
+     "net/ssl/client"
+@@ -368,6 +383,7 @@
+ 
+     "net/uri"
+     "net/url"
++    "net/http/common/filename"
+     "net/http/common/ioutil"
+     "net/http/common/chunked"
+     "net/http/client/request"
 diff --git a/src/std/build-std.ss b/src/std/build-std.ss
 index 49f42ec01..14be73000 100644
 --- a/src/std/build-std.ss
@@ -652,13 +704,13 @@ index 49f42ec01..14be73000 100644
 +    (apply make spec dependency-processes: #t args)))
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
 new file mode 100644
-index 000000000..35f289666
+index 000000000..38374d1ba
 --- /dev/null
 +++ b/src/std/build-windows.ss
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,106 @@
 +;;; -*- Gerbil -*-
 +;;; The modules of build-spec.ss that work on Windows. The rest needs what :std doesn't have
-+;;; there yet: raw devices, sockets, signals and processes, or a module that uses them.
++;;; there yet: sockets, signals and processes, or a module that uses them.
 +(def windows-modules
 +  '("build-config" "interactive/doc" "interactive" "dynamic" "error" "js" "interface"
 +    "instance" "deprecation" "debug/DBG" "debug/heap" "debug/memleak" "debug/threads"
@@ -666,6 +718,32 @@ index 000000000..35f289666
 +    "iter/interface" "iter/iterators" "iter/macros" "iter/api" "iter" "string/misc"
 +    "string/path" "string/utf8" "string/stringer" "string/symbol" "cache" "sync/rwlock"
 +    "sync/spinlock" "sync/threads" "ffi" "ffi-test-support" "os/error" "os/time"
++    "os/device"
++    "os/sockaddr" "os/socket" "os/sockopt" "os/hostname" "os/shared-memory"
++    "net/address/types" "net/address/parser" "net/address/stringer" "net/address/resolver"
++    "net/address/serde" "net/address/api" "net/address" "net/netip"
++    "io/interface/socket" "io/socket/types" "io/socket/sockaddr" "io/socket/socket"
++    "io/socket/basic" "io/socket/client" "io/socket/stream" "io/socket/server"
++    "io/socket/datagram" "io/socket/api"
++    "net/url" "net/http/common/filename" "net/http/common/ioutil" "net/http/common/chunked" "net/http/client/request"
++    "net/http/client/methods" "net/http/client/api" "net/http/client" "net/request"
++    "net/http/server/interface" "net/http/server/status"
++    "net/http/server/handlers/empty" "net/http/server/handlers/file"
++    "net/http/server/handlers/directory" "net/http/server/handlers/closure"
++    "net/http/server/handlers/proxy" "net/http/server/handlers/rate-limit"
++    "net/http/server/handlers/ban" "net/http/server/handlers/waf" "net/http/server/mux/static"
++    "net/http/server/request" "net/http/server/server" "net/http/server/api" "net/http/server"
++    "net/http/server/mux/dynamic" "net/websocket/interface" "net/websocket/socket"
++    "net/websocket/client" "net/websocket/server" "net/websocket/api" "net/websocket" "net/json-rpc" "net/socks/interface" "net/socks/client" "net/socks/server" "net/socks/api" "net/socks"
++    "net/smtp/interface" "net/smtp/session" "net/smtp/client" "net/smtp/connection"
++    "net/smtp/auth" "net/smtp/api" "net/smtp" "net/repl" "net/s3/client" "net/s3"
++    "net/waf/operator" "net/waf/rule" "net/waf/url" "net/waf"
++    "os/fcntl" "os/file" "os/flock" "os/pipe" "io/file" "io/tempfile"
++    "log/rotate" "log/api" "log" "db/connpool" "db"
++    "encoding/protobuf/google/protobuf/any" "encoding/protobuf/google/protobuf/descriptor"
++    "encoding/protobuf/google/protobuf/duration" "encoding/protobuf/google/protobuf/empty"
++    "encoding/protobuf/google/protobuf/field_mask" "encoding/protobuf/google/protobuf/struct"
++    "encoding/protobuf/google/protobuf/timestamp" "encoding/protobuf/google/protobuf/wrappers"
 +    "os/memory-native" "os/memory" "io/interface/base" "io/interface/bio" "io/interface/msg"
 +    "io/interface" "io/bio/types" "io/bio/buffer" "io/bio/macros" "io/bio/cache"
 +    "io/bio/input" "io/bio/output" "io/bio/reader" "io/bio/writer" "io/bio/delimited"
@@ -719,77 +797,614 @@ index 000000000..35f289666
 +    "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md"
 +    "text/markup/txi/ast" "text/markup/txi/parse" "text/markup/txi" "net/s3/interface"
 +    "net/s3/response" "text/markup/tal/reader" "text/markup/tal/compiler"
-+    "text/markup/tal/runtime" "text/markup/tal"))
++    "text/markup/tal/runtime" "text/markup/tal"
++    ;; OpenSSL, and what needs no more than its crypto
++    "crypto/libcrypto" "crypto/evp" "crypto/error" "crypto/random" "crypto/digest"
++    "crypto/cipher" "crypto/pkey" "crypto/kdf" "crypto/hmac" "net/ssl/libssl" "net/ssl/error"
++    "net/ssl/error-test-support" "net/ssl/authority" "net/ssl/interface" "net/ssl/socket"
++    "net/ssl/client" "net/ssl/server" "net/ssl/api" "net/ssl" "string/uuid" "net/sasl" "net/s3/sigv4"
++    "net/waf/transform" "net/waf/collection" "net/waf/transaction" "net/waf/body"
++    "ensemble/ucan/interface" "ensemble/ucan/did" "ensemble/ucan/util" "ensemble/ucan/signing"
++    "ensemble/ucan/cap" "ensemble/ucan/ext" "ensemble/ucan/db" "ensemble/ucan/context"
++    "ensemble/keystore/interface" "ensemble/keystore/crypto" "ensemble/keystore/store"
++    "ensemble/keystore/memory"
++    "net/http/server/encoding"))
 +
 +(def (windows-build-spec spec)
 +  (filter (lambda (item)
 +            (member (if (pair? item) (cadr item) item) windows-modules))
 +          spec))
-diff --git a/src/std/io/api.ss b/src/std/io/api.ss
-index 85b7b3286..eec2c0bf9 100644
---- a/src/std/io/api.ss
-+++ b/src/std/io/api.ss
-@@ -4,23 +4,29 @@
- (import ./interface
-         ./bio/api
-         ./msg/api
--        ./socket/api
-         ./dummy
-         ./counter
-         ./delimited
-         ./detachable
--        ./file
--        ./util
--        ./tempfile)
-+        ./util)
- (export
-   (import: ./interface
--            ./bio/api
--            ./msg/api
--            ./socket/api
-+           ./bio/api
-+           ./msg/api
-            ./dummy
-            ./counter
-            ./delimited
-            ./detachable
-+           ./util))
+diff --git a/src/std/crypto/kdf.md b/src/std/crypto/kdf.md
+index 2c722c2c0..d2bc3d910 100644
+--- a/src/std/crypto/kdf.md
++++ b/src/std/crypto/kdf.md
+@@ -55,7 +55,9 @@ binding leaves the limit to libcrypto. Backend failure raises a
+ 
+ On the native backend a worker performs the derivation by default. The
+ calling Gerbil thread waits for the result while other threads can run.
+-JavaScript always runs the derivation on the calling thread.
++JavaScript always runs the derivation on the calling thread. On Windows the
++waiting thread looks every 1 to 20 ms if the worker is done, so the result can
++come that much later.
+ 
+ #### scrypt-workers
+ 
+@@ -81,7 +83,7 @@ unchanged. The parameter has no effect in JavaScript.
+ ```
+ 
+ The worker count limits concurrent derivations. Each queued job still
+-holds a pipe and copies of the input bytes. Limit outstanding requests
++holds a pipe (not on Windows) and copies of the input bytes. Limit outstanding requests
+ in the application to bound those resources. Terminating a waiting Gerbil
+ thread does not cancel its native job. After the pool starts, a forked
+ child must `exec` before using the pool.
+diff --git a/src/std/crypto/kdf.ss b/src/std/crypto/kdf.ss
+index 97adff058..ced86190a 100644
+--- a/src/std/crypto/kdf.ss
++++ b/src/std/crypto/kdf.ss
+@@ -18,15 +18,34 @@
+   (,(compilation-target? C)
+    (import :std/error
+            :std/ffi
+-           :std/os/device
+-           :std/os/pipe
+-           :std/time/timeout
+            ./libcrypto)
+ 
++   ;; How the calling thread waits for a worker: done and notify come from scrypt-notifier,
++   ;; and the worker owns notify once it has the job.
++   (cond-expand
++     (windows
++      ;; Gambit can't wait for a pipe there, only poll it, so this polls the job. The
++      ;; interval grows from 1 to 20 ms.
++      (def (scrypt-notifier) (values #f -1))
++      (def (scrypt-wait! done n)
++        (thread-sleep! (fl* .001 (fixnum->flonum (fxmin (fx1+ n) 20)))))
++      (def (scrypt-notifier-close! done notify) (void)))
++     (else
++      (import :std/os/device
++              :std/os/pipe
++              :std/time/timeout)
++      (def (scrypt-notifier) (pipe 'in))
++      (def (scrypt-wait! done n) (device-wait-input! done !NoTimeout))
++      ;; notify is #f when a worker has it
++      (def (scrypt-notifier-close! done notify)
++        (when notify (__close-fd notify))
++        (device-close done))))
 +
-+;; :std has no sockets and raw files on Windows yet
+    ;; Derive size bytes with OpenSSL scrypt. Optional maxmem overrides OpenSSL's memory
+    ;; limit in bytes; omitting it keeps the library default. With (scrypt-workers) above 0 a
+    ;; worker thread does the work, and writes to a pipe when it is done: the calling thread
+-   ;; waits for that as for any input, and the other threads keep running.
++   ;; waits for that as for any input, and the other threads keep running. On Windows it
++   ;; sleeps and looks if the job is done instead of the pipe.
+    (def (scrypt (pass : :u8vector)
+                 (salt : :u8vector)
+                 (size :~ nonnegative-fixnum?)
+@@ -70,7 +89,7 @@
+ 
+    ;; on one of the worker threads
+    (def (scrypt-on-worker pass salt size N r p maxmem workers)
+-     (let ((values done notify) (pipe 'in))
++     (let ((values done notify) (scrypt-notifier))
+        ;; The caller owns both ends until a worker accepts notify.
+        (let (job #f)
+          (unwind-protect!
+@@ -80,12 +99,12 @@
+              (when (scrypt_pool_inherited?)
+                (raise-context-error scrypt "Cannot reuse the worker pool after fork"))
+              (raise-libcrypto-error scrypt N r p))
+-           (let wait ()
++           (let wait ((n 0))
+              (let (state (scrypt_job_state job))
+                (cond
+                 ((fx= state 0)
+-                 (device-wait-input! done !NoTimeout)
+-                 (wait))
++                 (scrypt-wait! done n)
++                 (wait (fx1+ n)))
+                 ((fx= state 1)
+                  (let* ((output (make-u8vector size))
+                         (outlen (scrypt_job_output job output)))
+@@ -98,8 +117,8 @@
+                                         (scrypt_job_error job)
+                                         N r p)))))))
+           (begin
+-            (if job (foreign-release! job) (__close-fd notify))
+-            (device-close done)))))))
++            (when job (foreign-release! job))
++            (scrypt-notifier-close! done (and (not job) notify))))))))
+ 
+   (,(compilation-target? js)
+    (import ./evp)
+diff --git a/src/std/crypto/libcrypto.ss b/src/std/crypto/libcrypto.ss
+index bf6a40297..f5c4c06ef 100644
+--- a/src/std/crypto/libcrypto.ss
++++ b/src/std/crypto/libcrypto.ss
+@@ -4,6 +4,11 @@
+ (import :std/ffi)
+ (export #t)
+ 
++;; windows.h has macros, such as X509_NAME, that the headers of OpenSSL remove if it is first
++(C-declare "#ifdef _WIN32"
++           "#include <winsock2.h>"
++           "#include <windows.h>"
++           "#endif")
+ (C-ffi-macrology)
+ (C-include "<openssl/crypto.h>"
+            "<openssl/kdf.h>"
+@@ -404,12 +409,115 @@ static int ffi_EVP_PKEY_CTX_set1_scrypt_salt(EVP_PKEY_CTX *ctx, ___SCMOBJ salt)
+  * the passphrase and the salt, as the heap moves, and two references: one for the worker,
+  * and one for the Scheme object. The worker writes a byte to fd when the job is done.
+  * Up to `target` workers take jobs from a queue; they start on first use, and the ones over
+- * the target exit. */
++ * the target exit. On Windows fd is -1, as Gambit can only poll a pipe there: the thread that
++ * waits polls the state of the job instead. */
++#include <errno.h>
++#include <string.h>
++
++static void ffi_scrypt_work(void);
++
++#ifdef _WIN32
++#include <process.h>
++
++typedef SRWLOCK ffi_scrypt_mutex;
++typedef CONDITION_VARIABLE ffi_scrypt_cond;
++#define FFI_SCRYPT_MUTEX_INIT SRWLOCK_INIT
++#define FFI_SCRYPT_COND_INIT CONDITION_VARIABLE_INIT
++#define ffi_scrypt_lock(mx) AcquireSRWLockExclusive(mx)
++#define ffi_scrypt_unlock(mx) ReleaseSRWLockExclusive(mx)
++#define ffi_scrypt_wait(cv, mx) SleepConditionVariableSRW(cv, mx, INFINITE, 0)
++#define ffi_scrypt_wake(cv) WakeConditionVariable(cv)
++#define ffi_scrypt_wake_all(cv) WakeAllConditionVariable(cv)
++
++static unsigned __stdcall ffi_scrypt_worker(void *arg)
++{
++ (void)arg;
++ ffi_scrypt_work();
++ return 0;
++}
++
++/* => 0 or an errno. There are no signals to keep from the thread here. */
++static int ffi_scrypt_create_worker(void)
++{
++ uintptr_t thread = _beginthreadex(NULL, 0, ffi_scrypt_worker, NULL, 0, NULL);
++ if (thread == 0) return errno;
++ CloseHandle((HANDLE)thread);   /* detached */
++ return 0;
++}
++
++static void ffi_scrypt_notify(int fd)
++{
++ (void)fd;
++}
++
++/* there is no fork */
++static int ffi_scrypt_pool_inherited(void)
++{
++ return 0;
++}
++#else
+ #include <pthread.h>
+ #include <signal.h>
+ #include <unistd.h>
+-#include <errno.h>
+-#include <string.h>
++
++typedef pthread_mutex_t ffi_scrypt_mutex;
++typedef pthread_cond_t ffi_scrypt_cond;
++#define FFI_SCRYPT_MUTEX_INIT PTHREAD_MUTEX_INITIALIZER
++#define FFI_SCRYPT_COND_INIT PTHREAD_COND_INITIALIZER
++#define ffi_scrypt_lock(mx) pthread_mutex_lock(mx)
++#define ffi_scrypt_unlock(mx) pthread_mutex_unlock(mx)
++#define ffi_scrypt_wait(cv, mx) pthread_cond_wait(cv, mx)
++#define ffi_scrypt_wake(cv) pthread_cond_signal(cv)
++#define ffi_scrypt_wake_all(cv) pthread_cond_broadcast(cv)
++
++static void *ffi_scrypt_worker(void *arg)
++{
++ (void)arg;
++ ffi_scrypt_work();
++ return NULL;
++}
++
++/* => 0 or an error of pthread_create */
++static int ffi_scrypt_create_worker(void)
++{
++ /* The signals of the process are for the Gambit thread, such as its timer. */
++ sigset_t all, old;
++ sigfillset(&all);
++ pthread_attr_t attr;
++ pthread_t thread;
++ int err = pthread_attr_init(&attr);
++ if (err != 0) return err;
++ pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++ pthread_sigmask(SIG_SETMASK, &all, &old);
++ err = pthread_create(&thread, &attr, ffi_scrypt_worker, NULL);
++ pthread_sigmask(SIG_SETMASK, &old, NULL);
++ pthread_attr_destroy(&attr);
++ return err;
++}
++
++static void ffi_scrypt_notify(int fd)
++{
++ char byte = 0;
++ while (write(fd, &byte, 1) < 0 && errno == EINTR);
++ close(fd);
++}
++
++/* Only fork followed by exec is supported once the pool is in use. A child
++ * inherits the queue and pipes, but none of the threads that own them.
++ * Reject submissions before touching the inherited mutex. */
++static pthread_once_t ffi_scrypt_once = PTHREAD_ONCE_INIT;
++static pid_t ffi_scrypt_owner;
++static void ffi_scrypt_init(void)
++{
++ ffi_scrypt_owner = getpid();
++}
++
++static int ffi_scrypt_pool_inherited(void)
++{
++ pthread_once(&ffi_scrypt_once, ffi_scrypt_init);
++ return ffi_scrypt_owner != getpid();
++}
++#endif
+ 
+ typedef struct ffi_scrypt_job {
+  struct ffi_scrypt_job *next;   /* in the queue */
+@@ -423,11 +531,11 @@ typedef struct ffi_scrypt_job {
+ } ffi_scrypt_job;
+ 
+ static struct {
+- pthread_mutex_t mx;
+- pthread_cond_t cv;
++ ffi_scrypt_mutex mx;
++ ffi_scrypt_cond cv;
+  struct ffi_scrypt_job *head, *tail;
+  int target, running, idle;
+-} ffi_scrypt_pool = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, NULL, NULL, 0, 0, 0 };
++} ffi_scrypt_pool = { FFI_SCRYPT_MUTEX_INIT, FFI_SCRYPT_COND_INIT, NULL, NULL, 0, 0, 0 };
+ 
+ static void ffi_scrypt_job_unref(struct ffi_scrypt_job *job)
+ {
+@@ -467,68 +575,37 @@ static void ffi_scrypt_run(struct ffi_scrypt_job *job)
+  EVP_PKEY_CTX_free(pctx);
+  ERR_clear_error();
+  __atomic_store_n(&job->state, ok ? 1 : -1, __ATOMIC_RELEASE);
+- char byte = 0;
+- while (write(job->fd, &byte, 1) < 0 && errno == EINTR);
+- close(job->fd);
++ ffi_scrypt_notify(job->fd);
+  ffi_scrypt_job_unref(job);
+ }
+ 
+-static void *ffi_scrypt_worker(void *arg)
++static void ffi_scrypt_work(void)
+ {
+- (void)arg;
+- pthread_mutex_lock(&ffi_scrypt_pool.mx);
++ ffi_scrypt_lock(&ffi_scrypt_pool.mx);
+  for (;;) {
+   if (ffi_scrypt_pool.running > ffi_scrypt_pool.target) break;
+   struct ffi_scrypt_job *job = ffi_scrypt_pool.head;
+   if (!job) {
+    ffi_scrypt_pool.idle++;
+-   pthread_cond_wait(&ffi_scrypt_pool.cv, &ffi_scrypt_pool.mx);
++   ffi_scrypt_wait(&ffi_scrypt_pool.cv, &ffi_scrypt_pool.mx);
+    ffi_scrypt_pool.idle--;
+    continue;
+   }
+   ffi_scrypt_pool.head = job->next;
+   if (!ffi_scrypt_pool.head) ffi_scrypt_pool.tail = NULL;
+-  pthread_mutex_unlock(&ffi_scrypt_pool.mx);
++  ffi_scrypt_unlock(&ffi_scrypt_pool.mx);
+   ffi_scrypt_run(job);
+-  pthread_mutex_lock(&ffi_scrypt_pool.mx);
++  ffi_scrypt_lock(&ffi_scrypt_pool.mx);
+  }
+  ffi_scrypt_pool.running--;
+- pthread_mutex_unlock(&ffi_scrypt_pool.mx);
++ ffi_scrypt_unlock(&ffi_scrypt_pool.mx);
+  OPENSSL_thread_stop();
+- return NULL;
+ }
+ 
+-/* Only fork followed by exec is supported once the pool is in use. A child
+- * inherits the queue and pipes, but none of the threads that own them.
+- * Reject submissions before touching the inherited mutex. */
+-static pthread_once_t ffi_scrypt_once = PTHREAD_ONCE_INIT;
+-static pid_t ffi_scrypt_owner;
+-static void ffi_scrypt_init(void)
+-{
+- ffi_scrypt_owner = getpid();
+-}
+-
+-static int ffi_scrypt_pool_inherited(void)
+-{
+- pthread_once(&ffi_scrypt_once, ffi_scrypt_init);
+- return ffi_scrypt_owner != getpid();
+-}
+-
+-/* with the lock; => 0 or an error of pthread_create */
++/* with the lock; => 0 or an error number */
+ static int ffi_scrypt_spawn_worker(void)
+ {
+- /* The signals of the process are for the Gambit thread, such as its timer. */
+- sigset_t all, old;
+- sigfillset(&all);
+- pthread_attr_t attr;
+- pthread_t thread;
+- int err = pthread_attr_init(&attr);
+- if (err != 0) return err;
+- pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+- pthread_sigmask(SIG_SETMASK, &all, &old);
+- err = pthread_create(&thread, &attr, ffi_scrypt_worker, NULL);
+- pthread_sigmask(SIG_SETMASK, &old, NULL);
+- pthread_attr_destroy(&attr);
++ int err = ffi_scrypt_create_worker();
+  if (err == 0) ffi_scrypt_pool.running++;
+  return err;
+ }
+@@ -559,12 +636,12 @@ static struct ffi_scrypt_job *ffi_scrypt_start(___SCMOBJ pass, ___SCMOBJ salt, s
+  job->fd = fd;
+  job->refs = 2;
+ 
+- pthread_mutex_lock(&ffi_scrypt_pool.mx);
++ ffi_scrypt_lock(&ffi_scrypt_pool.mx);
+  int fewer = workers < ffi_scrypt_pool.target;
+  ffi_scrypt_pool.target = workers;
+  if (ffi_scrypt_pool.idle == 0 && ffi_scrypt_pool.running < workers
+      && ffi_scrypt_spawn_worker() != 0 && ffi_scrypt_pool.running == 0) {
+-  pthread_mutex_unlock(&ffi_scrypt_pool.mx);
++  ffi_scrypt_unlock(&ffi_scrypt_pool.mx);
+   job->refs = 1;
+   ffi_scrypt_job_unref(job);
+   return NULL;
+@@ -573,9 +650,9 @@ static struct ffi_scrypt_job *ffi_scrypt_start(___SCMOBJ pass, ___SCMOBJ salt, s
+  else ffi_scrypt_pool.head = job;
+  ffi_scrypt_pool.tail = job;
+  /* the ones over the target wake up to exit */
+- if (fewer) pthread_cond_broadcast(&ffi_scrypt_pool.cv);
+- else pthread_cond_signal(&ffi_scrypt_pool.cv);
+- pthread_mutex_unlock(&ffi_scrypt_pool.mx);
++ if (fewer) ffi_scrypt_wake_all(&ffi_scrypt_pool.cv);
++ else ffi_scrypt_wake(&ffi_scrypt_pool.cv);
++ ffi_scrypt_unlock(&ffi_scrypt_pool.mx);
+  return job;
+ }
+ 
+diff --git a/src/std/encoding/protobuf/protobuf-test.ss b/src/std/encoding/protobuf/protobuf-test.ss
+index 33437ed96..b700255f0 100644
+--- a/src/std/encoding/protobuf/protobuf-test.ss
++++ b/src/std/encoding/protobuf/protobuf-test.ss
+@@ -398,9 +398,10 @@
+           (def lib (path-expand "lib" dir))
+           (def (write-file! name text)
+             (call-with-output-file (path-expand name src) (cut display text <>)))
++          (def separator (cond-expand (windows ";") (else ":")))
+           ;; stderr goes into the result, so that a failed check shows it
+           (def (run! . args)
+-            (run-process ["env" (string-append "GERBIL_LOADPATH=" lib ":" (getenv "GERBIL_LOADPATH" ""))
++            (run-process ["env" (string-append "GERBIL_LOADPATH=" lib separator (getenv "GERBIL_LOADPATH" ""))
+                           args ...]
+                          stderr-redirection: #t check-status: #f))
+           (create-directory src)
+diff --git a/src/std/interactive-test.ss b/src/std/interactive-test.ss
+index 13e5ccc78..f3d1a6069 100644
+--- a/src/std/interactive-test.ss
++++ b/src/std/interactive-test.ss
+@@ -3,6 +3,7 @@
+ ;;; test for :std/interactive
+ (import :std/test
+         :std/interactive
++        (only-in :std/io/tempfile make-temporary-file-name)
+         (only-in :std/format/api format))
+ (export interactive-test)
+ 
+@@ -19,8 +20,7 @@
+     (only-an-example ("std/example" 5 2))))
+ 
+ (def (with-index thunk)
+-  (let (file (path-expand (string-append "doc-index-" (number->string (random-integer 1000000000)) ".scm")
+-                          (or (getenv "TMPDIR" #f) "/tmp")))
++  (let (file (make-temporary-file-name "doc-index"))
+     (call-with-output-file file (cut write index <>))
+     (setenv "GERBIL_DOC_INDEX" file)
+     (unwind-protect
+diff --git a/src/std/io.md b/src/std/io.md
+index f6392b3be..155a8ad72 100644
+--- a/src/std/io.md
++++ b/src/std/io.md
+@@ -415,7 +415,7 @@ Buffer sizes are measured in bytes. Pass an explicit size or storage to the buff
+ (def default-listen-sockopts [[SOL_SOCKET.SO_REUSEADDR . 1]])
+ ```
+ 
+-The initial connection timeout is five seconds. The default listener backlog is five and the socket options enable address reuse.
++The initial connection timeout is five seconds. The default listener backlog is five and the socket options enable address reuse. On Windows the options are `[[SOL_SOCKET.SO_EXCLUSIVEADDRUSE . 1]]`: an address can be used again at once there, and `SO_REUSEADDR` would let other programs take it.
+ 
+ #### default-file-reader-flags
+ 
+@@ -828,6 +828,8 @@ Pass an `InetAddress`. The client returns a stream socket. The listener returns
+ 
+ Use the multicast constructor to join a group or the ordinary constructor for unicast traffic.
+ 
++`loopback:` tells if what the socket sends to the group also goes to this machine. On Windows it is for what the socket receives: without it, the socket doesn't get what any program on this machine sends to the group.
++
+ #### unix-connect
+ 
+ ```scheme def
+diff --git a/src/std/io/bio/api.md b/src/std/io/bio/api.md
+index 634fde542..89df4ab6f 100644
+--- a/src/std/io/bio/api.md
++++ b/src/std/io/bio/api.md
+@@ -126,7 +126,7 @@ See [`open-memory-buffered-writer`](../../io.md#open-memory-buffered-reader) in
+ 
+ For textual ports, wraps via string-port-output-buffer so that complete
+ UTF-8 sequences are flushed as chars to the port. For binary ports, wraps
+-directly via port-output-buffer.
++directly via port-output-buffer. The console of Windows counts as textual.
+ 
+ See [`open-output-port-buffered-writer`](../../io.md#open-input-port-buffered-reader) in the Buffered byte streams reference.
+ 
+diff --git a/src/std/io/bio/api.ss b/src/std/io/bio/api.ss
+index d97785302..d77387ba1 100644
+--- a/src/std/io/bio/api.ss
++++ b/src/std/io/bio/api.ss
+@@ -68,7 +68,7 @@
+ ;; so we don't mix a UTF-8 prefix with bytes in the port's original encoding.
+ (def (open-input-port-buffered-reader (port : :port) (buffer-or-size default-buffer-size))
+   => BufferedReader
+-  (if (and (binary-port? port) (zero? (input-port-characters-buffered port)))
++  (if (and (port-of-bytes? port) (zero? (input-port-characters-buffered port)))
+     (BufferedReader (make-port-input-buffer port #f #f 0 0))
+     (open-string-port-buffered-reader port buffer-or-size)))
+ 
+@@ -77,7 +77,7 @@
+ ;; For binary ports, wraps directly via port-output-buffer.
+ (def (open-output-port-buffered-writer (port : :port) (buffer-or-size default-buffer-size))
+   => BufferedWriter
+-  (if (binary-port? port)
++  (if (port-of-bytes? port)
+     (BufferedWriter (make-port-output-buffer port #f))
+     (open-string-port-buffered-writer port buffer-or-size)))
+ 
+diff --git a/src/std/io/bio/port.ss b/src/std/io/bio/port.ss
+index d7e0027b3..b5a3a8d0b 100644
+--- a/src/std/io/bio/port.ss
++++ b/src/std/io/bio/port.ss
+@@ -541,7 +541,12 @@
+ (def (string-port-flush (spob : string-port-output-buffer))
+   => :void
+   (__check-buffer-open! string-port-flush spob)
+-  (__bio-flush-output spob __string-port-drain!))
++  (__bio-flush-output spob __string-port-drain!)
++  ;; the console is a port of bytes elsewhere, and port-flush forces its output
++  (cond-expand
++    ((and ,(compilation-target? C) windows)
++     (when (tty? spob.port) (force-output spob.port)))
++    (else (void))))
+ 
+ (defrule (string-port-output-close-impl! output-buffer)
+   (using (spob output-buffer :- string-port-output-buffer)
+diff --git a/src/std/io/bio/types.md b/src/std/io/bio/types.md
+index 4071b3530..d6a0d7a4d 100644
+--- a/src/std/io/bio/types.md
++++ b/src/std/io/bio/types.md
+@@ -25,6 +25,7 @@ bytes, and unused capacity. Only the middle interval belongs to the next read.
+ | [`message-input-buffer`](#message-input-buffer) | Tracks a framed message received from an underlying reader. |
+ | [`message-output-buffer`](#message-output-buffer) | Accumulates one message before sending its length and contents. |
+ | [`port-input-buffer`](#port-input-buffer) | Adapts a byte input port and tracks bytes put back by the reader. |
++| [`port-of-bytes?`](#port-of-bytes) | Test whether a port takes and gives bytes. |
+ | [`port-output-buffer`](#port-output-buffer) | Adapt a byte port's output buffer to `BufferedWriter`. |
+ | [`reader-input-buffer`](#reader-input-buffer) | Refills its byte buffer through a `Reader`. |
+ | [`sink-output-buffer`](#sink-output-buffer) | Drains buffered bytes through a `Sink`. |
+@@ -140,6 +141,15 @@ Accumulates one message before sending its length and contents.
+ 
+ Adapts a byte input port and tracks bytes put back by the reader.
+ 
++#### port-of-bytes?
++
++```scheme def
++(def (port-of-bytes? (port : :port)) => :boolean)
++```
++
++Test whether a port takes and gives bytes. It is false for the console on
++Windows, which has characters only.
++
+ #### port-output-buffer
+ 
+ ```scheme def
+diff --git a/src/std/io/bio/types.ss b/src/std/io/bio/types.ss
+index a923a03ff..5ec658608 100644
+--- a/src/std/io/bio/types.ss
++++ b/src/std/io/bio/types.ss
+@@ -83,3 +83,11 @@
+ (defstruct (string-port-output-buffer basic-output-buffer)
+   ((port :- :port))   ; the underlying textual port
+   final: #t)
++
++;; Does the port take and give bytes? On Windows the console has UTF-16 characters,
++;; though Gambit counts it as a binary port.
++(def (port-of-bytes? (port : :port)) => :boolean
++  (and (binary-port? port)
++       (cond-expand
++         ((and ,(compilation-target? C) windows) (not (tty? port)))
++         (else #t))))
+diff --git a/src/std/io/socket/api.ss b/src/std/io/socket/api.ss
+index 667cf1e17..68678e882 100644
+--- a/src/std/io/socket/api.ss
++++ b/src/std/io/socket/api.ss
+@@ -31,8 +31,15 @@
+         default-listen-backlog
+         default-listen-sockopts)
+ 
+-(def default-listen-sockopts
+-  [[SOL_SOCKET.SO_REUSEADDR . 1]])
++;; On Windows, a port is free as soon as the listener closes, and SO_REUSEADDR lets any other
++;; program listen on the same port.
 +(cond-expand
-+  (windows)
++  ((and ,(compilation-target? C) windows)
++   (def default-listen-sockopts
++     [[SOL_SOCKET.SO_EXCLUSIVEADDRUSE . 1]]))
 +  (else
-+   (import ./socket/api
-            ./file
--           ./util
--           ./tempfile))
-+           ./tempfile)
-+   (export
-+     (import: ./socket/api
-+              ./file
-+              ./tempfile))))
-diff --git a/src/std/io/interface.ss b/src/std/io/interface.ss
-index 18ac99850..19bd1e4b0 100644
---- a/src/std/io/interface.ss
-+++ b/src/std/io/interface.ss
-@@ -3,9 +3,13 @@
- ;;; Standard IO interfaces
- (import ./interface/base
-         ./interface/bio
--        ./interface/msg
--        ./interface/socket)
-+        ./interface/msg)
- (export (import: ./interface/base
-                   ./interface/bio
--                  ./interface/msg
--                  ./interface/socket))
-+                  ./interface/msg))
-+;; :std has no sockets on Windows yet
-+(cond-expand
-+  (windows)
-+  (else
-+   (import ./interface/socket)
-+   (export (import: ./interface/socket))))
++   (def default-listen-sockopts
++     [[SOL_SOCKET.SO_REUSEADDR . 1]])))
+ (def default-listen-backlog 5)
+ (def default-connect-timeout
+   (IOTimeout 5))
+diff --git a/src/std/io/socket/socket-test.ss b/src/std/io/socket/socket-test.ss
+index fcd621f85..8d7ead1db 100644
+--- a/src/std/io/socket/socket-test.ss
++++ b/src/std/io/socket/socket-test.ss
+@@ -247,7 +247,10 @@
+         (check (thread-join! server) => #!void)))
+     (test-case "multicast echo"
+       (let* ((input "the quick brown fox jumped over the fence")
+-             (srv (udp-multicast-socket echo-server-multicast-ip-address echo-server-address-any))
++             ;; loopback: is about sending, but about receiving on Windows
++             (loopback? (cond-expand (windows #t) (else #f)))
++             (srv (udp-multicast-socket echo-server-multicast-ip-address echo-server-address-any
++                                        loopback: loopback?))
+              (server (spawn/name 'echo-server-udp echo-server-udp srv))
+              (_ (thread-yield!))
+              (cli (udp-socket)))
+diff --git a/src/std/io/tempfile.md b/src/std/io/tempfile.md
+index b8930e401..310928917 100644
+--- a/src/std/io/tempfile.md
++++ b/src/std/io/tempfile.md
+@@ -12,6 +12,11 @@ returns.
+ (import :std/io/tempfile)
+ ```
+ 
++The directory is `TMPDIR`, or `/tmp`. On Windows it is `TMPDIR`, `TMP`, `TEMP` or
++`USERPROFILE`, the first that is set. Windows doesn't delete the file of a compiled
++module that the program has loaded: `call-with-temporary-directory` then ends with
++the error "Permission denied", and the directory stays.
++
+ ## Exports
+ 
+ | Binding | Description |
+diff --git a/src/std/io/tempfile.ss b/src/std/io/tempfile.ss
+index 2c0d4b96a..11f3ccc65 100644
+--- a/src/std/io/tempfile.ss
++++ b/src/std/io/tempfile.ss
+@@ -15,7 +15,15 @@
+         call-with-temporary-directory)
+ 
+ (def current-temporary-directory
+-  (make-parameter (getenv "TMPDIR" "/tmp")))
++  (make-parameter
++   (or (getenv "TMPDIR" #f)
++       (cond-expand
++         ;; as GetTempPath does
++         (windows
++          (or (getenv "TMP" #f)
++              (getenv "TEMP" #f)
++              (getenv "USERPROFILE" ".")))
++         (else "/tmp")))))
+ 
+ (def {R} (call-with-temporary-file-name (prefix : :string)
+                                         (proc   : (Fn (:string) R))
 diff --git a/src/std/make.ss b/src/std/make.ss
 index 4d21ca0eb..8dc88aecb 100644
 --- a/src/std/make.ss
@@ -966,11 +1581,1083 @@ index 4d21ca0eb..8dc88aecb 100644
      (cond
       ((gerbil-runtime-smp?)
        `("-e" "(define-cond-expand-feature|enable-smp|)"
+diff --git a/src/std/net/http/common/filename.ss b/src/std/net/http/common/filename.ss
+new file mode 100644
+index 000000000..aef2d0c29
+--- /dev/null
++++ b/src/std/net/http/common/filename.ss
+@@ -0,0 +1,45 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; The names of files in request paths
++(import :std/text/rx)
++(export file-names?
++        servlet-file?)
++
++(cond-expand
++  (windows
++   ;; the names of devices are in every directory, with any extension
++   (def device-rx
++     (compile-rx "^(con|prn|aux|nul|conin[$]|conout[$]|(com|lpt)[0-9¹²³]) *([.].*)?$" caseless: #t))
++
++   (def (special-char? (c : :char))
++     => :boolean
++     (or (char<? c #\space)
++         (and (memv c '(#\\ #\: #\* #\? #\" #\< #\> #\|)) #t)))
++
++   (def (file-name? (name : :string))
++     => :boolean
++     (or (string-empty? name)
++         (equal? name ".")
++         (not (or (string-index name special-char?)
++                  (memv (string-ref name (fx1- (string-length name))) '(#\. #\space))
++                  (rx-match? device-rx name)))))
++
++   ;; Whether each part of the path, between slashes, is the name of a file and nothing else.
++   ;; On Windows, \ is a separator too, : is for drives and streams, and dots and spaces at the
++   ;; end of a name are dropped, so that "a.ss." is a.ss. The caller checks for "..".
++   (def (file-names? (path : :string))
++     => :boolean
++     (andmap file-name? (string-split path #\/)))
++
++   ;; the names of files ignore case
++   (def (servlet-file? (path : :string))
++     => :boolean
++     (string-ci=? ".ss" (path-extension path))))
++  (else
++   (def (file-names? (path : :string))
++     => :boolean
++     #t)
++
++   (def (servlet-file? (path : :string))
++     => :boolean
++     (equal? ".ss" (path-extension path)))))
+diff --git a/src/std/net/http/http-test.ss b/src/std/net/http/http-test.ss
+index edb97a7e2..e7b6f81af 100644
+--- a/src/std/net/http/http-test.ss
++++ b/src/std/net/http/http-test.ss
+@@ -16,12 +16,18 @@
+ (def assets-dir (path-expand "assets" log-dir))
+ (def test-file-path (path-expand "resource.txt" log-dir))
+ (def private-dir (path-expand "assets-private" log-dir))
++;; Gambit doesn't make links on Windows
++(def links? (cond-expand (windows #f) (else #t)))
+ 
+ ;; the same directory as path, relative to the current directory
++;; (on Windows, only when they are on the same drive)
+ (def (relative-path path)
+-  (let (up (filter (lambda (name) (not (string-empty? name)))
+-                   (string-split (current-directory) #\/)))
+-    (string-append "." (apply string-append (map (lambda (_) "/..") up)) path)))
++  (let* ((local (lambda (path) (string-append "/" (path-strip-volume path))))
++         (cwd (list->string (map (lambda (c) (if (eqv? c (cond-expand (windows #\\) (else #\/))) #\/ c))
++                                 (string->list (local (current-directory))))))
++         (up (filter (lambda (name) (not (string-empty? name)))
++                     (string-split cwd #\/))))
++    (string-append "." (apply string-append (map (lambda (_) "/..") up)) (local path))))
+ 
+ (def server
+   (delay
+@@ -69,7 +75,8 @@
+              (path-expand "site/page.txt" private-dir)])
+   (call-with-output-file (path-expand "private.txt" private-dir)
+     (cut display "private" <>))
+-  (create-symbolic-link private-dir (path-expand "link" assets-dir))
++  (when links?
++    (create-symbolic-link private-dir (path-expand "link" assets-dir)))
+   (using (server (force server) : Server)
+     (server.start!)))
+ 
+@@ -194,15 +201,17 @@
+               "/home/../private.txt"])
+          (check (get* paths) => (map (lambda (path) [path 404]) paths)))
+        (let (expected
+-             '(("/assets/file.txt" "file")
++             `(("/assets/file.txt" "file")
+                ("/assets//file.txt" "file")
+                ("/assets/./file.txt" "file")
+                ("/assets/sub" "page")
+                ("/assets/sub/" "page")
+                ("/assets/~page.txt" "page")
+                ;; a link that the administrator made
+-               ("/assets/link/private.txt" "private")
+-               ("/assets/link" 403)
++               ,@(if links?
++                   '(("/assets/link/private.txt" "private")
++                     ("/assets/link" 403))
++                   [])
+                ("/relative/file.txt" "file")
+                ("/home/page.txt" "page")))
+          (check (get* (map car expected)) => expected))
+diff --git a/src/std/net/http/server.md b/src/std/net/http/server.md
+index ce3fe9481..361fd50e8 100644
+--- a/src/std/net/http/server.md
++++ b/src/std/net/http/server.md
+@@ -370,7 +370,9 @@ Match the path itself or the path followed by a slash and a suffix. For example,
+ 
+ Cache the original file in memory up to 32 KiB. Each request checks the
+ device, inode, size and modification time. Replacing a file with an older
+-release invalidates the cache too.
++release invalidates the cache too. On Windows there is no device and inode to
++check: a file replaced by one of the same size and the same modification time
++is served from the cache.
+ 
+ Like `new-file-handler`, this handler can serve a [precompressed
+ copy](server/handlers/file.md#precompressed-copies). It remembers which
+@@ -420,6 +422,10 @@ repeated slashes count as one. A path with a `..` component, or one that doesn't
+ name an existing file, gets a 404 response. Symbolic links are followed, also
+ when they lead out of the directory.
+ 
++On Windows a path with `\`, `:` or another character that no file name has, one
++with a component that ends in a dot or a space, and the name of a device such
++as `NUL` get a 404 response too: Windows would open another file for them.
++
+ #### new-directory-listing-handler
+ 
+ ```scheme def
+diff --git a/src/std/net/http/server/file-test.ss b/src/std/net/http/server/file-test.ss
+index afba7e377..db720eea5 100644
+--- a/src/std/net/http/server/file-test.ss
++++ b/src/std/net/http/server/file-test.ss
+@@ -202,8 +202,12 @@
+               ;; A rollback, then a different inode at the same time and size.
+               (replace-page! "release 1" 1700000000.25)
+               (check (page-text) => "release 1")
+-              (replace-page! "release 3" 1700000000.25)
+-              (check (page-text) => "release 3")
++              ;; Gambit gives no inode on Windows, where the size and the time decide.
++              (cond-expand
++                (windows (void))
++                (else
++                 (replace-page! "release 3" 1700000000.25)
++                 (check (page-text) => "release 3")))
+               ;; Rewrite in place, changing only the size.
+               (write-page! page "release 3.1" 1700000000.25)
+               (check (page-text) => "release 3.1")
+diff --git a/src/std/net/http/server/handlers/directory.ss b/src/std/net/http/server/handlers/directory.ss
+index 5d1a5f245..3f6937d36 100644
+--- a/src/std/net/http/server/handlers/directory.ss
++++ b/src/std/net/http/server/handlers/directory.ss
+@@ -4,6 +4,7 @@
+ (import :std/error
+         :std/interface
+         :std/io
++        ../../common/filename
+         ../interface
+         ../status
+         ./empty
+@@ -53,6 +54,7 @@
+                  ;; would give a leading ~ or / a meaning.
+                  (target (string-append (path-expand self.path) "/" subpath))
+                  (info (and (not (member ".." (string-split subpath #\/)))
++                            (file-names? subpath)
+                             (try (file-info target)
+                                  (catch (e) #f)))))
+             (if info
+diff --git a/src/std/net/http/server/mux/dynamic-test.ss b/src/std/net/http/server/mux/dynamic-test.ss
+index e0b2e6bde..d765cb4c6 100644
+--- a/src/std/net/http/server/mux/dynamic-test.ss
++++ b/src/std/net/http/server/mux/dynamic-test.ss
+@@ -16,6 +16,9 @@
+         ./dynamic)
+ (export dynamic-mux-test)
+ 
++;; no name on Windows has a colon
++(def colons? (cond-expand (windows #f) (else #t)))
++
+ (def servlet-source #<<GERBIL
+ (import :std/net/http/server :std/net/http/server/mux/dynamic)
+ (export handler-init! request-handler)
+@@ -114,7 +117,7 @@ GERBIL
+       (call-with-temporary-directory "dynamic-mux-"
+         (lambda (dir)
+           (create-directory* (path-expand "v1/docs" dir))
+-          (create-directory* (path-expand "v1/a:b" dir))
++          (when colons? (create-directory* (path-expand "v1/a:b" dir)))
+           (write-file-string (path-expand "index.html" dir) "root")
+           (write-file-string (path-expand "v1/index.html" dir) "v1")
+           (write-file-string (path-expand "v1/docs/index.html" dir) "docs")
+@@ -128,7 +131,8 @@ GERBIL
+                      => [301 "docs/?lang=en" ""])
+               (check (get (string-append url "/v1/docs?lang=fr&v=%2F") #f)
+                      => [301 "docs/?lang=fr&v=%2F" ""])
+-              (check (get (string-append url "/v1/a:b") #f) => [301 "./a:b/" ""])
++              (when colons?
++                (check (get (string-append url "/v1/a:b") #f) => [301 "./a:b/" ""]))
+               (check (get (string-append url "/v1") #t) => [200 #f "v1"])
+               (check (get (string-append url "/v1/docs") #t) => [200 #f "docs"])
+               (check (get (string-append url "/v1/") #f) => [200 #f "v1"])
+diff --git a/src/std/net/http/server/mux/dynamic.ss b/src/std/net/http/server/mux/dynamic.ss
+index faaa08f7d..1a659249a 100644
+--- a/src/std/net/http/server/mux/dynamic.ss
++++ b/src/std/net/http/server/mux/dynamic.ss
+@@ -5,6 +5,7 @@
+         :std/dynamic
+         :std/error
+         :std/iter
++        :std/net/http/common/filename
+         :std/net/http/server
+         :std/serde/deserialize
+         :std/serde/interface)
+@@ -132,10 +133,12 @@
+                ((find-handler self.handlers server-path)
+                 => (lambda (handler)
+                      (cache-entry handler expire (lambda () #t))))
++               ((not (file-names? server-path))
++                (not-found-cache-entry expire))
+                (else
+                 (let (file-path (string-append self.root server-path))
+                   (if (file-exists? file-path)
+-                    (if (and self.servlets (equal? ".ss" (path-extension file-path)))
++                    (if (and self.servlets (servlet-file? file-path))
+                       (file-cache-entry file-path expire now
+                                         (find-servlet-handler self.servlets self.mx file-path self.cfg))
+                       (file-cache-entry file-path expire now
+diff --git a/src/std/net/http/server/proxy-tls-test.ss b/src/std/net/http/server/proxy-tls-test.ss
+index 9c02e2dd5..e176d61e1 100644
+--- a/src/std/net/http/server/proxy-tls-test.ss
++++ b/src/std/net/http/server/proxy-tls-test.ss
+@@ -16,6 +16,9 @@
+         :std/time/timeout)
+ (export proxy-tls-test)
+ 
++;; the system error of a peer that is gone, as OpenSSL gives it: Winsock's own on Windows (WSAECONNRESET)
++(def connection-lost-code (cond-expand (windows 10054) (else EPIPE)))
++
+ (def upstream-address "inet4:127.0.0.1:20023")
+ (def proxy-address "inet4:127.0.0.1:20024")
+ 
+@@ -89,10 +92,10 @@
+     (test-case "a client that leaves in the middle of an answer is nothing to report"
+       (check (outcome-of-leaving) => 'quiet))
+     (test-case "a lost connection told from the other failures of TLS"
+-      (check (ssl-connection-lost? (tls-failure 5 (+ #x80000000 EPIPE))) => #t)
++      (check (ssl-connection-lost? (tls-failure 5 (+ #x80000000 connection-lost-code))) => #t)
+       ;; another error of the system, the protocol's, and errors that aren't TLS's
+       (check (ssl-connection-lost? (tls-failure 5 (+ #x80000000 9))) => #f)
+       (check (ssl-connection-lost? (tls-failure 5 0)) => #f)
+-      (check (ssl-connection-lost? (tls-failure 1 EPIPE)) => #f)
++      (check (ssl-connection-lost? (tls-failure 1 connection-lost-code)) => #f)
+       (check (ssl-connection-lost? (IOError "SSL error" irritants: [])) => #f)
+       (check (ssl-connection-lost? 'something) => #f))))
+diff --git a/src/std/net/ssl.md b/src/std/net/ssl.md
+index f53cdb7bb..744cee805 100644
+--- a/src/std/net/ssl.md
++++ b/src/std/net/ssl.md
+@@ -105,6 +105,14 @@ and the `TLS` peer certificate. A TLS listener implements `ServerSocket`.
+ 
+ Returns the default SSL client context, which uses the system's PKI certificates.
+ 
++On Windows OpenSSL doesn't use the certificates of the system. It reads the file
++that the environment variable `SSL_CERT_FILE` names, or else `cert.pem` in the
++directory of its configuration. With the OpenSSL of MSYS2 that is `..\etc\ssl`
++beside the directory of `libcrypto-4-x64.dll`. Without such a file every
++connection is refused. OpenSSL doesn't find it either when the name of that
++directory has letters outside the code page of the system, such as Greek ones on
++an English Windows.
++
+ This context is appropriate for making http requests.
+ 
+ #### insecure-client-ssl-context
+diff --git a/src/std/net/ssl/authority-test.ss b/src/std/net/ssl/authority-test.ss
+index 5bae492c1..81920630b 100644
+--- a/src/std/net/ssl/authority-test.ss
++++ b/src/std/net/ssl/authority-test.ss
+@@ -195,7 +195,16 @@
+     (test-case "the authority's files: the key its owner's alone, and neither ever replaced"
+       (call-with-authority
+        (lambda (dir root key)
+-         (check (bitwise-and (file-info-mode (file-info key)) #o777) => #o600)
++         (cond-expand
++           (windows
++            ;; full access for three: the user, the administrators and the system. Nothing is
++            ;; inherited, which icacls marks with (I)
++            (let (access (run-process ["icacls" key]))
++              (check (length (string-split access #\()) => 4)
++              (check (string-contains access "(I)") => #f)
++              (check (and (string-contains access "(F)") #t) => #t)))
++           (else
++            (check (bitwise-and (file-info-mode (file-info key)) #o777) => #o600)))
+          (let ((root-text (read-file-string root)) (key-text (read-file-string key)))
+            (check-exception (make-certificate-authority! root key) io-error?)
+            (check-exception (make-certificate-authority! (path-expand "new.crt" dir) key) io-error?)
+@@ -214,6 +223,9 @@
+        (lambda (dir root key)
+          ;; Use openssl ca for explicit validity dates on OpenSSL 3.0.
+          (def (file name) (path-expand name dir))
++         ;; the same with /, as \ is an escape in the configuration of openssl
++         (def (config-file name)
++           (list->string (map (lambda (c) (if (eqv? c #\\) #\/ c)) (string->list (file name)))))
+          (def (check-dates name start end message)
+            (invoke "openssl" ["req" "-new" "-key" key "-subj" (string-append "/CN=" name)
+                               "-out" (file "request")])
+@@ -227,7 +239,7 @@
+          (call-with-output-file (file "serial") (cut display "01\n" <>))
+          (call-with-output-file (file "ca.conf")
+            (cut display (string-append "[ca]\ndefault_ca = test\n[test]\n"
+-                                       "database = " (file "index") "\nserial = " (file "serial") "\n"
++                                       "database = " (config-file "index") "\nserial = " (config-file "serial") "\n"
+                                        "default_md = sha384\npolicy = names\nx509_extensions = root\n"
+                                        "[names]\ncommonName = supplied\n"
+                                        "[root]\nbasicConstraints = critical,CA:TRUE\n") <>))
+diff --git a/src/std/net/ssl/authority.md b/src/std/net/ssl/authority.md
+index d63e899d5..358a01eff 100644
+--- a/src/std/net/ssl/authority.md
++++ b/src/std/net/ssl/authority.md
+@@ -64,6 +64,8 @@ sign certificates for other purposes. Keep it dedicated to this service.
+ 
+ Clients see `name` (1 to 64 bytes of UTF-8) as the authority's common name.
+ The root is valid for `days` days. The key file is created with mode `0600`.
++On Windows only the current user, the administrators and the system have
++access to it.
+ Both paths must be new. If either file exists or cannot be written, the
+ procedure raises an `IOError` and removes any file it created.
+ 
+diff --git a/src/std/net/ssl/authority.ss b/src/std/net/ssl/authority.ss
+index 90cd097b7..00e4aad77 100644
+--- a/src/std/net/ssl/authority.ss
++++ b/src/std/net/ssl/authority.ss
+@@ -10,7 +10,15 @@
+         make-issuing-ssl-context)
+ 
+ (C-ffi-macrology)
+-(C-include "<sys/types.h>" "<sys/stat.h>" "<sys/socket.h>" "<netinet/in.h>" "<arpa/inet.h>"
++;; windows.h has macros, such as X509_NAME, that the headers of OpenSSL remove if it is first
++(cond-expand
++  (windows
++   (import (only-in :std/os/error C-windows-errors))
++   (C-windows-errors)
++   (C-include "<ws2tcpip.h>" "<sddl.h>" "<io.h>"))
++  (else
++   (C-include "<sys/socket.h>" "<netinet/in.h>" "<arpa/inet.h>")))
++(C-include "<sys/types.h>" "<sys/stat.h>"
+            "<ctype.h>" "<errno.h>" "<fcntl.h>" "<stdio.h>" "<stdlib.h>" "<string.h>" "<time.h>" "<unistd.h>"
+            "<openssl/bio.h>" "<openssl/bn.h>" "<openssl/ec.h>" "<openssl/err.h>" "<openssl/evp.h>"
+            "<openssl/pem.h>" "<openssl/rand.h>" "<openssl/ssl.h>" "<openssl/x509.h>" "<openssl/x509v3.h>")
+@@ -60,7 +68,7 @@ static int ffi_ca_extension(X509 *cert, X509 *issuer, int nid, const char *value
+ 
+ /* a certificate of version 3 for the key, with a serial number of 127 random bits, valid from an hour ago (clocks
+    differ) for so many seconds from now */
+-static X509 *ffi_ca_blank(EVP_PKEY *key, long seconds)
++static X509 *ffi_ca_blank(EVP_PKEY *key, int64_t seconds)
+ {
+  unsigned char bytes[16];
+  BIGNUM *serial = NULL;
+@@ -72,7 +80,7 @@ static X509 *ffi_ca_blank(EVP_PKEY *key, long seconds)
+      && BN_to_ASN1_INTEGER(serial, X509_get_serialNumber(cert))
+      && X509_set_version(cert, 2) == 1
+      && X509_gmtime_adj(X509_getm_notBefore(cert), -3600)
+-     && X509_time_adj_ex(X509_getm_notAfter(cert), (int)(seconds / 86400), seconds % 86400, NULL)
++     && X509_time_adj_ex(X509_getm_notAfter(cert), (int)(seconds / 86400), (long)(seconds % 86400), NULL)
+      && X509_set_pubkey(cert, key) == 1) {
+   BN_free(serial);
+   return cert;
+@@ -94,33 +102,132 @@ static const EVP_MD *ffi_ca_digest(EVP_PKEY *key)
+  return EVP_sha256();
+ }
+ 
++#ifdef _WIN32
++/* The functions that a key's file needs, for a path in UTF-8. They set errno. */
++static wchar_t *ffi_ca_wide(const char *path)
++{
++ int len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
++ wchar_t *wide = len > 0 ? malloc(len * sizeof(wchar_t)) : NULL;
++ if (len <= 0) {
++  errno = EINVAL;
++ } else if (!wide) {
++  errno = ENOMEM;
++ } else {
++  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, len);
++ }
++ return wide;
++}
++
++static int ffi_ca_unlink(const char *path)
++{
++ wchar_t *wide = ffi_ca_wide(path);
++ int r = wide ? _wunlink(wide) : -1;
++ free(wide);
++ return r;
++}
++
++/* The mode of a file has no permissions on Windows. This is 0600: full access for the user of the process, and for
++   SYSTEM and the administrators, who can take it anyway, and nothing from the directory. NULL when it fails; the caller
++   frees it with LocalFree. */
++static PSECURITY_DESCRIPTOR ffi_ca_private(void)
++{
++ PSECURITY_DESCRIPTOR descriptor = NULL;
++ HANDLE token = NULL;
++ LPWSTR sid = NULL;
++ wchar_t sddl[320];
++ union { TOKEN_USER user; char bytes[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } info;
++ DWORD size;
++ if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)
++     && GetTokenInformation(token, TokenUser, &info, sizeof info, &size)
++     && ConvertSidToStringSidW(info.user.User.Sid, &sid)
++     && wcslen(sid) < 200) {
++  wcscpy(sddl, L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;");
++  wcscat(sddl, sid);
++  wcscat(sddl, L")");
++  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, NULL)) {
++   descriptor = NULL;
++  }
++ }
++ if (sid) {
++  LocalFree(sid);
++ }
++ if (token) {
++  CloseHandle(token);
++ }
++ return descriptor;
++}
++
++/* like open with O_CREAT | O_EXCL. A mode without permissions for others makes the file private from the start. */
++static int ffi_ca_create(const char *path, int mode)
++{
++ SECURITY_ATTRIBUTES attributes = { sizeof attributes, NULL, FALSE };
++ wchar_t *wide = ffi_ca_wide(path);
++ HANDLE file;
++ int fd;
++ if (!wide) {
++  return -1;
++ }
++ if (!(mode & 077) && !(attributes.lpSecurityDescriptor = ffi_ca_private())) {
++  free(wide);
++  errno = EACCES;
++  return -1;
++ }
++ file = CreateFileW(wide, GENERIC_WRITE, FILE_SHARE_READ, &attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
++ if (file == INVALID_HANDLE_VALUE) {
++  errno = gerbil_errno(GetLastError());
++  fd = -1;
++ } else {
++  fd = _open_osfhandle((intptr_t)file, _O_WRONLY | _O_BINARY | _O_NOINHERIT);
++  if (fd < 0) {
++   int err = errno;
++   CloseHandle(file);
++   _wunlink(wide);
++   errno = err;
++  }
++ }
++ if (attributes.lpSecurityDescriptor) {
++  LocalFree(attributes.lpSecurityDescriptor);
++ }
++ free(wide);
++ return fd;
++}
++
++#define ffi_ca_fdopen(fd) _fdopen(fd, "wb")
++#define ffi_ca_sync(fd) _commit(fd)
++#else
++#define ffi_ca_create(path, mode) open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode)
++#define ffi_ca_unlink(path) unlink(path)
++#define ffi_ca_fdopen(fd) fdopen(fd, "w")
++#define ffi_ca_sync(fd) fsync(fd)
++#endif
++
+ /* write a key or a certificate to a file that must not exist yet; 0 when it fails, and then no file is left */
+-static int ffi_ca_write(const char *path, mode_t mode, EVP_PKEY *key, X509 *cert)
++static int ffi_ca_write(const char *path, int mode, EVP_PKEY *key, X509 *cert)
+ {
+- int ok, err, fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
++ int ok, err, fd = ffi_ca_create(path, mode);
+  FILE *file;
+  if (fd < 0) {
+   ffi_ca_fail("cannot make", path, strerror(errno));
+   return 0;
+  }
+- file = fdopen(fd, "w");
++ file = ffi_ca_fdopen(fd);
+  if (!file) {
+   err = errno;
+   close(fd);
+-  unlink(path);
++  ffi_ca_unlink(path);
+   ffi_ca_fail("cannot write", path, strerror(err));
+   return 0;
+  }
+  errno = 0;
+  ok = key ? PEM_write_PKCS8PrivateKey(file, key, NULL, NULL, 0, NULL, NULL) : PEM_write_X509(file, cert);
+- ok = ok && fflush(file) == 0 && fsync(fd) == 0;
++ ok = ok && fflush(file) == 0 && ffi_ca_sync(fd) == 0;
+  err = errno;
+  if (fclose(file) != 0 && ok) {
+   err = errno;
+   ok = 0;
+  }
+  if (!ok) {
+-  unlink(path);
++  ffi_ca_unlink(path);
+   ffi_ca_fail("cannot write", path, err ? strerror(err) : ffi_ca_openssl_reason());
+  }
+  return ok;
+@@ -134,7 +241,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+  int ok = 0;
+  ERR_clear_error();
+  key = EVP_EC_gen("P-384");
+- cert = key ? ffi_ca_blank(key, 86400L * days) : NULL;
++ cert = key ? ffi_ca_blank(key, (int64_t)86400 * days) : NULL;
+  subject = X509_NAME_new();
+  if (!cert || !subject
+      || X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_UTF8, (const unsigned char *)name, -1, -1, 0) != 1
+@@ -149,7 +256,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+  } else if (ffi_ca_write(key_path, 0600, key, NULL)) {
+   ok = ffi_ca_write(cert_path, 0644, NULL, cert);
+   if (!ok) {
+-   unlink(key_path);
++   ffi_ca_unlink(key_path);
+   }
+  }
+  X509_NAME_free(subject);
+@@ -162,7 +269,7 @@ static int ffi_ca_make(const char *cert_path, const char *key_path, const char *
+    with the context and never written. The certificates issued are kept, the one used last first, and at most
+    FFI_CA_KEPT of them: a client chooses the names, so their number has no other limit. */
+ #define FFI_CA_KEPT 256
+-#define FFI_CA_LIFETIME (7 * 86400L)
++#define FFI_CA_LIFETIME (7 * 86400)
+ #define FFI_CA_NAME 254
+ 
+ struct ffi_ca_issued {
+@@ -422,12 +529,16 @@ fail:
+ END-C
+ )
+ 
++;; the names of files are in UTF-8 on Windows
++(cond-expand
++  (windows (def-C-type path-string UTF-8-string))
++  (else (def-C-type path-string char-string)))
+ (def-C-type/pointer SSL_CTX release: "ffi_ca_release_SSL_CTX")
+ (def-C-const* TLS1_2_VERSION)
+ 
+ (def-C-lambda authority-message/c () UTF-8-string "___return(ffi_ca_message);")
+-(def-C-lambda make-authority/c (char-string char-string UTF-8-string int) bool "ffi_ca_make")
+-(def-C-lambda make-issuing-context/c (char-string char-string int) SSL_CTX* "ffi_ca_context")
++(def-C-lambda make-authority/c (path-string path-string UTF-8-string int) bool "ffi_ca_make")
++(def-C-lambda make-issuing-context/c (path-string path-string int) SSL_CTX* "ffi_ca_context")
+ 
+ ;; the result of a call in C, or the error it left a message for, read before another thread can call
+ (defrule (with-authority-error where call)
+diff --git a/src/std/net/ssl/error.md b/src/std/net/ssl/error.md
+index 1ae15b60b..ab28f9fe7 100644
+--- a/src/std/net/ssl/error.md
++++ b/src/std/net/ssl/error.md
+@@ -88,7 +88,8 @@ required I/O direction. Raise on other results.
+ 
+ Whether `e` is an `SSLError` that only says the other end has gone: a read or
+ a write failed because the connection was reset or closed. On a socket without
+-TLS the same event is an `OSError` with `EPIPE` or `ECONNRESET`. Any other
++TLS the same event is an `OSError` with `EPIPE` or `ECONNRESET`. On Windows the
++`SSLError` has the code of Winsock instead, such as 10054. Any other
+ value gives `#f`, as does every error in JavaScript.
+ 
+ #### ssl-error?
+diff --git a/src/std/net/ssl/error.ss b/src/std/net/ssl/error.ss
+index e85c92a2c..5aa40677b 100644
+--- a/src/std/net/ssl/error.ss
++++ b/src/std/net/ssl/error.ss
+@@ -1,7 +1,7 @@
+ ;;; -*- Gerbil -*-
+ ;;; © vyzo
+ ;;; SSL errors
+-(export #t)
++(export (except-out #t connection-lost-errors))
+ (import :std/error
+         :std/os/error
+         ./libssl)
+@@ -39,6 +39,14 @@
+     ([_ code last] (SSL_error_is_local code last))
+     (else #f)))
+ 
++;; the system errors of a connection that is gone: an errno, or on Windows the error of Winsock
++(cond-expand
++  ((and ,(compilation-target? C) windows)
++   ;; WSAECONNABORTED, WSAECONNRESET and WSAESHUTDOWN
++   (def connection-lost-errors [10053 10054 10058]))
++  (else
++   (def connection-lost-errors [EPIPE ECONNRESET])))
++
+ ;; Whether an SSLError is the other end's going: a system call failed because the connection was reset or closed, which a
+ ;; plain socket reports as an OSError with EPIPE or ECONNRESET. OpenSSL gives the errno with its flag for system errors.
+ (def (ssl-connection-lost? e)
+@@ -46,7 +54,7 @@
+   (and (SSLError? e)
+        (match (Error-irritants e)
+          ([_ _ [_ 5 (? exact-integer? last)]]   ; SSL_ERROR_SYSCALL
+-          (and (memv (- last #x80000000) [EPIPE ECONNRESET]) #t))
++          (and (memv (- last #x80000000) connection-lost-errors) #t))
+          (else #f))))
+ 
+ (defrule (raise-ssl-error where result)
+diff --git a/src/std/net/ssl/libssl.ss b/src/std/net/ssl/libssl.ss
+index 72b338092..8bee5d857 100644
+--- a/src/std/net/ssl/libssl.ss
++++ b/src/std/net/ssl/libssl.ss
+@@ -65,7 +65,17 @@
+         (runtime: :std/crypto/libcrypto))
+ 
+ (C-ffi-macrology)
+-(C-include "<arpa/inet.h>"
++;; windows.h has macros, such as X509_NAME, that the headers of OpenSSL remove if it is first
++(cond-expand
++  (windows
++   (import (only-in :std/os/error C-windows-errors)
++           (only-in :std/os/device C-windows-devices))
++   (C-windows-errors)
++   (C-windows-devices)
++   (C-include "<ws2tcpip.h>"))
++  (else
++   (C-include "<arpa/inet.h>")))
++(C-include "<string.h>"
+            "<openssl/ssl.h>"
+            "<openssl/conf.h>"
+            "<openssl/err.h>"
+@@ -114,8 +124,16 @@ static ___SCMOBJ ffi_release_X509 (void *ptr)
+ 
+ static ___SCMOBJ ffi_ssl_error(SSL *ssl, int r, ___SCMOBJ detail)
+ {
++#ifdef _WIN32
++ int sys = WSAGetLastError();
++#endif
+  int err = SSL_get_error(ssl, r);
+  unsigned long last = ERR_peek_last_error();
++#ifdef _WIN32
++ /* OpenSSL can leave its queue empty; the flag is the one it has for system errors */
++ if (err == SSL_ERROR_SYSCALL && last == 0 && sys != 0)
++  last = ERR_SYSTEM_FLAG | (unsigned long) sys;
++#endif
+  switch (err) {
+   case SSL_ERROR_WANT_READ:
+    return ___CHR(114);
+@@ -215,7 +233,20 @@ static ___SCMOBJ ffi_ssl_set_host(SSL *ssl, char* hostname, ___SCMOBJ detail)
+ 
+ static ___SCMOBJ ffi_ssl_set_fd(SSL *ssl, int fd, ___SCMOBJ detail)
+ {
++#ifdef _WIN32
++ /* fd is a file descriptor of the C runtime, and OpenSSL wants the socket, as an int. A SOCKET has
++    64 bits, but it is an index in the table of handles, which has at most 2^24 (SSL_set_fd(3)).
++    One that an int can't hold is refused, not cut. */
++ SOCKET s = gerbil_fd_socket(fd);
++ int r = 0;
++ if (s == INVALID_SOCKET || (SOCKET)(int)s != s) {
++  ERR_raise(ERR_LIB_SSL, ERR_R_PASSED_INVALID_ARGUMENT);
++ } else {
++  r = SSL_set_fd(ssl, (int)s);
++ }
++#else
+  int r = SSL_set_fd(ssl, fd);
++#endif
+  if (r > 0) {
+   return ___FIX(r);
+  }
+@@ -756,6 +787,11 @@ END-C
+   TLS1_2_VERSION
+   TLS1_3_VERSION)
+ 
++;; OpenSSL takes the names of files in UTF-8 on Windows
++(cond-expand
++  (windows (def-C-type path-string UTF-8-string))
++  (else (def-C-type path-string char-string)))
++
+ (def-C-type/pointer SSL_METHOD)
+ (def-C-type/pointer SSL_CTX release: "ffi_release_SSL_CTX")
+ (def-C-type/pointer SSL     release: "ffi_release_SSL")
+@@ -795,7 +831,7 @@ END-C
+ 
+ (def-C-lambda make-client-ssl-context/v (int) SSL_CTX* "ffi_client_ssl_ctx")
+ (def-C-lambda make-insecure-client-ssl-context () SSL_CTX* "ffi_insecure_ssl_ctx")
+-(def-C-lambda make-server-ssl-context/v (char-string char-string int) SSL_CTX* "ffi_server_ssl_ctx")
++(def-C-lambda make-server-ssl-context/v (path-string path-string int) SSL_CTX* "ffi_server_ssl_ctx")
+ (def-C-lambda ssl-context-add-server-name/c (SSL_CTX* char-string SSL_CTX*) int "ffi_ssl_ctx_add_server_name")
+ (def-C-lambda ssl-context-dns-name-count/c (SSL_CTX*) int "ffi_ssl_ctx_dns_name_count")
+ (def-C-lambda ssl-context-dns-name/c (SSL_CTX* int) UTF-8-string "ffi_ssl_ctx_dns_name")
+@@ -803,7 +839,7 @@ END-C
+ 
+ ;; Mutual TLS for clients and servers. Trust the root in caroot and the
+ ;; authorities in ca-file and ca-path. Both peers must present certificates.
+-(def-C-lambda make-mutual-tls-context (char-string char-string char-string char-string char-string) SSL_CTX* "ffi_mutual_tls_ctx")
++(def-C-lambda make-mutual-tls-context (path-string path-string path-string path-string path-string) SSL_CTX* "ffi_mutual_tls_ctx")
+ 
+ ;; aliased from libcrypto
+ (def-C-type/pointer EVP_PKEY release: "ffi_release_EVP_PKEY")
+@@ -813,7 +849,7 @@ END-C
+ (def-C-lambda X509_get_pubkey (X509*) EVP_PKEY*)
+ (def-C-lambda X509_get_common_name (X509*) UTF-8-string "ffi_X509_get_common_name")
+ (def-C-lambda X509_get_san_uris (X509*) char-string "ffi_X509_get_san_uris")
+-(def-C-lambda X509_read (char-string) X509* "ffi_X509_read"))
++(def-C-lambda X509_read (path-string) X509* "ffi_X509_read"))
+ 
+   (,(compilation-target? js)
+    (export #t)
+diff --git a/src/std/net/ssl/mutual-tls-test.ss b/src/std/net/ssl/mutual-tls-test.ss
+index 1671972df..cf1923ff1 100644
+--- a/src/std/net/ssl/mutual-tls-test.ss
++++ b/src/std/net/ssl/mutual-tls-test.ss
+@@ -14,6 +14,10 @@
+ (def test-directory (make-temporary-file-name "mutual-tls-test-"))
+ (def (test-file name) (path-expand name test-directory))
+ 
++;; the same with /, as \ is an escape in the configuration of openssl
++(def (config-file name)
++  (list->string (map (lambda (c) (if (eqv? c #\\) #\/ c)) (string->list (test-file name)))))
++
+ (def (openssl . args)
+   (invoke "openssl" args stderr-redirection: #t))
+ 
+@@ -65,8 +69,8 @@
+   (call-with-output-file (test-file "ca.conf")
+     (lambda (port)
+       (display (string-append "[ca]\ndefault_ca = test\n[test]\n"
+-                              "database = " (test-file "index") "\n"
+-                              "serial = " (test-file "serial") "\n"
++                              "database = " (config-file "index") "\n"
++                              "serial = " (config-file "serial") "\n"
+                               "default_md = sha256\npolicy = names\n"
+                               "[names]\ncommonName = supplied\n")
+                port)))
+@@ -112,13 +116,16 @@
+                              (test-file (string-append name ".key")))))
+ 
+ ;; Connect two peers: what the client and the server say, accepted or refused. With TLS 1.3
+-;; the client is done before the server checks its certificate, so each is on its own.
++;; the client is done before the server checks its certificate, so each is on its own. The client
++;; closes when the server is done: OpenSSL on Windows doesn't accept a client that has gone before it
++;; got the session tickets, which are the last step of the server.
+ (def (connect client server host: (host "peer.test"))
+   (using (listener (ssl-listen (string->address "inet4:127.0.0.1:0") server) : ServerSocket)
+     (def deadline (timeout->deadline 5))
+-    (def (outcome connect)
++    (def (outcome connect (before-close void))
+       (try
+         (using (sock (connect) : StreamSocket)
++          (before-close)
+           (sock.close)
+           'accepted)
+         (catch (ssl-error? e) 'refused)))
+@@ -126,7 +133,8 @@
+            (client-outcome
+             (outcome (lambda ()
+                        (ssl-connect (listener.address) timeout: deadline
+-                                    context: client host: host))))
++                                    context: client host: host))
++                     (lambda () (thread-join! thread 5 'timeout))))
+            (server-outcome (thread-join! thread 5 'timeout)))
+       (listener.close)
+       [client-outcome server-outcome])))
+diff --git a/src/std/os/device.md b/src/std/os/device.md
+index 7940f3067..e41046d15 100644
+--- a/src/std/os/device.md
++++ b/src/std/os/device.md
+@@ -12,6 +12,9 @@ alive for the lifetime of those operations.
+ (import :std/os/device)
+ ```
+ 
++On Windows a descriptor is one of the C library, for a file, a pipe, a console or
++a socket. A pipe is checked at intervals, as Windows can't wait for one.
++
+ ## Exports
+ 
+ | Binding | Purpose |
+diff --git a/src/std/os/device.ss b/src/std/os/device.ss
+index 71c43d647..1af3ceb8d 100644
+--- a/src/std/os/device.ss
++++ b/src/std/os/device.ss
+@@ -176,6 +176,145 @@
+   (do-syscall (__close fd)))
+ 
+ (cond-expand
++  ((and ,(compilation-target? C) windows)
++   (import :std/ffi)
++
++   ;; A file descriptor is one of the C library, for a file, a pipe, a console or a socket.
++   ;; For the C code of a module that has (C-ffi-macrology) and (C-windows-errors):
++   ;; - gerbil_fd_handle(fd) and gerbil_fd_socket(fd) give what is below a file descriptor;
++   ;; - gerbil_socket_fd(s) gives the file descriptor for a new socket, or a negative errno, and
++   ;;   then the socket is closed. The file descriptor owns the socket: close it with __close-fd.
++   (defrule (C-windows-devices)
++     (C-declare #<<END-C
++#ifndef ___GERBIL_WINDOWS_DEVICES
++#define ___GERBIL_WINDOWS_DEVICES
++#include <io.h>
++#include <fcntl.h>
++
++static ___GERBIL_UNUSED HANDLE gerbil_fd_handle (int fd)
++{
++  intptr_t h = _get_osfhandle (fd);
++  return h == -2 ? INVALID_HANDLE_VALUE : (HANDLE)h; /* -2: a standard stream without a handle */
++}
++
++static ___GERBIL_UNUSED SOCKET gerbil_fd_socket (int fd)
++{
++  return (SOCKET)gerbil_fd_handle (fd);
++}
++
++static ___GERBIL_UNUSED int gerbil_is_socket (HANDLE h)
++{
++  int type, len = sizeof (type);
++  return GetFileType (h) == FILE_TYPE_PIPE &&
++         getsockopt ((SOCKET)h, SOL_SOCKET, SO_TYPE, (char*)&type, &len) == 0;
++}
++
++static ___GERBIL_UNUSED int gerbil_socket_fd (SOCKET s)
++{
++  int fd;
++  if (s == INVALID_SOCKET)
++    return -gerbil_errno (WSAGetLastError ());
++  fd = _open_osfhandle ((intptr_t)s, _O_BINARY);
++  if (fd < 0)
++    {
++      fd = -errno;
++      closesocket (s);
++    }
++  return fd;
++}
++#endif
++END-C
++))
++
++   (C-ffi-macrology)
++   (C-windows-errors)
++   (C-windows-devices)
++   (C-declare #<<END-C
++static int gerbil_read (int fd, void *buf, int count)
++{
++  HANDLE h = gerbil_fd_handle (fd);
++  DWORD n;
++  if (h == INVALID_HANDLE_VALUE)
++    return -EBADF;
++  if (count == 0)
++    return 0;
++  if (GetFileType (h) != FILE_TYPE_PIPE)
++    return ___TRAP_ERRNO (_read (fd, buf, count));
++  if (gerbil_is_socket (h))
++    return ___TRAP_WSA (recv ((SOCKET)h, buf, count, 0));
++  if (ReadFile (h, buf, count, &n, NULL))
++    return n;
++  switch (GetLastError ())
++    {
++    case ERROR_NO_DATA:     return -EAGAIN; /* only for PIPE_NOWAIT */
++    case ERROR_BROKEN_PIPE: return 0;
++    default:                return -gerbil_errno (GetLastError ());
++    }
++}
++
++static int gerbil_write (int fd, void *buf, int count)
++{
++  HANDLE h = gerbil_fd_handle (fd);
++  DWORD n;
++  if (h == INVALID_HANDLE_VALUE)
++    return -EBADF;
++  if (count == 0)
++    return 0;
++  if (GetFileType (h) != FILE_TYPE_PIPE)
++    return ___TRAP_ERRNO (_write (fd, buf, count));
++  if (gerbil_is_socket (h))
++    return ___TRAP_WSA (send ((SOCKET)h, buf, count, 0));
++  /* With PIPE_NOWAIT, nothing is written when there isn't room for all of it. */
++  for (; count > 0; count /= 2)
++    {
++      if (!WriteFile (h, buf, count, &n, NULL))
++        return -gerbil_errno (GetLastError ());
++      if (n > 0)
++        return n;
++    }
++  return -EAGAIN;
++}
++
++/* _close calls CloseHandle, but a socket needs closesocket. While the handle is protected,
++   _close only frees the file descriptor, and no other thread can get the handle in between. */
++static int gerbil_close (int fd)
++{
++  HANDLE h = gerbil_fd_handle (fd);
++  if (h == INVALID_HANDLE_VALUE || !gerbil_is_socket (h))
++    return ___TRAP_ERRNO (_close (fd));
++  if (SetHandleInformation (h, HANDLE_FLAG_PROTECT_FROM_CLOSE, HANDLE_FLAG_PROTECT_FROM_CLOSE))
++    {
++      _close (fd); /* fails, as it should */
++      SetHandleInformation (h, HANDLE_FLAG_PROTECT_FROM_CLOSE, 0);
++      return ___TRAP_WSA (closesocket ((SOCKET)h));
++    }
++  else /* not a handle of the kernel, so CloseHandle has no effect on it */
++    {
++      int result = ___TRAP_WSA (closesocket ((SOCKET)h));
++      _close (fd);
++      return result;
++    }
++}
++END-C
++)
++
++   (def-C (__read (fd    :- :fixnum)
++                  (buf   :- :u8vector)
++                  (start :- :fixnum)
++                  (count :- :fixnum))
++     => :fixnum
++     "gerbil_read(___arg1, (void*)(___arg2 + ___arg3), ___arg4)")
++
++   (def-C (__write (fd    :- :fixnum)
++                   (buf   :- :u8vector)
++                   (start :- :fixnum)
++                   (count :- :fixnum))
++     => :fixnum
++     "gerbil_write(___arg1, (void*)(___arg2 + ___arg3), ___arg4)")
++
++   (def-C (__close (fd :- :fixnum))
++     => :fixnum
++     "gerbil_close(___arg1)"))
+   (,(compilation-target? C)
+    (import :std/ffi)
+    (C-ffi-macrology)
+diff --git a/src/std/os/error.md b/src/std/os/error.md
+index ab0f56bae..c350c6b5b 100644
+--- a/src/std/os/error.md
++++ b/src/std/os/error.md
+@@ -20,6 +20,9 @@ the caller.
+   (else 'other))
+ ```
+ 
++On Windows the error codes of the system and of Winsock are translated to the
++`errno` that POSIX has for them. A code without one becomes `EIO`.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/error.ss b/src/std/os/error.ss
-index 9fe484fb4..62495a30f 100644
+index 9fe484fb4..2fa3de269 100644
 --- a/src/std/os/error.ss
 +++ b/src/std/os/error.ss
-@@ -104,6 +104,11 @@
+@@ -89,6 +89,131 @@
+       ...
+       (else rest ...)))))
+ 
++(cond-expand
++  ((and ,(compilation-target? C) windows)
++   (import :std/ffi)
++
++   ;; The functions of Windows and Winsock don't set errno. A module that calls them has this
++   ;; once, after (C-ffi-macrology). In its C code,
++   ;; - gerbil_errno(code) gives the errno for a code of GetLastError or WSAGetLastError;
++   ;; - ___TRAP_WIN32(expr) is 0, or a negative errno if the BOOL expr is false;
++   ;; - ___TRAP_WSA(expr) is the result of expr, or a negative errno if it is negative.
++   (defrule (C-windows-errors)
++     (C-declare #<<END-C
++#ifndef ___GERBIL_WINDOWS_ERRORS
++#define ___GERBIL_WINDOWS_ERRORS
++#include <winsock2.h>
++#include <windows.h>
++#include <errno.h>
++#define ___GERBIL_UNUSED __attribute__((unused))
++#define ___TRAP_WIN32(expr) ((expr) ? 0 : -gerbil_errno (GetLastError ()))
++#define ___TRAP_WSA(expr) ({int _r = (expr); (_r<0) ? -gerbil_errno (WSAGetLastError ()) : _r;})
++
++static ___GERBIL_UNUSED int gerbil_errno (DWORD code)
++{
++  switch (code)
++    {
++    case ERROR_FILE_NOT_FOUND:
++    case ERROR_PATH_NOT_FOUND:
++    case ERROR_INVALID_DRIVE:
++    case ERROR_BAD_NETPATH:
++    case ERROR_BAD_NET_NAME:
++    case ERROR_BAD_PATHNAME:
++    case ERROR_INVALID_NAME:        return ENOENT;
++    case ERROR_TOO_MANY_OPEN_FILES: return EMFILE;
++    case ERROR_ACCESS_DENIED:
++    case ERROR_SHARING_VIOLATION:
++    case ERROR_NETWORK_ACCESS_DENIED:
++    case ERROR_CANNOT_MAKE:
++    case ERROR_DELETE_PENDING:
++    case WSAEACCES:                 return EACCES;
++    case ERROR_PRIVILEGE_NOT_HELD:  return EPERM;
++    case ERROR_WRITE_PROTECT:       return EROFS;
++    case ERROR_INVALID_HANDLE:
++    case WSAEBADF:                  return EBADF;
++    case ERROR_NOT_ENOUGH_MEMORY:
++    case ERROR_OUTOFMEMORY:         return ENOMEM;
++    case ERROR_FILE_EXISTS:
++    case ERROR_ALREADY_EXISTS:      return EEXIST;
++    case ERROR_DISK_FULL:
++    case ERROR_HANDLE_DISK_FULL:    return ENOSPC;
++    case ERROR_BROKEN_PIPE:
++    case ERROR_NO_DATA:
++    case ERROR_PIPE_NOT_CONNECTED:
++    case WSAESHUTDOWN:              return EPIPE;
++    case ERROR_LOCK_VIOLATION:
++    case ERROR_IO_PENDING:
++    case WSAEWOULDBLOCK:            return EAGAIN;
++    case ERROR_NOT_SAME_DEVICE:     return EXDEV;
++    case ERROR_DIR_NOT_EMPTY:       return ENOTEMPTY;
++    case ERROR_DIRECTORY:           return ENOTDIR;
++    case ERROR_FILENAME_EXCED_RANGE:
++    case WSAENAMETOOLONG:           return ENAMETOOLONG;
++    case ERROR_BUSY:
++    case ERROR_PIPE_BUSY:           return EBUSY;
++    case ERROR_TOO_MANY_LINKS:      return EMLINK;
++    case ERROR_NOT_READY:           return ENXIO;
++    case ERROR_CANT_RESOLVE_FILENAME:
++    case WSAELOOP:                  return ELOOP;
++    case ERROR_CALL_NOT_IMPLEMENTED: return ENOSYS;
++    case ERROR_NOT_SUPPORTED:
++    case ERROR_INVALID_FUNCTION:
++    case WSAEOPNOTSUPP:             return EOPNOTSUPP;
++    case ERROR_NO_UNICODE_TRANSLATION: return EILSEQ;
++    case ERROR_INVALID_PARAMETER:
++    case ERROR_NEGATIVE_SEEK:
++    case WSAEINVAL:                 return EINVAL;
++    case ERROR_OPERATION_ABORTED:   return ECANCELED;
++    case WSAEINTR:                  return EINTR;
++    case WSAEFAULT:                 return EFAULT;
++    case WSAEMFILE:                 return EMFILE;
++    case WSAEINPROGRESS:            return EINPROGRESS;
++    case WSAEALREADY:               return EALREADY;
++    case WSAENOTSOCK:               return ENOTSOCK;
++    case WSAEDESTADDRREQ:           return EDESTADDRREQ;
++    case WSAEMSGSIZE:               return EMSGSIZE;
++    case WSAEPROTOTYPE:             return EPROTOTYPE;
++    case WSAENOPROTOOPT:            return ENOPROTOOPT;
++    case WSAEPROTONOSUPPORT:
++    case WSAESOCKTNOSUPPORT:        return EPROTONOSUPPORT;
++    case WSAEPFNOSUPPORT:
++    case WSAEAFNOSUPPORT:           return EAFNOSUPPORT;
++    case WSAEADDRINUSE:             return EADDRINUSE;
++    case WSAEADDRNOTAVAIL:          return EADDRNOTAVAIL;
++    case WSASYSNOTREADY:
++    case WSANOTINITIALISED:
++    case WSAENETDOWN:               return ENETDOWN;
++    case WSAENETUNREACH:            return ENETUNREACH;
++    case WSAENETRESET:              return ENETRESET;
++    case WSAECONNABORTED:           return ECONNABORTED;
++    case WSAECONNRESET:             return ECONNRESET;
++    case WSAENOBUFS:                return ENOBUFS;
++    case WSAEISCONN:                return EISCONN;
++    case WSAENOTCONN:               return ENOTCONN;
++    case WSAETIMEDOUT:              return ETIMEDOUT;
++    case WSAECONNREFUSED:           return ECONNREFUSED;
++    case WSAEHOSTDOWN:
++    case WSAEHOSTUNREACH:           return EHOSTUNREACH;
++    default:                        return EIO;
++    }
++}
++#endif
++END-C
++))
++
++   ;; The C library ends the program for an operation on a file descriptor that isn't open.
++   ;; On other systems, and with this, the operation returns EBADF.
++   (C-declare #<<END-C
++#include <stdlib.h>
++static void gerbil_invalid_parameter (const wchar_t *expression, const wchar_t *function,
++                                      const wchar_t *file, unsigned int line, uintptr_t reserved)
++{
++}
++END-C
++)
++   (C-initialize "_set_invalid_parameter_handler (gerbil_invalid_parameter);"))
++  (else))
++
+ (cond-expand
+   (,(compilation-target? C)
+    (import :std/ffi)
+@@ -104,6 +229,11 @@
       => char-string
       "strerror")
  
@@ -982,6 +2669,676 @@ index 9fe484fb4..62495a30f 100644
     (def-C-const*
       E2BIG
       EACCES
+diff --git a/src/std/os/fcntl.md b/src/std/os/fcntl.md
+index ca0eaad88..b4c836ce4 100644
+--- a/src/std/os/fcntl.md
++++ b/src/std/os/fcntl.md
+@@ -43,6 +43,10 @@ Pass `FD_CLOEXEC` to `fcntl-setfd!` to close the descriptor on exec.
+ Pass `O_NONBLOCK` to `fcntl-setfl!` to enable nonblocking I/O.
+ On the JavaScript target the accessors return zero and setters have no effect.
+ 
++On Windows `FD_CLOEXEC` keeps a child from inheriting the handle. `O_NONBLOCK` works for
++pipes and sockets, and files never block. Other flags raise `EINVAL`. `fcntl-getfl`
++raises `EOPNOTSUPP` for a socket, as Winsock does not tell.
++
+ ### Procedures
+ 
+ #### fcntl-getfd
+diff --git a/src/std/os/fcntl.ss b/src/std/os/fcntl.ss
+index 101171919..b1fcc1753 100644
+--- a/src/std/os/fcntl.ss
++++ b/src/std/os/fcntl.ss
+@@ -11,9 +11,15 @@
+ 
+ (def (fcntl-setfl! (fd : :fixnum) (flags : :fixnum))
+   => :void
+-  (let* ((current (fcntl-getfl fd))
+-         (flags   (fxior flags current)))
+-    (do-syscall (__fcntl2 fd F_SETFL flags))))
++  (cond-expand
++    ((and ,(compilation-target? C) windows)
++     ;; the current flags of a socket are unknown there, and only one can be set
++     (unless (fxzero? flags)
++       (do-syscall (__fcntl2 fd F_SETFL flags))))
++    (else
++     (let* ((current (fcntl-getfl fd))
++            (flags   (fxior flags current)))
++       (do-syscall (__fcntl2 fd F_SETFL flags))))))
+ 
+ (def (fcntl-getfd (fd : :fixnum))
+   => :fixnum
+@@ -29,18 +35,100 @@
+   (,(compilation-target? C)
+    (import :std/ffi)
+    (C-ffi-macrology)
+-   (C-include  "<unistd.h>"
+-               "<fcntl.h>"
+-               "<errno.h>")
+-
+-   (def-C-syscall (__fcntl1 (fd  :- :fixnum)
+-                            (cmd :- :fixnum))
+-     "fcntl(___arg1, ___arg2)")
+-
+-   (def-C-syscall (__fcntl2 (fd  :- :fixnum)
+-                            (cmd :- :fixnum)
+-                            (arg :- :fixnum))
+-     "fcntl(___arg1, ___arg2, ___arg3)")
++   (cond-expand
++     (windows
++      ;; The flags that the C library lacks, for fcntl here and __open-path in ./file. Those
++      ;; that Windows has nothing for are 0, as they are on other systems without them.
++      (defrule (C-windows-fcntl)
++        (C-declare #<<END-C
++#ifndef ___GERBIL_WINDOWS_FCNTL
++#define ___GERBIL_WINDOWS_FCNTL
++#include <fcntl.h>
++#define F_GETFD     1
++#define F_SETFD     2
++#define F_GETFL     3
++#define F_SETFL     4
++#define FD_CLOEXEC  1
++#define O_CLOEXEC   _O_NOINHERIT
++#define O_NONBLOCK  0x100000
++#define O_NDELAY    O_NONBLOCK
++#define O_NOFOLLOW  0x200000
++#define O_DIRECTORY 0x400000
++#define O_SYNC      0x800000
++#define O_DSYNC     O_SYNC
++#endif
++END-C
++))
++
++      (C-windows-errors)
++      (C-windows-devices)
++      (C-windows-fcntl)
++      (C-declare #<<END-C
++static int gerbil_fcntl (int fd, int cmd, int arg)
++{
++  HANDLE h = gerbil_fd_handle (fd);
++  DWORD flags;
++  if (h == INVALID_HANDLE_VALUE)
++    return -EBADF;
++  switch (cmd)
++    {
++    case F_GETFD:
++      if (!GetHandleInformation (h, &flags))
++        return -gerbil_errno (GetLastError ());
++      return (flags & HANDLE_FLAG_INHERIT) ? 0 : FD_CLOEXEC;
++    case F_SETFD:
++      return ___TRAP_WIN32 (SetHandleInformation (h, HANDLE_FLAG_INHERIT,
++                                                  (arg & FD_CLOEXEC) ? 0 : HANDLE_FLAG_INHERIT));
++    case F_GETFL:
++      if (GetFileType (h) != FILE_TYPE_PIPE)
++        return 0;
++      if (gerbil_is_socket (h))
++        return -EOPNOTSUPP; /* Winsock doesn't tell */
++      if (!GetNamedPipeHandleStateW (h, &flags, NULL, NULL, NULL, NULL, 0))
++        return -gerbil_errno (GetLastError ());
++      return (flags & PIPE_NOWAIT) ? O_NONBLOCK : 0;
++    case F_SETFL:
++      if (arg & ~O_NONBLOCK)
++        return -EINVAL;
++      if (GetFileType (h) != FILE_TYPE_PIPE)
++        return 0; /* a file doesn't block */
++      if (gerbil_is_socket (h))
++        {
++          u_long nonblocking = (arg != 0);
++          return ___TRAP_WSA (ioctlsocket ((SOCKET)h, FIONBIO, &nonblocking));
++        }
++      flags = PIPE_READMODE_BYTE | (arg ? PIPE_NOWAIT : PIPE_WAIT);
++      return ___TRAP_WIN32 (SetNamedPipeHandleState (h, &flags, NULL, NULL));
++    default:
++      return -EINVAL;
++    }
++}
++END-C
++)
++
++      (def-C (__fcntl1 (fd  :- :fixnum)
++                       (cmd :- :fixnum))
++        => :fixnum
++        "gerbil_fcntl(___arg1, ___arg2, 0)")
++
++      (def-C (__fcntl2 (fd  :- :fixnum)
++                       (cmd :- :fixnum)
++                       (arg :- :fixnum))
++        => :fixnum
++        "gerbil_fcntl(___arg1, ___arg2, ___arg3)"))
++     (else
++      (C-include  "<unistd.h>"
++                  "<fcntl.h>"
++                  "<errno.h>")
++
++      (def-C-syscall (__fcntl1 (fd  :- :fixnum)
++                               (cmd :- :fixnum))
++        "fcntl(___arg1, ___arg2)")
++
++      (def-C-syscall (__fcntl2 (fd  :- :fixnum)
++                               (cmd :- :fixnum)
++                               (arg :- :fixnum))
++        "fcntl(___arg1, ___arg2, ___arg3)")))
+ 
+    (def-C-const*
+      F_GETFL
+diff --git a/src/std/os/file.md b/src/std/os/file.md
+index 620b5291f..3a561fa43 100644
+--- a/src/std/os/file.md
++++ b/src/std/os/file.md
+@@ -11,6 +11,14 @@ component will close the descriptor.
+ (import :std/os/file)
+ ```
+ 
++### On Windows
++
++- `X_OK` asks for a directory or a file named `.exe`, `.com`, `.bat` or `.cmd`.
++- Other programs can delete and rename an open file, as on POSIX.
++- A mode without the right to write makes a read-only file. Its other bits have no effect.
++- `file-device-sync` needs a file open for writing, or a directory open with `O_DIRECTORY`.
++- `same-file-mount?` compares volumes. `fchdir` raises `ENOSYS`.
++
+ ## Exports
+ 
+ | Binding | Purpose |
+diff --git a/src/std/os/file.ss b/src/std/os/file.ss
+index c41619e60..e7ba565ef 100644
+--- a/src/std/os/file.ss
++++ b/src/std/os/file.ss
+@@ -18,16 +18,17 @@
+   => FileDevice
+   (let* ((flags
+           (cond-expand
+-            (linux (fxior flags O_NONBLOCK O_CLOEXEC (if noatime? O_NOATIME 0)))
++            ((or linux windows)
++             (fxior flags O_NONBLOCK O_CLOEXEC (if noatime? O_NOATIME 0)))
+             (else flags)))
+          (fd (do-syscall (__open-path path flags mode)))
+          (_
+           (cond-expand
+-            ((not linux)
++            ((or linux windows) (void))
++            (else
+              (with-error (__close-fd fd)
+                (fcntl-setfl! fd O_NONBLOCK)
+-               (fcntl-setfd! fd FD_CLOEXEC)))
+-            (else (void))))
++               (fcntl-setfd! fd FD_CLOEXEC)))))
+          (dir (file-raw-device-direction flags))
+          (raw
+           (with-error (__close-fd fd)
+@@ -73,6 +74,261 @@
+       (raise-bad-argument file-raw-device-direction "direction control flags" flags)))))
+ 
+ (cond-expand
++  ((and ,(compilation-target? C) windows)
++   (import :std/ffi)
++   (C-ffi-macrology)
++   (C-windows-errors)
++   (C-windows-devices)
++   (C-windows-fcntl)
++   (C-declare #<<END-C
++#include <stdlib.h>
++#include <direct.h>
++#ifndef R_OK
++#define F_OK 0
++#define X_OK 1
++#define W_OK 2
++#define R_OK 4
++#endif
++
++/* the path in UTF-16, to free; or NULL, with errno set */
++static wchar_t *gerbil_wide_path (const char *path)
++{
++  wchar_t *wide = NULL;
++  int n = MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
++  if (n == 0)
++    errno = gerbil_errno (GetLastError ());
++  else if ((wide = malloc (n * sizeof (wchar_t))) != NULL)
++    MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, n);
++  return wide;
++}
++
++/* the tag of a symbolic link or a junction, or 0 */
++static DWORD gerbil_link_tag (HANDLE h)
++{
++  FILE_ATTRIBUTE_TAG_INFO info;
++  if (GetFileInformationByHandleEx (h, FileAttributeTagInfo, &info, sizeof (info)) &&
++      (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
++      IsReparseTagNameSurrogate (info.ReparseTag))
++    return info.ReparseTag;
++  return 0;
++}
++
++static HANDLE gerbil_create_file (const wchar_t *path, int flags, int mode, DWORD access, int follow)
++{
++  SECURITY_ATTRIBUTES security = { sizeof (security), NULL, !(flags & O_CLOEXEC) };
++  /* Others can delete and rename an open file, as on POSIX; _wopen doesn't allow it. */
++  return CreateFileW (path, access,
++                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                      &security,
++                      !(flags & O_CREAT) ? OPEN_EXISTING : (flags & O_EXCL) ? CREATE_NEW : OPEN_ALWAYS,
++                      ((flags & O_CREAT) && !(mode & 0200) ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL) |
++                      FILE_FLAG_BACKUP_SEMANTICS | /* for directories */
++                      (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT) |
++                      ((flags & O_SYNC) ? FILE_FLAG_WRITE_THROUGH : 0),
++                      NULL);
++}
++
++/* A negative errno if the open file isn't what the flags ask for. This truncates it, too. */
++static int gerbil_check_open (HANDLE h, int flags)
++{
++  BY_HANDLE_FILE_INFORMATION info;
++  int directory;
++  if (GetFileType (h) != FILE_TYPE_DISK)
++    return (flags & O_DIRECTORY) ? -ENOTDIR : 0;
++  if (!GetFileInformationByHandle (h, &info))
++    return -gerbil_errno (GetLastError ());
++  directory = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
++  if (directory && (flags & (O_WRONLY | O_RDWR)))
++    return -EISDIR;
++  if (!directory && (flags & O_DIRECTORY))
++    return -ENOTDIR;
++  if (flags & O_TRUNC)
++    return ___TRAP_WIN32 (SetEndOfFile (h));
++  return 0;
++}
++
++static int gerbil_open (const char *path, int flags, int mode)
++{
++  int writable = (flags & (O_WRONLY | O_RDWR)) != 0;
++  int fd, follow = !(flags & O_NOFOLLOW);
++  DWORD access = (flags & O_WRONLY) ? 0 : GENERIC_READ;
++  wchar_t *wide = gerbil_wide_path (path);
++  HANDLE h;
++
++  if (wide == NULL)
++    return -errno;
++
++  /* Without the right to write data, everything is appended, also with other writers.
++     A lock needs the right to read or to write data. */
++  if (writable)
++    access |= ((flags & O_APPEND) && !(flags & O_TRUNC))
++              ? (FILE_GENERIC_WRITE & ~FILE_WRITE_DATA) | FILE_READ_DATA
++              : GENERIC_WRITE;
++
++  /* fsync needs the right to write, also for a directory */
++  h = gerbil_create_file (wide, flags, mode, (flags & O_DIRECTORY) ? access | GENERIC_WRITE : access, follow);
++  if (h == INVALID_HANDLE_VALUE && (flags & O_DIRECTORY) && GetLastError () == ERROR_ACCESS_DENIED)
++    h = gerbil_create_file (wide, flags, mode, access, follow);
++
++  if (h == INVALID_HANDLE_VALUE)
++    fd = -gerbil_errno (GetLastError ());
++  else
++    {
++      fd = (!follow && gerbil_link_tag (h)) ? -ELOOP : gerbil_check_open (h, flags);
++      if (fd == 0)
++        fd = ___TRAP_ERRNO (_open_osfhandle ((intptr_t)h, _O_BINARY | (flags & (O_APPEND | O_CLOEXEC))));
++      if (fd < 0)
++        CloseHandle (h);
++    }
++  free (wide);
++  return fd;
++}
++
++static ___S64 gerbil_lseek (int fd, ___S64 offset, int whence)
++{
++  ___S64 result;
++  HANDLE h = gerbil_fd_handle (fd);
++  if (h != INVALID_HANDLE_VALUE && GetFileType (h) != FILE_TYPE_DISK)
++    return -ESPIPE; /* _lseeki64 returns 0 for a pipe */
++  result = _lseeki64 (fd, offset, whence);
++  return result < 0 ? -errno : result;
++}
++
++static int gerbil_fsync (int fd)
++{
++  return ___TRAP_WIN32 (FlushFileBuffers (gerbil_fd_handle (fd)));
++}
++
++static int gerbil_chdir (const char *path)
++{
++  int result = -1;
++  wchar_t *wide = gerbil_wide_path (path);
++  if (wide != NULL)
++    result = _wchdir (wide);
++  result = result < 0 ? -errno : 0;
++  free (wide);
++  return result;
++}
++
++/* Windows has no permission to execute a file: its extension tells if it is a program. */
++static int gerbil_is_program (const wchar_t *path)
++{
++  static const wchar_t *extensions[] = { L".exe", L".com", L".bat", L".cmd" };
++  size_t i, len = wcslen (path);
++  DWORD attributes = GetFileAttributesW (path);
++  if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
++    return 1;
++  for (i=0; i<sizeof (extensions)/sizeof (extensions[0]); i++)
++    if (len > 4 && _wcsicmp (path + len - 4, extensions[i]) == 0)
++      return 1;
++  return 0;
++}
++
++static int gerbil_access (const char *path, int mode)
++{
++  int result = -1;
++  wchar_t *wide = gerbil_wide_path (path);
++  if (wide != NULL)
++    result = _waccess (wide, mode & (R_OK | W_OK));
++  if (result == 0 && (mode & X_OK) && !gerbil_is_program (wide))
++    {
++      result = -1;
++      errno = EACCES;
++    }
++  result = result < 0 ? -errno : 0;
++  free (wide);
++  return result;
++}
++
++/* The volume of a file. For a mount point it is the one below, as on POSIX. */
++static int gerbil_volume (const char *path, DWORD *volume)
++{
++  int result, follow;
++  wchar_t *wide = gerbil_wide_path (path);
++  if (wide == NULL)
++    return -errno;
++  for (follow=0; follow<2; follow++)
++    {
++      BY_HANDLE_FILE_INFORMATION info;
++      DWORD tag = 0;
++      HANDLE h = gerbil_create_file (wide, O_CLOEXEC, 0, FILE_READ_ATTRIBUTES, follow);
++      if (h == INVALID_HANDLE_VALUE)
++        {
++          result = -gerbil_errno (GetLastError ());
++          break;
++        }
++      result = ___TRAP_WIN32 (GetFileInformationByHandle (h, &info));
++      if (result == 0)
++        *volume = info.dwVolumeSerialNumber;
++      if (!follow)
++        tag = gerbil_link_tag (h);
++      CloseHandle (h);
++      if (result < 0 || tag != IO_REPARSE_TAG_MOUNT_POINT)
++        break;
++    }
++  free (wide);
++  return result;
++}
++
++static int gerbil_same_mount (const char *first, const char *second)
++{
++  DWORD a, b;
++  int result = gerbil_volume (first, &a);
++  if (result == 0)
++    result = gerbil_volume (second, &b);
++  return result < 0 ? result : a == b;
++}
++END-C
++)
++
++   (def-C-const*
++     O_RDONLY
++     O_WRONLY
++     O_RDWR
++     SEEK_SET
++     SEEK_CUR
++     SEEK_END
++     F_OK
++     R_OK
++     W_OK
++     X_OK)
++
++   (def-C-lambda (__open-path (path  : nonnull-UTF-8-string)
++                              (flags : int)
++                              (mode  : int))
++     => int
++     "gerbil_open")
++
++   (def-C-lambda (__lseek (fd     : int)
++                          (offset : int64)
++                          (whence : int))
++     => int64
++     "gerbil_lseek")
++
++   (def-C (__fsync (fd :- :fixnum))
++     => :fixnum
++     "gerbil_fsync(___arg1)")
++
++   (def-C-lambda same-mount-syscall (nonnull-UTF-8-string nonnull-UTF-8-string) int "gerbil_same_mount")
++
++   ;; Compare the volumes of the files.
++   (def (same-file-mount? (first : :string) (second : :string))
++     => :boolean
++     (not (fxzero? (do-syscall (same-mount-syscall first second)))))
++
++   (def-C-lambda (__chdir-syscall (path : nonnull-UTF-8-string))
++     => int
++     "gerbil_chdir")
++
++   ;; not on Windows
++   (def-C (__fchdir-syscall (fd :- :fixnum))
++     => :fixnum
++     "-ENOSYS")
++
++   (def-C-lambda (__access-syscall (path : nonnull-UTF-8-string)
++                                   (mode : int))
++     => int
++     "gerbil_access"))
+   (,(compilation-target? C)
+    (import :std/ffi)
+    (C-ffi-macrology)
+diff --git a/src/std/os/flock.md b/src/std/os/flock.md
+index d4f1dd246..a9f2de1e9 100644
+--- a/src/std/os/flock.md
++++ b/src/std/os/flock.md
+@@ -10,6 +10,10 @@ finished the work while this one waited.
+ (import :std/os/flock)
+ ```
+ 
++On Windows these locks are advisory too, and only other programs that use this module
++notice them. An `flock` of a descriptor that already has a lock releases that lock first,
++so with contention another process can get it.
++
+ ## Exports
+ 
+ | Binding | Purpose |
+diff --git a/src/std/os/flock.ss b/src/std/os/flock.ss
+index ca8ffd685..b835a9e4f 100644
+--- a/src/std/os/flock.ss
++++ b/src/std/os/flock.ss
+@@ -101,14 +101,15 @@
+   => :fixnum
+   (let* ((flags
+           (cond-expand
+-            (linux (fxior flags O_NONBLOCK O_CLOEXEC))
++            ((or linux windows) (fxior flags O_NONBLOCK O_CLOEXEC))
+             (else flags)))
+          ;; Opening must not modify existing contents before we own the lock.
+          (fd (do-syscall
+               (__open-path path (fxand flags (fxnot O_TRUNC)) mode))))
+     (with-error (__close-fd fd)
+       (cond-expand
+-        ((not linux)
++        ((or linux windows))
++        (else
+          (fcntl-setfl! fd O_NONBLOCK)
+          (fcntl-setfd! fd FD_CLOEXEC)))
+       (flock-fd/block fd op timeo fd)
+@@ -117,6 +118,51 @@
+       fd)))
+ 
+ (cond-expand
++  ((and ,(compilation-target? C) windows)
++   (import :std/ffi)
++   (C-ffi-macrology)
++   (C-windows-errors)
++   (C-windows-devices)
++   (C-declare #<<END-C
++#define LOCK_SH 1
++#define LOCK_EX 2
++#define LOCK_NB 4
++#define LOCK_UN 8
++
++/* A lock of Windows keeps others from reading or writing the bytes. This locks one byte
++   that no file has, so the lock is advisory. */
++static int gerbil_flock (int fd, int op)
++{
++  HANDLE h = gerbil_fd_handle (fd);
++  OVERLAPPED where = { 0 };
++  where.Offset = 0xfffffffe;
++  where.OffsetHigh = 0x7fffffff;
++
++  /* A change of the lock releases the old one first, as on Linux. */
++  if (!UnlockFileEx (h, 0, 1, 0, &where) && GetLastError () != ERROR_NOT_LOCKED)
++    return -gerbil_errno (GetLastError ());
++  if (op & LOCK_UN)
++    return 0;
++  return ___TRAP_WIN32 (LockFileEx (h,
++                                    ((op & LOCK_EX) ? LOCKFILE_EXCLUSIVE_LOCK : 0) |
++                                    ((op & LOCK_NB) ? LOCKFILE_FAIL_IMMEDIATELY : 0),
++                                    0, 1, 0, &where));
++}
++END-C
++)
++
++   (def-C (__flock-syscall (fd :- :fixnum) (op :- :fixnum))
++     => :fixnum
++     "gerbil_flock(___arg1, ___arg2)")
++
++   (def-C-syscall (__ftruncate-zero (fd :- :fixnum))
++     "_chsize(___arg1, 0)")
++
++   (def-C-const*
++     LOCK_SH
++     LOCK_EX
++     LOCK_UN
++     LOCK_NB))
+   (,(compilation-target? C)
+    (import :std/ffi)
+    (C-ffi-macrology)
+diff --git a/src/std/os/hostname.md b/src/std/os/hostname.md
+index 5e46a9a1e..63cf95f66 100644
+--- a/src/std/os/hostname.md
++++ b/src/std/os/hostname.md
+@@ -30,7 +30,7 @@ happen to have the same process ID.
+   => :string)
+ ```
+ 
+-Join the cached hostname, `+` and the decimal system host ID. Later calls reuse the result.
++Join the cached hostname, `+` and the decimal system host ID. Later calls reuse the result. Windows has no numeric host ID, so there it is a hash of the GUID of the installation.
+ 
+ #### hostname
+ 
+diff --git a/src/std/os/hostname.ss b/src/std/os/hostname.ss
+index b4dd8946e..ab4622d02 100644
+--- a/src/std/os/hostname.ss
++++ b/src/std/os/hostname.ss
+@@ -2,6 +2,9 @@
+ ;;; © vyzo
+ ;;; actor server hostnames
+ (import :std/ffi)
++(cond-expand
++  (windows (import ./error ./device))
++  (else))
+ (export hostname hostid)
+ 
+ (def +hostname+ #f)
+@@ -26,7 +29,36 @@
+       hid)))
+ 
+ (C-ffi-macrology)
+-(C-include "<unistd.h>")
++(cond-expand
++  (windows
++   (C-windows-errors)
++   (C-windows-devices)
++   (C-include-file "winsock.h")
++   (C-declare #<<END-C
++static int gerbil_gethostname (char *buf, int size)
++{
++  return gerbil_winsock_start () == 0 ? gethostname (buf, size) : -1;
++}
++#define gethostname(buf, size) gerbil_gethostname (buf, size)
++
++/* There is no gethostid. Each installation of Windows has a GUID; this is a hash of it, FNV-1a. */
++static long gethostid ()
++{
++  char guid[64];
++  DWORD size = sizeof (guid);
++  unsigned long hash = 2166136261u;
++  char *p;
++  if (RegGetValueA (HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", "MachineGuid",
++                    RRF_RT_REG_SZ, NULL, guid, &size) != ERROR_SUCCESS)
++    return 0;
++  for (p = guid; *p; p++)
++    hash = (hash ^ (unsigned char)*p) * 16777619u;
++  return (long)hash;
++}
++END-C
++))
++  (else
++   (C-include "<unistd.h>")))
+ (C-declare #<<END-C
+ __thread char hostname_buf[1024];
+ static char* ffi_gethostname() {
+diff --git a/src/std/os/pipe.md b/src/std/os/pipe.md
+index 7959c697e..e950354e2 100644
+--- a/src/std/os/pipe.md
++++ b/src/std/os/pipe.md
+@@ -12,6 +12,8 @@ open.
+ (import :std/os/pipe)
+ ```
+ 
++On Windows a pipe has room for 64 KB. The native descriptors are those of the C library.
++
+ ## Exports
+ 
+ | Binding | Purpose |
+diff --git a/src/std/os/pipe.ss b/src/std/os/pipe.ss
+index 5139fd116..3db6ff971 100644
+--- a/src/std/os/pipe.ss
++++ b/src/std/os/pipe.ss
+@@ -16,7 +16,7 @@
+     (raise-bad-argument pipe "direction: in, out, inout, or none" direction))
+   (let* ((fds (make-pipe_fds))
+          (_ (cond-expand
+-              (linux
++              ((or linux windows)
+                (do-syscall (__pipe-syscall fds (if closeonexec O_CLOEXEC 0))))
+               (else
+                (do-syscall (__pipe-syscall fds)))))
+@@ -37,7 +37,8 @@
+        (raise e))
+      (lambda ()
+        (cond-expand
+-         ((not linux)
++         ((or linux windows))
++         (else
+           ;; TODO: Use creation-time CLOEXEC where available; this fallback
+           ;; can leak descriptors across concurrent fork/exec on SMP runtimes.
+           (when closeonexec
+@@ -69,6 +70,10 @@
+ (C-include "<errno.h>"
+            "<fcntl.h>"
+            "<unistd.h>")
++(cond-expand
++  (windows
++   (C-include "<io.h>"))
++  (else))
+ (C-declare "struct pipe_fds { int fd[2]; };")
+ 
+ (def-C-struct pipe_fds)
+@@ -82,6 +87,10 @@
+    ;; Set CLOEXEC on both ends atomically with descriptor creation.
+    (def-C-syscall (__pipe-syscall (fds :- pipe_fds) (flags :- :fixnum))
+      "pipe2(___arg1->fd, ___arg2)"))
++  (windows
++   ;; larger than the reads of the other end, see Gambit's raw devices
++   (def-C-syscall (__pipe-syscall (fds :- pipe_fds) (flags :- :fixnum))
++     "_pipe(___arg1->fd, 65536, _O_BINARY | ___arg2)"))
+   (else
+    (def-C-syscall (__pipe-syscall (fds :- pipe_fds))
+      "pipe(___arg1->fd)")))
 diff --git a/src/std/os/process-signal-test.ss b/src/std/os/process-signal-test.ss
 new file mode 100644
 index 000000000..4dd0235ff
@@ -1053,6 +3410,720 @@ index 6d3ac740d..5830e85eb 100644
          (set! self.stopper
            (spawn-thread
             (lambda ()
+diff --git a/src/std/os/shared-memory.md b/src/std/os/shared-memory.md
+index 44a312e8e..7adba6a79 100644
+--- a/src/std/os/shared-memory.md
++++ b/src/std/os/shared-memory.md
+@@ -8,9 +8,10 @@ a file locks it, while it is sized and set up.
+ (import :std/os/shared-memory)
+ ```
+ 
+-The module needs a POSIX system with `mmap` (Linux, the BSDs, macOS) and a C
+-compiler with the GCC atomic builtins (GCC, Clang). It is not available in
+-JavaScript.
++The module needs a POSIX system with `mmap` (Linux, the BSDs, macOS) or Windows,
++and a C compiler with the GCC atomic builtins (GCC, Clang). It is not available in
++JavaScript. On Windows a file that is mapped can't be made smaller, and it can't
++be deleted until every process has unmapped it.
+ 
+ ## Overview
+ 
+diff --git a/src/std/os/shared-memory.ss b/src/std/os/shared-memory.ss
+index d9000a7b7..22f23631a 100644
+--- a/src/std/os/shared-memory.ss
++++ b/src/std/os/shared-memory.ss
+@@ -19,20 +19,72 @@
+         shared-memory-add!)
+ 
+ (C-ffi-macrology)
+-(C-include "<sys/types.h>" "<sys/stat.h>" "<sys/mman.h>" "<sys/file.h>" "<fcntl.h>" "<unistd.h>" "<errno.h>" "<stdint.h>")
++(cond-expand
++  (windows
++   (C-windows-errors)
++   (C-include "<stdint.h>"))
++  (else
++   (C-include "<sys/types.h>" "<sys/stat.h>" "<sys/mman.h>" "<sys/file.h>" "<fcntl.h>" "<unistd.h>" "<errno.h>" "<stdint.h>")))
+ (C-declare #<<END-C
+ /* the mappings, by handle: Scheme holds a small number, never a pointer */
+ #define GERBIL_SHM_MAX 256
+ static int64_t *gerbil_shm_base[GERBIL_SHM_MAX];
+ static size_t gerbil_shm_cells[GERBIL_SHM_MAX];
+ /* while an open holds the file's lock: its descriptor, and whether the file was new (it had no cells) */
++#ifdef _WIN32
++static HANDLE gerbil_shm_file[GERBIL_SHM_MAX];
++/* the byte that is locked, far after the end: other programs can't read or write a locked one */
++#define GERBIL_SHM_LOCK { .OffsetHigh = 0x7fffffff }
++#else
+ static int gerbil_shm_fd[GERBIL_SHM_MAX];
++#endif
+ static char gerbil_shm_new[GERBIL_SHM_MAX];
+ 
+ /* the handle (>= 0), or -errno. cells > 0 creates the file when missing; when it has fewer cells, grow > 0
+    grows it to that many (new cells are 0), and grow = 0 maps it as it is. A file is never shrunk. cells = 0
+    maps the file as it is. The file is locked (flock, exclusive) from before its size is read until
+    gerbil_shm_unlock, so that two processes never size it at once: the larger request is the one that stays. */
++#ifdef _WIN32
++static int gerbil_shm_open (const char *path, int64_t cells, int grow)
++{
++  int h, err;
++  WCHAR wide[32768];
++  HANDLE file, mapping;
++  LARGE_INTEGER old, size;
++  OVERLAPPED lock = GERBIL_SHM_LOCK;
++  void *base;
++  for (h = 0; h < GERBIL_SHM_MAX && gerbil_shm_base[h]; h++);
++  if (h == GERBIL_SHM_MAX) return -EMFILE;
++  if (!MultiByteToWideChar (CP_UTF8, 0, path, -1, wide, 32768)) return -ENAMETOOLONG;
++  file = CreateFileW (wide, GENERIC_READ | GENERIC_WRITE,
++                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                      cells > 0 ? OPEN_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
++  if (file == INVALID_HANDLE_VALUE) return -gerbil_errno (GetLastError ());
++  if (!LockFileEx (file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &lock)) goto fail;
++  if (!GetFileSizeEx (file, &old)) goto fail;
++  if (cells == 0 || (old.QuadPart > 0 && !grow))
++    size = old;
++  else
++    size.QuadPart = cells * 8;
++  if (size.QuadPart == 0 || size.QuadPart % 8 != 0) { SetLastError (ERROR_INVALID_PARAMETER); goto fail; }
++  /* this makes a smaller file larger, with zeros */
++  mapping = CreateFileMappingW (file, NULL, PAGE_READWRITE, size.HighPart, size.LowPart, NULL);
++  if (!mapping) goto fail;
++  base = MapViewOfFile (mapping, FILE_MAP_ALL_ACCESS, 0, 0, size.QuadPart);
++  err = GetLastError ();
++  CloseHandle (mapping);                 /* the view keeps it */
++  if (!base) { SetLastError (err); goto fail; }
++  gerbil_shm_base[h] = (int64_t *)base;
++  gerbil_shm_cells[h] = size.QuadPart / 8;
++  gerbil_shm_file[h] = file;
++  gerbil_shm_new[h] = (old.QuadPart == 0);
++  return h;
++ fail:
++  err = gerbil_errno (GetLastError ());
++  CloseHandle (file);                    /* and its lock with it */
++  return -err;
++}
++#else
+ static int gerbil_shm_open (const char *path, int64_t cells, int grow)
+ {
+   int h, fd, err;
+@@ -64,9 +116,21 @@ static int gerbil_shm_open (const char *path, int64_t cells, int grow)
+   close (fd);                            /* and its lock with it */
+   return -err;
+ }
++#endif
+ 
+ /* release the file's lock, which the open took. Explicitly: the mapping keeps the open file, and the
+    lock with it, after the descriptor is closed */
++#ifdef _WIN32
++static void gerbil_shm_unlock (int h)
++{
++  if (h >= 0 && h < GERBIL_SHM_MAX && gerbil_shm_file[h]) {
++    OVERLAPPED lock = GERBIL_SHM_LOCK;
++    UnlockFileEx (gerbil_shm_file[h], 0, 1, 0, &lock);
++    CloseHandle (gerbil_shm_file[h]);
++    gerbil_shm_file[h] = NULL;
++  }
++}
++#else
+ static void gerbil_shm_unlock (int h)
+ {
+   if (h >= 0 && h < GERBIL_SHM_MAX && gerbil_shm_fd[h]) {
+@@ -75,6 +139,7 @@ static void gerbil_shm_unlock (int h)
+     gerbil_shm_fd[h] = 0;
+   }
+ }
++#endif
+ 
+ static int gerbil_shm_new_p (int h)
+ { return h >= 0 && h < GERBIL_SHM_MAX && gerbil_shm_new[h]; }
+@@ -94,10 +159,14 @@ static int gerbil_shm_close (int h)
+   int r;
+   if (h < 0 || h >= GERBIL_SHM_MAX || !gerbil_shm_base[h]) return 0;
+   gerbil_shm_unlock (h);
+-  r = munmap (gerbil_shm_base[h], gerbil_shm_cells[h] * 8);
++#ifdef _WIN32
++  r = ___TRAP_WIN32 (UnmapViewOfFile (gerbil_shm_base[h]));
++#else
++  r = munmap (gerbil_shm_base[h], gerbil_shm_cells[h] * 8) < 0 ? -errno : 0;
++#endif
+   gerbil_shm_base[h] = 0;
+   gerbil_shm_cells[h] = 0;
+-  return r < 0 ? -errno : 0;
++  return r;
+ }
+ 
+ static int64_t gerbil_shm_ref (int h, int64_t i)
+diff --git a/src/std/os/sockaddr.ss b/src/std/os/sockaddr.ss
+index 9203d2389..404ec54bc 100644
+--- a/src/std/os/sockaddr.ss
++++ b/src/std/os/sockaddr.ss
+@@ -17,14 +17,21 @@
+   (,(compilation-target? C)
+ (import :std/ffi)
+ (C-ffi-macrology)
+-(C-include "<sys/types.h>"
+-           "<sys/socket.h>"
+-           "<string.h>"
+-           "<netinet/in.h>"
+-           "<netinet/ip.h>"
+-           "<netinet/tcp.h>"
+-           "<arpa/inet.h>"
+-           "<sys/un.h>")
++(cond-expand
++  (windows
++   (C-include "<winsock2.h>"
++              "<ws2tcpip.h>"
++              "<afunix.h>"
++              "<string.h>"))
++  (else
++   (C-include "<sys/types.h>"
++              "<sys/socket.h>"
++              "<string.h>"
++              "<netinet/in.h>"
++              "<netinet/ip.h>"
++              "<netinet/tcp.h>"
++              "<arpa/inet.h>"
++              "<sys/un.h>")))
+ 
+ (def-C-struct sockaddr_in)
+ (def-C-struct sockaddr_in6)
+@@ -99,7 +106,7 @@
+   => :void
+   "memcpy(&___arg1->sin6_addr, ___arg2, 16)")
+ 
+-;; the size of sun_path: 108 on Linux, 104 on macOS and the BSDs
++;; the size of sun_path: 108 on Linux and Windows, 104 on macOS and the BSDs
+ (def-C (sockaddr_un-path-size)
+   => :fixnum
+   "sizeof(((struct sockaddr_un *)0)->sun_path)")
+diff --git a/src/std/os/socket.md b/src/std/os/socket.md
+index 944a34dcd..3ca4bee54 100644
+--- a/src/std/os/socket.md
++++ b/src/std/os/socket.md
+@@ -27,6 +27,12 @@ within the buffer. A nonnegative count may be shorter than requested.
+ A pending operation can return `-EAGAIN` or `-EWOULDBLOCK`. Wait for
+ readiness before retrying. Other failures raise [OS errors](error.md).
+ 
++On Windows the descriptor is one of the C library that owns a socket of Winsock.
++Its errors become the same `errno` values as on other systems. Connecting to
++`0.0.0.0` or `::` connects to the machine itself, as on Linux. Local sockets
++(`AF_UNIX`) are only for streams there. An IPv6 socket is for IPv4 too, unless
++`IPV6_V6ONLY` is set.
++
+ ## Exports
+ 
+ | Binding | Purpose |
+diff --git a/src/std/os/socket.ss b/src/std/os/socket.ss
+index dbe27990c..f94355f49 100644
+--- a/src/std/os/socket.ss
++++ b/src/std/os/socket.ss
+@@ -38,11 +38,13 @@
+          (fd  (do-syscall (__socket domain type proto)))
+          (_
+           (cond-expand
+-            ((not linux)
++            ((or linux (and ,(compilation-target? C) windows))
++             ;; already so, see winsock.h for windows
++             (void))
++            (else
+              (with-error (__close-fd fd)
+                (fcntl-setfl! fd O_NONBLOCK)
+-               (fcntl-setfd! fd FD_CLOEXEC)))
+-            (else (void))))
++               (fcntl-setfd! fd FD_CLOEXEC)))))
+          (raw
+           (with-error (__close-fd fd)
+             (__open-raw-device 'socket fd direction))))
+@@ -95,6 +97,9 @@
+               (linux
+                (do-syscall (__accept4 sock.fd sa (fxior O_NONBLOCK O_CLOEXEC))
+                            EAGAIN EWOULDBLOCK))
++              ((and ,(compilation-target? C) windows)
++               (do-syscall (__accept sock.fd sa)
++                           EAGAIN EWOULDBLOCK))
+               (else
+                (let (fd (do-syscall (__accept sock.fd sa)
+                                     EAGAIN EWOULDBLOCK))
+@@ -191,22 +196,31 @@
+   (,(compilation-target? C)
+ (import :std/ffi)
+ (C-ffi-macrology)
+-(C-include "<sys/types.h>"
+-           "<sys/socket.h>"
+-           "<netinet/in.h>"
+-           "<netinet/ip.h>"
+-           "<netinet/tcp.h>"
+-           "<arpa/inet.h>"
+-           "<sys/un.h>"
+-           "<errno.h>")
++(cond-expand
++  (windows
++   (C-windows-errors)
++   (C-windows-devices)
++   (C-include-file "winsock.h"))
++  (else
++   (C-include "<sys/types.h>"
++              "<sys/socket.h>"
++              "<netinet/in.h>"
++              "<netinet/ip.h>"
++              "<netinet/tcp.h>"
++              "<arpa/inet.h>"
++              "<sys/un.h>"
++              "<errno.h>")))
+ 
+ ;; def-C-union sizes sockaddr for its largest member (sockaddr_un).
+ ;; On Darwin, XNU takes the length from the syscall argument and checks
+ ;; IPv4/IPv6 lengths against the exact family struct size, so pass sa_len
+ ;; (set by sockaddr-family-set!) instead of the enclosing union size.
++;; Winsock checks the length too, for local sockets.
+ (C-declare #<<END-C
+ #ifdef __APPLE__
+ #define GERBIL_SOCKADDR_LEN(sa, obj) ((socklen_t)(sa)->sa_len)
++#elif defined(_WIN32)
++#define GERBIL_SOCKADDR_LEN(sa, obj) gerbil_sockaddr_len(sa)
+ #else
+ #define GERBIL_SOCKADDR_LEN(sa, obj) ((socklen_t)___U8VECTORSIZE(obj))
+ #endif
+diff --git a/src/std/os/sockopt.md b/src/std/os/sockopt.md
+index af47b65f7..ab482a7c5 100644
+--- a/src/std/os/sockopt.md
++++ b/src/std/os/sockopt.md
+@@ -111,6 +111,12 @@ Pass the `SockOpt` value to the device operations below.
+ `SOL_SOCKET.SO_TIMESTAMP`, `SOL_SOCKET.SO_TYPE`,
+ `SOL_SOCKET.SO_USELOOPBACK`.
+ 
++On Windows there is also `SOL_SOCKET.SO_EXCLUSIVEADDRUSE`, which keeps other
++programs from the port. `SO_REUSEADDR` isn't what it is elsewhere: it lets any
++program take a port that is in use. A port that was just closed is free without
++it. An option that Windows doesn't have raises an [OS error](error.md) for
++`ENOPROTOOPT`.
++
+ #### Socket constants
+ 
+ `FIONREAD`, `IP_ADD_MEMBERSHIP`, `IP_ADD_SOURCE_MEMBERSHIP`,
+diff --git a/src/std/os/sockopt.ss b/src/std/os/sockopt.ss
+index 4ec5c4c57..e412b138d 100644
+--- a/src/std/os/sockopt.ss
++++ b/src/std/os/sockopt.ss
+@@ -61,15 +61,21 @@
+ (import :std/ffi
+         ./time)
+ (C-ffi-macrology)
+-(C-include "<sys/types.h>"
+-           "<sys/socket.h>"
+-           "<string.h>"
+-           "<netinet/in.h>"
+-           "<netinet/ip.h>"
+-           "<netinet/tcp.h>"
+-           "<arpa/inet.h>"
+-           "<sys/un.h>"
+-           "<errno.h>")
++(cond-expand
++  (windows
++   (C-windows-errors)
++   (C-windows-devices)
++   (C-include-file "winsock.h"))
++  (else
++   (C-include "<sys/types.h>"
++              "<sys/socket.h>"
++              "<string.h>"
++              "<netinet/in.h>"
++              "<netinet/ip.h>"
++              "<netinet/tcp.h>"
++              "<arpa/inet.h>"
++              "<sys/un.h>"
++              "<errno.h>")))
+ 
+ (def-C-syscall (__getsockopt (fd    : :fixnum)
+                              (level : :fixnum)
+@@ -393,7 +399,14 @@
+ (defsockopt IPPROTO_TCP TCP_KEEPINTVL            int    #t #t)
+ (defsockopt IPPROTO_TCP TCP_MAXSEG               int    #t #t)
+ (defsockopt IPPROTO_TCP TCP_NODELAY              int    #t #t)
+-(defsockopt IPPROTO_TCP TCP_SYNCNT               int    #t #t))
++(defsockopt IPPROTO_TCP TCP_SYNCNT               int    #t #t)
++
++;; no other socket can take the port; SO_REUSEADDR lets any socket do that on Windows
++(cond-expand
++  (windows
++   (def-C-const SO_EXCLUSIVEADDRUSE)
++   (defsockopt SOL_SOCKET SO_EXCLUSIVEADDRUSE    int    #t #t))
++  (else)))
+ 
+   (,(compilation-target? js)
+    (def (__getsockopt fd level name value)
+diff --git a/src/std/os/winsock.h b/src/std/os/winsock.h
+new file mode 100644
+index 000000000..373259b51
+--- /dev/null
++++ b/src/std/os/winsock.h
+@@ -0,0 +1,353 @@
++/* The calls of POSIX sockets, on Windows. A module includes this after (C-windows-errors) and
++   (C-windows-devices).
++
++   A socket is a file descriptor of the C library here, as for the raw devices of Gambit. The calls
++   get the SOCKET from it, and they set errno. A new socket never blocks. */
++#ifndef GERBIL_WINSOCK_H
++#define GERBIL_WINSOCK_H
++
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#include <mswsock.h>
++#include <mstcpip.h>
++#include <afunix.h>
++#include <string.h>
++
++/* def-C-const looks for macros, and these are in an enum or have another name */
++#ifndef IPPROTO_IP
++#define IPPROTO_IP IPPROTO_IP
++#endif
++#ifndef IPPROTO_IPV6
++#define IPPROTO_IPV6 IPPROTO_IPV6
++#endif
++#ifndef IPPROTO_TCP
++#define IPPROTO_TCP IPPROTO_TCP
++#endif
++#ifndef IPPROTO_UDP
++#define IPPROTO_UDP IPPROTO_UDP
++#endif
++#ifndef AF_LOCAL
++#define AF_LOCAL AF_UNIX
++#endif
++#ifndef SHUT_RD
++#define SHUT_RD SD_RECEIVE
++#define SHUT_WR SD_SEND
++#define SHUT_RDWR SD_BOTH
++#endif
++#ifndef TCP_KEEPIDLE
++#define TCP_KEEPIDLE 3
++#endif
++#ifndef TCP_KEEPCNT
++#define TCP_KEEPCNT 16
++#endif
++#ifndef TCP_KEEPINTVL
++#define TCP_KEEPINTVL 17
++#endif
++#ifndef SIO_UDP_CONNRESET
++#define SIO_UDP_CONNRESET _WSAIOW (IOC_VENDOR, 12)
++#endif
++
++/* => r, with errno set if it is an error */
++static ___GERBIL_UNUSED int gerbil_wsa_result (int r)
++{
++  if (r == SOCKET_ERROR)
++    errno = gerbil_errno (WSAGetLastError ());
++  return r;
++}
++
++static ___GERBIL_UNUSED int gerbil_winsock_start (void)
++{
++  static int started = 0;
++  if (!started)
++    {
++      WSADATA data;
++      int err = WSAStartup (MAKEWORD (2, 2), &data);
++      if (err != 0)
++        {
++          errno = gerbil_errno (err);
++          return -1;
++        }
++      started = 1;
++    }
++  return 0;
++}
++
++/* => a file descriptor for a new socket, which doesn't block and isn't inherited */
++static ___GERBIL_UNUSED int gerbil_new_socket (SOCKET s)
++{
++  int fd = gerbil_socket_fd (s);
++  if (fd < 0)
++    {
++      errno = -fd;
++      return -1;
++    }
++  else
++    {
++      u_long nonblocking = 1;
++      ioctlsocket (s, FIONBIO, &nonblocking);
++      SetHandleInformation ((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
++      return fd;
++    }
++}
++
++static ___GERBIL_UNUSED int gerbil_socket (int domain, int type, int proto)
++{
++  SOCKET s;
++  if (gerbil_winsock_start () != 0)
++    return -1;
++  s = WSASocketW (domain, type, proto, NULL, 0,
++                  WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
++  if (s != INVALID_SOCKET && domain == AF_INET6)
++    {
++      /* as on other systems, [::] is for IPv4 too */
++      DWORD only = 0;
++      setsockopt (s, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&only, sizeof (only));
++    }
++  if (s != INVALID_SOCKET && type == SOCK_DGRAM)
++    {
++      /* otherwise a datagram that nobody gets makes the next recvfrom fail */
++      BOOL report = FALSE;
++      DWORD n;
++      WSAIoctl (s, SIO_UDP_CONNRESET, &report, sizeof (report), NULL, 0, &n, NULL, NULL);
++    }
++  return gerbil_new_socket (s);
++}
++
++static ___GERBIL_UNUSED int gerbil_sockaddr_len (struct sockaddr *sa)
++{
++  switch (sa->sa_family)
++    {
++    case AF_INET:  return sizeof (struct sockaddr_in);
++    case AF_INET6: return sizeof (struct sockaddr_in6);
++    default:       return sizeof (struct sockaddr_un);
++    }
++}
++
++static ___GERBIL_UNUSED int gerbil_accept (int fd, struct sockaddr *sa, socklen_t *len)
++{
++  return gerbil_new_socket (accept (gerbil_fd_socket (fd), sa, len));
++}
++
++static ___GERBIL_UNUSED int gerbil_is_loopback (struct sockaddr *sa)
++{
++  if (sa->sa_family == AF_INET)
++    return (ntohl (((struct sockaddr_in *)sa)->sin_addr.s_addr) >> 24) == 127;
++  if (sa->sa_family == AF_INET6)
++    return IN6_IS_ADDR_LOOPBACK (&((struct sockaddr_in6 *)sa)->sin6_addr);
++  return 0;
++}
++
++static ___GERBIL_UNUSED int gerbil_is_any (struct sockaddr *sa)
++{
++  if (sa->sa_family == AF_INET)
++    return ((struct sockaddr_in *)sa)->sin_addr.s_addr == htonl (INADDR_ANY);
++  if (sa->sa_family == AF_INET6)
++    return IN6_IS_ADDR_UNSPECIFIED (&((struct sockaddr_in6 *)sa)->sin6_addr);
++  return 0;
++}
++
++static ___GERBIL_UNUSED int gerbil_path_exists (const char *path, int size)
++{
++  WCHAR wide[sizeof (((struct sockaddr_un *)0)->sun_path) + 1];
++  int n = MultiByteToWideChar (CP_UTF8, 0, path, strnlen (path, size), wide,
++                               sizeof (wide) / sizeof (WCHAR) - 1);
++  wide[n] = 0;
++  return GetFileAttributesW (wide) != INVALID_FILE_ATTRIBUTES;
++}
++
++static ___GERBIL_UNUSED int gerbil_connect (int fd, struct sockaddr *sa, int len)
++{
++  SOCKET s = gerbil_fd_socket (fd);
++  struct sockaddr_storage local;
++  if (gerbil_is_any (sa) && len <= (int)sizeof (local))
++    {
++      /* connecting to 0.0.0.0 or :: is connecting to this machine on Unix, and an error here */
++      memcpy (&local, sa, len);
++      if (sa->sa_family == AF_INET)
++        ((struct sockaddr_in *)&local)->sin_addr.s_addr = htonl (INADDR_LOOPBACK);
++      else
++        ((struct sockaddr_in6 *)&local)->sin6_addr = in6addr_loopback;
++      sa = (struct sockaddr *)&local;
++    }
++  if (gerbil_is_loopback (sa))
++    {
++      /* Windows tries a refused connection again for 2 seconds. This fails for UDP. */
++      TCP_INITIAL_RTO_PARAMETERS rto;
++      DWORD n;
++      memset (&rto, 0, sizeof (rto));
++      rto.Rtt = (USHORT)-2;                  /* TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS */
++      rto.MaxSynRetransmissions = (UCHAR)-2;
++      WSAIoctl (s, SIO_TCP_INITIAL_RTO, &rto, sizeof (rto), NULL, 0, &n, NULL, NULL);
++    }
++  if (connect (s, sa, len) == 0)
++    return 0;
++  if (WSAGetLastError () == WSAEWOULDBLOCK)
++    {
++      errno = EINPROGRESS;
++      return -1;
++    }
++  gerbil_wsa_result (SOCKET_ERROR);
++  if (sa->sa_family == AF_UNIX &&
++      !gerbil_path_exists (((struct sockaddr_un *)sa)->sun_path,
++                           sizeof (((struct sockaddr_un *)sa)->sun_path)))
++    errno = ENOENT; /* Winsock says that it is refused, or that the network is down */
++  return -1;
++}
++
++/* => 0 if it fails */
++static ___GERBIL_UNUSED int gerbil_socket_info (SOCKET s, WSAPROTOCOL_INFOW *info)
++{
++  int len = sizeof (*info);
++  return getsockopt (s, SOL_SOCKET, SO_PROTOCOL_INFOW, (char *)info, &len) == 0;
++}
++
++/* Winsock reports a datagram that is larger than the buffer as an error, after filling it. */
++static ___GERBIL_UNUSED int gerbil_recv_result (int r, int count)
++{
++  /* the other end is gone: ECONNRESET on Unix */
++  if (r == SOCKET_ERROR && WSAGetLastError () == WSAECONNABORTED)
++    WSASetLastError (WSAECONNRESET);
++  if (r == SOCKET_ERROR && WSAGetLastError () == WSAEMSGSIZE)
++    return count;
++  return gerbil_wsa_result (r);
++}
++
++/* MSG_WAITALL is an error for a non-blocking socket; on other systems it does nothing there. */
++#define GERBIL_RECV_FLAGS(flags) ((flags) & ~MSG_WAITALL)
++
++/* sending to an end that is gone: EPIPE on Unix, WSAECONNABORTED here */
++static ___GERBIL_UNUSED int gerbil_send_result (int r)
++{
++  if (r == SOCKET_ERROR && WSAGetLastError () == WSAECONNABORTED)
++    WSASetLastError (WSAESHUTDOWN);
++  return gerbil_wsa_result (r);
++}
++
++static ___GERBIL_UNUSED int gerbil_recv (int fd, void *buf, int count, int flags)
++{
++  return gerbil_recv_result (recv (gerbil_fd_socket (fd), (char *)buf, count,
++                                   GERBIL_RECV_FLAGS (flags)),
++                             count);
++}
++
++static ___GERBIL_UNUSED int gerbil_recvfrom (int fd, void *buf, int count, int flags,
++                                          struct sockaddr *sa, socklen_t *len)
++{
++  return gerbil_recv_result (recvfrom (gerbil_fd_socket (fd), (char *)buf, count,
++                                       GERBIL_RECV_FLAGS (flags), sa, len),
++                             count);
++}
++
++static ___GERBIL_UNUSED int gerbil_getpeername (int fd, struct sockaddr *sa, socklen_t *len)
++{
++  SOCKET s = gerbil_fd_socket (fd);
++  WSAPROTOCOL_INFOW info;
++  int r = gerbil_wsa_result (getpeername (s, sa, len));
++  if (r == 0 && gerbil_socket_info (s, &info) && info.iSocketType == SOCK_STREAM)
++    {
++      /* it also succeeds while the connection is being made */
++      DWORD secs;
++      int n = sizeof (secs);
++      if (getsockopt (s, SOL_SOCKET, SO_CONNECT_TIME, (char *)&secs, &n) == 0 && secs == 0xffffffff)
++        {
++          errno = ENOTCONN;
++          return -1;
++        }
++    }
++  return r;
++}
++
++static ___GERBIL_UNUSED int gerbil_getsockname (int fd, struct sockaddr *sa, socklen_t *len)
++{
++  SOCKET s = gerbil_fd_socket (fd);
++  if (getsockname (s, sa, len) == 0)
++    return 0;
++  if (WSAGetLastError () == WSAEINVAL)
++    {
++      /* not bound yet: the null address, as on other systems */
++      WSAPROTOCOL_INFOW info;
++      if (gerbil_socket_info (s, &info))
++        {
++          memset (sa, 0, *len);
++          sa->sa_family = (ADDRESS_FAMILY)info.iAddressFamily;
++          return 0;
++        }
++    }
++  return gerbil_wsa_result (SOCKET_ERROR);
++}
++
++/* The options that Windows doesn't have are 0. */
++static ___GERBIL_UNUSED int gerbil_getsockopt (int fd, int level, int name, void *value, socklen_t *len)
++{
++  SOCKET s = gerbil_fd_socket (fd);
++  if (name == 0)
++    {
++      errno = ENOPROTOOPT;
++      return -1;
++    }
++  if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
++    {
++      DWORD ms = 0;
++      int n = sizeof (ms);
++      if (getsockopt (s, level, name, (char *)&ms, &n) != 0)
++        return gerbil_wsa_result (SOCKET_ERROR);
++      ((struct timeval *)value)->tv_sec = ms / 1000;
++      ((struct timeval *)value)->tv_usec = (ms % 1000) * 1000;
++      return 0;
++    }
++  memset (value, 0, *len); /* some options are only one byte */
++  if (getsockopt (s, level, name, (char *)value, len) != 0)
++    return gerbil_wsa_result (SOCKET_ERROR);
++  if (level == SOL_SOCKET && name == SO_ERROR && *(int *)value != 0)
++    *(int *)value = gerbil_errno (*(int *)value);
++  return 0;
++}
++
++static ___GERBIL_UNUSED int gerbil_setsockopt (int fd, int level, int name, void *value, socklen_t len)
++{
++  SOCKET s = gerbil_fd_socket (fd);
++  if (name == 0)
++    {
++      errno = ENOPROTOOPT;
++      return -1;
++    }
++  if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
++    {
++      struct timeval *tv = (struct timeval *)value;
++      DWORD ms = tv->tv_sec * 1000 + (tv->tv_usec + 999) / 1000;
++      return gerbil_wsa_result (setsockopt (s, level, name, (char *)&ms, sizeof (ms)));
++    }
++  if (level == SOL_SOCKET && (name == SO_REUSEADDR || name == SO_EXCLUSIVEADDRUSE))
++    {
++      /* As on other systems, this does nothing for a local socket. Winsock accepts SO_REUSEADDR
++         there, but then bind fails. */
++      WSAPROTOCOL_INFOW info;
++      if (gerbil_socket_info (s, &info) && info.iAddressFamily == AF_UNIX)
++        return 0;
++    }
++  if (level == IPPROTO_IP && name == IP_MULTICAST_IF && len == sizeof (struct ip_mreq))
++    return gerbil_wsa_result (setsockopt (s, level, name,
++                                          (char *)&((struct ip_mreq *)value)->imr_interface,
++                                          sizeof (struct in_addr)));
++  return gerbil_wsa_result (setsockopt (s, level, name, (char *)value, len));
++}
++
++/* From here on, the names of POSIX are the functions above. */
++#define socket(domain, type, proto) gerbil_socket (domain, type, proto)
++#define shutdown(fd, how) gerbil_wsa_result (shutdown (gerbil_fd_socket (fd), how))
++#define bind(fd, sa, len) gerbil_wsa_result (bind (gerbil_fd_socket (fd), sa, len))
++#define listen(fd, backlog) gerbil_wsa_result (listen (gerbil_fd_socket (fd), backlog))
++#define accept(fd, sa, len) gerbil_accept (fd, sa, len)
++#define connect(fd, sa, len) gerbil_connect (fd, sa, len)
++#define send(fd, buf, count, flags) \
++  gerbil_send_result (send (gerbil_fd_socket (fd), (char *)(buf), count, flags))
++#define sendto(fd, buf, count, flags, sa, len) \
++  gerbil_wsa_result (sendto (gerbil_fd_socket (fd), (char *)(buf), count, flags, sa, len))
++#define recv(fd, buf, count, flags) gerbil_recv (fd, buf, count, flags)
++#define recvfrom(fd, buf, count, flags, sa, len) gerbil_recvfrom (fd, buf, count, flags, sa, len)
++#define getpeername(fd, sa, len) gerbil_getpeername (fd, sa, len)
++#define getsockname(fd, sa, len) gerbil_getsockname (fd, sa, len)
++#define getsockopt(fd, level, name, value, len) gerbil_getsockopt (fd, level, name, value, len)
++#define setsockopt(fd, level, name, value, len) gerbil_setsockopt (fd, level, name, value, len)
++
++#endif
+diff --git a/src/std/text/markup/sink.ss b/src/std/text/markup/sink.ss
+index 958821fa8..f32db1bd0 100644
+--- a/src/std/text/markup/sink.ss
++++ b/src/std/text/markup/sink.ss
+@@ -49,7 +49,7 @@
+     (using (out (make-memory-output) :- memory-output-buffer)
+       (emit! out)
+       (using (writer (open-output-port-buffered-writer sink) :- BufferedWriter)
+-        (if (binary-port? sink)
++        (if (port-of-bytes? sink)
+           (writer.write out.buf 0 out.whi)
+           (through-temporary-buffer! writer
+                                      (lambda (_) (writer.write out.buf 0 out.whi))))))
 diff --git a/src/std/time/date.ss b/src/std/time/date.ss
 index fa07e7cad..71a071a6c 100644
 --- a/src/std/time/date.ss
@@ -1109,7 +4180,7 @@ index fa07e7cad..71a071a6c 100644
       (inexact->exact (floor (time->seconds (current-time)))))
  
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index d792886b1..ae532dfa9 100644
+index d792886b1..11dff3f5e 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
 @@ -1,6 +1,6 @@
@@ -1120,13 +4191,14 @@ index d792886b1..ae532dfa9 100644
    '("env"
      "gxrun"
      "gxensemble/options"
-@@ -26,3 +26,9 @@
+@@ -26,3 +26,10 @@
      "gxhttpd/config"
      "gxhttpd/server"
      "gxhttpd"))
 +
 +(def tool-modules
 +  (cond-expand
-+    ;; the others need the sockets, processes and raw files of :std
-+    (windows '("env" "gxrun" "gxdoc" "gxprof"))
++    ;; the others need the processes of :std
++    (windows '("env" "gxrun" "gxdoc" "gxprof"
++               "gxhttpd/opt" "gxhttpd/config" "gxhttpd/server" "gxhttpd"))
 +    (else all-tool-modules)))
