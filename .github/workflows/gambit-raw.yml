@@ -23,8 +23,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "as Gerbil, base", system: UCRT64, where: fork, opts: gerbil, tree: base }
-          - { name: "as Gerbil, changed", system: UCRT64, where: fork, opts: gerbil, tree: changed }
+          - { name: "as Gerbil, base, 0", system: UCRT64, where: fork, opts: gerbil, tree: base }
+          - { name: "as Gerbil, base, 1", system: UCRT64, where: fork, opts: gerbil, tree: base }
+          - { name: "as Gerbil, base, 2", system: UCRT64, where: fork, opts: gerbil, tree: base }
+          - { name: "as Gerbil, base, 3", system: UCRT64, where: fork, opts: gerbil, tree: base }
+          - { name: "as Gerbil, changed, 0", system: UCRT64, where: fork, opts: gerbil, tree: changed }
+          - { name: "as Gerbil, changed, 1", system: UCRT64, where: fork, opts: gerbil, tree: changed }
+          - { name: "as Gerbil, changed, 2", system: UCRT64, where: fork, opts: gerbil, tree: changed }
+          - { name: "as Gerbil, changed, 3", system: UCRT64, where: fork, opts: gerbil, tree: changed }
     defaults:
       run:
         shell: msys2 {0}
@@ -49,11 +55,11 @@ jobs:
           export LIBS=-l:libwinpthread.a CFLAGS="-foptimize-sibling-calls -D___PASS_HOT_PS_IN_HOST_PROC_PARAMS"
           echo BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 >> "$(cygpath -u "$GITHUB_ENV")"
           BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 ./run.sh ${{ matrix.where }} ${{ matrix.tree }} $GERBIL_OPTS
-      - timeout-minutes: 25
+      - timeout-minutes: 40
         run: |
           cd gambit/tests; ls unit-tests/06-thread | head -3
           bad=0
-          for i in $(seq 300); do
+          for i in $(seq 3000); do
             ../gsi/gsi.exe -:~~bin=../bin,~~lib=../lib,~~include=../include,debug-settings=-,io-settings=lu -f unit-tests/06-thread/thread_interrupt.scm > out.txt 2>&1 || { bad=$((bad+1)); head -1 out.txt; }
           done
-          echo "RESULT ${{ matrix.tree }}: $bad of 300 failed"
+          echo "RESULT ${{ matrix.tree }}: $bad of 3000 failed"
