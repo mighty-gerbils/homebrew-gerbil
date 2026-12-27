@@ -9,6 +9,5 @@
    (lambda () (thunk) (display what) (display ": ok") (newline))))
 (def r (Record (current-time-coarse) ERROR "test" "message" (wanull)))
 (try-it "stderr" (lambda () (using (s (stderr-log-sink) :- LogSink) (s.log r))))
-(try-it "bytes" (lambda () (write-u8vector #u8(65 66 10) ##console-port) (force-output ##console-port)))
 (try-it "console" (lambda () (using (s (console-log-sink) :- LogSink) (s.log r))))
 (try-it "console in a thread" (lambda () (thread-join! (spawn (lambda () (using (s (console-log-sink) :- LogSink) (s.log r)))))))
