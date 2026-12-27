@@ -1,7 +1,6 @@
 #!/bin/bash
 # The zip's folder in another place, without MSYS2 on the PATH: TLS to public sites.
 set -uxo pipefail
-export MSYS2_ARG_CONV_EXCL='*'
 ./package.sh > logs/package.log 2>&1 || { tail -30 logs/package.log; exit 1; }
 tail -4 logs/package.log
 d=/d/else; rm -rf $d; mkdir -p $d; mv dist/gerbil-*-windows-x86_64 $d/gerbil

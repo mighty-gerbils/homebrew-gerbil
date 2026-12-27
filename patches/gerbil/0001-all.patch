@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 22:06:21 -0700
+Date: Sat, 26 Dec 2026 22:22:17 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -34,11 +34,13 @@ Subject: [PATCH] The changes for Windows
  src/std/net/http/server/handlers/directory.ss |   2 +
  src/std/net/http/server/mux/dynamic.ss        |   5 +-
  src/std/net/ssl.md                            |   6 +
+ src/std/net/ssl/authority-test.ss             |  16 +-
  src/std/net/ssl/authority.md                  |   2 +
  src/std/net/ssl/authority.ss                  | 139 +++++++-
  src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
  src/std/net/ssl/libssl.ss                     |  36 +-
+ src/std/net/ssl/mutual-tls-test.ss            |   8 +-
  src/std/os/device.md                          |   3 +
  src/std/os/device.ss                          | 139 ++++++++
  src/std/os/error.md                           |   3 +
@@ -65,7 +67,7 @@ Subject: [PATCH] The changes for Windows
  src/std/os/winsock.h                          | 322 ++++++++++++++++++
  src/std/time/date.ss                          |  14 +-
  src/tools/build-spec.ss                       |   9 +-
- 61 files changed, 2218 insertions(+), 252 deletions(-)
+ 63 files changed, 2238 insertions(+), 256 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
@@ -1647,6 +1649,47 @@ index f53cdb7bb..34e66bc99 100644
  This context is appropriate for making http requests.
  
  #### insecure-client-ssl-context
+diff --git a/src/std/net/ssl/authority-test.ss b/src/std/net/ssl/authority-test.ss
+index 5bae492c1..81920630b 100644
+--- a/src/std/net/ssl/authority-test.ss
++++ b/src/std/net/ssl/authority-test.ss
+@@ -195,7 +195,16 @@
+     (test-case "the authority's files: the key its owner's alone, and neither ever replaced"
+       (call-with-authority
+        (lambda (dir root key)
+-         (check (bitwise-and (file-info-mode (file-info key)) #o777) => #o600)
++         (cond-expand
++           (windows
++            ;; full access for three: the user, the administrators and the system. Nothing is
++            ;; inherited, which icacls marks with (I)
++            (let (access (run-process ["icacls" key]))
++              (check (length (string-split access #\()) => 4)
++              (check (string-contains access "(I)") => #f)
++              (check (and (string-contains access "(F)") #t) => #t)))
++           (else
++            (check (bitwise-and (file-info-mode (file-info key)) #o777) => #o600)))
+          (let ((root-text (read-file-string root)) (key-text (read-file-string key)))
+            (check-exception (make-certificate-authority! root key) io-error?)
+            (check-exception (make-certificate-authority! (path-expand "new.crt" dir) key) io-error?)
+@@ -214,6 +223,9 @@
+        (lambda (dir root key)
+          ;; Use openssl ca for explicit validity dates on OpenSSL 3.0.
+          (def (file name) (path-expand name dir))
++         ;; the same with /, as \ is an escape in the configuration of openssl
++         (def (config-file name)
++           (list->string (map (lambda (c) (if (eqv? c #\\) #\/ c)) (string->list (file name)))))
+          (def (check-dates name start end message)
+            (invoke "openssl" ["req" "-new" "-key" key "-subj" (string-append "/CN=" name)
+                               "-out" (file "request")])
+@@ -227,7 +239,7 @@
+          (call-with-output-file (file "serial") (cut display "01\n" <>))
+          (call-with-output-file (file "ca.conf")
+            (cut display (string-append "[ca]\ndefault_ca = test\n[test]\n"
+-                                       "database = " (file "index") "\nserial = " (file "serial") "\n"
++                                       "database = " (config-file "index") "\nserial = " (config-file "serial") "\n"
+                                        "default_md = sha384\npolicy = names\nx509_extensions = root\n"
+                                        "[names]\ncommonName = supplied\n"
+                                        "[root]\nbasicConstraints = critical,CA:TRUE\n") <>))
 diff --git a/src/std/net/ssl/authority.md b/src/std/net/ssl/authority.md
 index d63e899d5..358a01eff 100644
 --- a/src/std/net/ssl/authority.md
@@ -2018,6 +2061,32 @@ index 72b338092..11923dae8 100644
  
    (,(compilation-target? js)
     (export #t)
+diff --git a/src/std/net/ssl/mutual-tls-test.ss b/src/std/net/ssl/mutual-tls-test.ss
+index 1671972df..ed759d01d 100644
+--- a/src/std/net/ssl/mutual-tls-test.ss
++++ b/src/std/net/ssl/mutual-tls-test.ss
+@@ -14,6 +14,10 @@
+ (def test-directory (make-temporary-file-name "mutual-tls-test-"))
+ (def (test-file name) (path-expand name test-directory))
+ 
++;; the same with /, as \ is an escape in the configuration of openssl
++(def (config-file name)
++  (list->string (map (lambda (c) (if (eqv? c #\\) #\/ c)) (string->list (test-file name)))))
++
+ (def (openssl . args)
+   (invoke "openssl" args stderr-redirection: #t))
+ 
+@@ -65,8 +69,8 @@
+   (call-with-output-file (test-file "ca.conf")
+     (lambda (port)
+       (display (string-append "[ca]\ndefault_ca = test\n[test]\n"
+-                              "database = " (test-file "index") "\n"
+-                              "serial = " (test-file "serial") "\n"
++                              "database = " (config-file "index") "\n"
++                              "serial = " (config-file "serial") "\n"
+                               "default_md = sha256\npolicy = names\n"
+                               "[names]\ncommonName = supplied\n")
+                port)))
 diff --git a/src/std/os/device.md b/src/std/os/device.md
 index 7940f3067..e41046d15 100644
 --- a/src/std/os/device.md
