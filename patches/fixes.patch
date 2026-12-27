@@ -6499,7 +6499,7 @@ index 5e46a9a1e..0f57be9a5 100644
 +If the system call fails or fills the buffer without a terminating zero,
 +`hostname` raises an `IOError`. A later call retries the lookup.
 diff --git a/src/std/os/hostname.ss b/src/std/os/hostname.ss
-index b4dd8946e..61d0400e7 100644
+index b4dd8946e..6e6f86efd 100644
 --- a/src/std/os/hostname.ss
 +++ b/src/std/os/hostname.ss
 @@ -1,8 +1,8 @@
@@ -6523,7 +6523,7 @@ index b4dd8946e..61d0400e7 100644
        (set! +hostname+ name)
        name)))
  
-@@ -25,17 +25,35 @@
+@@ -25,17 +25,36 @@
        (set! +hostid+ hid)
        hid)))
  
@@ -6566,9 +6566,10 @@ index b4dd8946e..61d0400e7 100644
 +  (,(compilation-target? js)
 +   (def (read-hostname)
 +     => :string
-+     (or (##inline-host-expression
-+          "@host2scm@(globalThis.process?.getBuiltinModule?.('os')?.hostname() ?? false)")
-+         (error "JavaScript has no host name here")))
++     (: (or (##inline-host-expression
++             "@host2scm@(globalThis.process?.getBuiltinModule?.('os')?.hostname() ?? false)")
++            (error "JavaScript has no host name here"))
++        :string))
 +   (def (gethostid)
 +     (error "JavaScript has no host id"))))
 diff --git a/src/std/os/memory-native.ss b/src/std/os/memory-native.ss
