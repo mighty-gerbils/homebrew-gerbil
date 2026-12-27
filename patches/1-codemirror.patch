@@ -1,0 +1,30 @@
+From a2be1e0e63c4c21924dced6a2d5e8bca1b9bb1b0 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 18:00:20 -0700
+Subject: [PATCH] js: copy only the CodeMirror files the repl loads
+
+The repl's index.html loads lib/codemirror.{js,css}, the scheme mode,
+the matchbrackets addon and the emacs keymap: 0.45 MB with the LICENSE,
+of the 4.1 MB package.
+---
+ src/gerbil/js/build.sh | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/gerbil/js/build.sh b/src/gerbil/js/build.sh
+index e3d90b407..ac21a0ad4 100755
+--- a/src/gerbil/js/build.sh
++++ b/src/gerbil/js/build.sh
+@@ -155,7 +155,9 @@ link_program gerbil "" \
+ # (contrib/try): UI.js, UI.css and VM.scm
+ mkdir -p "${out}/repl/codemirror"
+ [ -e "${out}/codemirror.tgz" ] || wget -q -O "${out}/codemirror.tgz" "${codemirror}"
+-tar xzf "${out}/codemirror.tgz" -C "${out}/repl/codemirror" --strip-components 1
++# only what index.html loads
++tar xzf "${out}/codemirror.tgz" -C "${out}/repl/codemirror" --strip-components 1 package/LICENSE \
++    package/lib package/mode/scheme/scheme.js package/addon/edit/matchbrackets.js package/keymap/emacs.js
+ cp "${here}/UI.js" "${here}/UI.css" "${here}/index.html" "${gambit_src}/fs.js" "${here}/files.js" \
+    "${here}/files.css" "${here}/library.js" "${here}/network.js" "${here}/network.css" "${here}/theme.css" "${out}/repl"
+ # repl.ss defines six.infix for gerbil, so leave out gambit's; it uses the same expander.
+-- 
+2.56.1
+

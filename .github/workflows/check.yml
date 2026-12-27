@@ -1,0 +1,144 @@
+# Two changes of the js build on v0.19.1-staging 7640fe59a: the repl copies only the files of
+# CodeMirror it loads (patches/1), and GERBIL_JS_DECLARE adds Gambit declarations to the
+# std of js (patches/2). The js jobs build with three values of it and compare the sizes of
+# std, the package tests, the std tests in node and a few timings; the C job runs the C tests.
+name: check js-std-declare
+on:
+  push:
+    branches: ["check/js-std-declare"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: 7640fe59abb68961c8a1354a6a82a9c16867e462
+  GERBIL_BUILD_CORES: 3
+  LC_ALL: C.UTF-8
+jobs:
+  js:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: default, declare: "" }
+          - { name: nip, declare: "(not inline-primitives)" }
+          - { name: nip-nie, declare: "(not inline-primitives) (not interrupts-enabled)" }
+    name: js ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    container: {image: "ubuntu:26.04", options: "--init"}
+    timeout-minutes: 350
+    env:
+      GERBIL_JS_DECLARE: ${{ matrix.declare }}
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git gzip libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps wget xz-utils zlib1g-dev
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/checkout@v5
+      - name: Source
+        run: |
+          npm install -g pnpm@12.4.1
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git checkout -q "$COMMIT"
+          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do git apply "$patch"; done
+          git diff --stat
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --enable-targets=js
+          make -j3
+      - name: build.sh
+        working-directory: /var/tmp/gerbil
+        run: |
+          echo "GERBIL_JS_DECLARE=[$GERBIL_JS_DECLARE]"
+          time GERBIL_BUILD_CORES=4 ./run.sh src/gerbil/js/build.sh /var/tmp/gerbil/build-js
+      - name: pnpm install and build
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          pnpm install --frozen-lockfile || pnpm install
+          BUILD_DIR=/var/tmp/gerbil/build-js pnpm build
+      - name: Sizes
+        working-directory: /var/tmp/gerbil
+        run: |
+          gz() { find "$@" -type f -name '*.js' -exec gzip -9c {} \; | wc -c; }
+          raw() { find "$@" -type f -name '*.js' -print0 | du -cb --files0-from=- | tail -1 | cut -f1; }
+          mkdir -p /var/tmp/pack
+          (cd src/gerbil/js/gerbil-scheme && pnpm pack --pack-destination /var/tmp/pack)
+          {
+            echo "### ${{ matrix.name }}: GERBIL_JS_DECLARE=[$GERBIL_JS_DECLARE]"
+            echo '```'
+            echo "build-js/lib/std js: $(find build-js/lib/std -name '*.js' | wc -l) files, $(raw build-js/lib/std) bytes, gzip -9 each $(gz build-js/lib/std)"
+            echo "gerbil-scheme/dist/std js: $(raw src/gerbil/js/gerbil-scheme/dist/std) bytes, gzip -9 each $(gz src/gerbil/js/gerbil-scheme/dist/std)"
+            echo "gerbil-scheme/dist: $(du -sb src/gerbil/js/gerbil-scheme/dist | cut -f1) bytes"
+            echo "gerbil-scheme npm tarball: $(du -b /var/tmp/pack/*.tgz)"
+            echo "build-js/repl: $(du -sb build-js/repl | cut -f1) bytes"
+            echo "build-js/repl/codemirror: $(du -sb build-js/repl/codemirror | cut -f1) bytes"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          find build-js/repl/codemirror -type f | sort
+          for f in serde/serialize text/rx format/format encoding/json; do
+            ls -l build-js/lib/std/$f*.js || true
+          done
+      - name: Tests of the packages
+        if: success() || failure()
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          set +e
+          status=0; summary=""
+          for p in gambit/gambit-scheme gambit/gambit-loader gerbil-scheme gerbil-loader socket-proxy; do
+            echo "::group::test $p"
+            (cd "$p" && timeout 1200 pnpm test); r=$?
+            echo "::endgroup::"
+            summary="$summary$p exit $r"$'\n'; [ $r = 0 ] || status=1
+          done
+          timeout 600 pnpm exec tsc; r=$?
+          summary="${summary}tsc exit $r"$'\n'; [ $r = 0 ] || status=1
+          printf '%s' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: test/run.mjs node
+        if: success() || failure()
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: timeout 1200 node test/run.mjs node
+      - name: Timings
+        if: success() || failure()
+        run: |
+          node --stack-size=3900 scripts/bench.mjs /var/tmp/gerbil/src/gerbil/js/gerbil-scheme 7 |
+            tee /var/tmp/bench.txt
+          { echo '```'; echo "bench ${{ matrix.name }}"; cat /var/tmp/bench.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Tests of std in node
+        if: success() || failure()
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          timeout 10800 node test/std.mjs -j 4 2>&1 | tee /var/tmp/std.txt
+          { echo '```'; echo "std.mjs ${{ matrix.name }}"; tail -40 /var/tmp/std.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+  C:
+    name: C build.sh test
+    runs-on: ubuntu-24.04
+    container: {image: "ubuntu:26.04", options: "--init"}
+    timeout-minutes: 350
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+      - uses: actions/checkout@v5
+      - name: Source
+        run: |
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git checkout -q "$COMMIT"
+          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do git apply "$patch"; done
+          git diff --stat
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j3
+      - name: Test
+        working-directory: /var/tmp/gerbil
+        run: ./build.sh test
