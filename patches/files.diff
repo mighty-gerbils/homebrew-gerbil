@@ -91,7 +91,7 @@ index 5282147d4..4913f6e46 100644
      "net/http/common/chunked"
      "net/http/client/request"
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
-index 35f289666..3e511c0ce 100644
+index 35f289666..38374d1ba 100644
 --- a/src/std/build-windows.ss
 +++ b/src/std/build-windows.ss
 @@ -1,6 +1,6 @@
@@ -102,7 +102,7 @@ index 35f289666..3e511c0ce 100644
  (def windows-modules
    '("build-config" "interactive/doc" "interactive" "dynamic" "error" "js" "interface"
      "instance" "deprecation" "debug/DBG" "debug/heap" "debug/memleak" "debug/threads"
-@@ -8,6 +8,33 @@
+@@ -8,6 +8,32 @@
      "iter/interface" "iter/iterators" "iter/macros" "iter/api" "iter" "string/misc"
      "string/path" "string/utf8" "string/stringer" "string/symbol" "cache" "sync/rwlock"
      "sync/spinlock" "sync/threads" "ffi" "ffi-test-support" "os/error" "os/time"
@@ -122,8 +122,7 @@ index 35f289666..3e511c0ce 100644
 +    "net/http/server/handlers/ban" "net/http/server/handlers/waf" "net/http/server/mux/static"
 +    "net/http/server/request" "net/http/server/server" "net/http/server/api" "net/http/server"
 +    "net/http/server/mux/dynamic" "net/websocket/interface" "net/websocket/socket"
-+    "net/websocket/client" "net/websocket/server" "net/websocket/api" "net/websocket" "net/json-
-+    rpc" "net/socks/interface" "net/socks/client" "net/socks/server" "net/socks/api" "net/socks"
++    "net/websocket/client" "net/websocket/server" "net/websocket/api" "net/websocket" "net/json-rpc" "net/socks/interface" "net/socks/client" "net/socks/server" "net/socks/api" "net/socks"
 +    "net/smtp/interface" "net/smtp/session" "net/smtp/client" "net/smtp/connection"
 +    "net/smtp/auth" "net/smtp/api" "net/smtp" "net/repl" "net/s3/client" "net/s3"
 +    "net/waf/operator" "net/waf/rule" "net/waf/url" "net/waf"
@@ -136,7 +135,7 @@ index 35f289666..3e511c0ce 100644
      "os/memory-native" "os/memory" "io/interface/base" "io/interface/bio" "io/interface/msg"
      "io/interface" "io/bio/types" "io/bio/buffer" "io/bio/macros" "io/bio/cache"
      "io/bio/input" "io/bio/output" "io/bio/reader" "io/bio/writer" "io/bio/delimited"
-@@ -61,7 +88,18 @@
+@@ -61,7 +87,18 @@
      "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md"
      "text/markup/txi/ast" "text/markup/txi/parse" "text/markup/txi" "net/s3/interface"
      "net/s3/response" "text/markup/tal/reader" "text/markup/tal/compiler"
@@ -654,10 +653,10 @@ index d97785302..d77387ba1 100644
      (open-string-port-buffered-writer port buffer-or-size)))
  
 diff --git a/src/std/io/bio/port.ss b/src/std/io/bio/port.ss
-index d7e0027b3..9ae95e3d2 100644
+index d7e0027b3..b5a3a8d0b 100644
 --- a/src/std/io/bio/port.ss
 +++ b/src/std/io/bio/port.ss
-@@ -541,7 +541,11 @@
+@@ -541,7 +541,12 @@
  (def (string-port-flush (spob : string-port-output-buffer))
    => :void
    (__check-buffer-open! string-port-flush spob)
@@ -665,7 +664,8 @@ index d7e0027b3..9ae95e3d2 100644
 +  (__bio-flush-output spob __string-port-drain!)
 +  ;; the console is a port of bytes elsewhere, and port-flush forces its output
 +  (cond-expand
-+    (windows (when (tty? spob.port) (force-output spob.port)))
++    ((and ,(compilation-target? C) windows)
++     (when (tty? spob.port) (force-output spob.port)))
 +    (else (void))))
  
  (defrule (string-port-output-close-impl! output-buffer)
@@ -699,7 +699,7 @@ index 4071b3530..d6a0d7a4d 100644
  
  ```scheme def
 diff --git a/src/std/io/bio/types.ss b/src/std/io/bio/types.ss
-index a923a03ff..111fbe419 100644
+index a923a03ff..5ec658608 100644
 --- a/src/std/io/bio/types.ss
 +++ b/src/std/io/bio/types.ss
 @@ -83,3 +83,11 @@
@@ -712,7 +712,7 @@ index a923a03ff..111fbe419 100644
 +(def (port-of-bytes? (port : :port)) => :boolean
 +  (and (binary-port? port)
 +       (cond-expand
-+         (windows (not (tty? port)))
++         ((and ,(compilation-target? C) windows) (not (tty? port)))
 +         (else #t))))
 diff --git a/src/std/io/interface.ss b/src/std/io/interface.ss
 index 19bd1e4b0..18ac99850 100644
@@ -775,15 +775,17 @@ index fcd621f85..8d7ead1db 100644
               (_ (thread-yield!))
               (cli (udp-socket)))
 diff --git a/src/std/io/tempfile.md b/src/std/io/tempfile.md
-index b8930e401..e00083e4e 100644
+index b8930e401..310928917 100644
 --- a/src/std/io/tempfile.md
 +++ b/src/std/io/tempfile.md
-@@ -12,6 +12,9 @@ returns.
+@@ -12,6 +12,11 @@ returns.
  (import :std/io/tempfile)
  ```
  
 +The directory is `TMPDIR`, or `/tmp`. On Windows it is `TMPDIR`, `TMP`, `TEMP` or
-+`USERPROFILE`, the first that is set.
++`USERPROFILE`, the first that is set. Windows doesn't delete the file of a compiled
++module that the program has loaded: `call-with-temporary-directory` then ends with
++the error "Permission denied", and the directory stays.
 +
  ## Exports
  
@@ -860,6 +862,95 @@ index 000000000..aef2d0c29
 +   (def (servlet-file? (path : :string))
 +     => :boolean
 +     (equal? ".ss" (path-extension path)))))
+diff --git a/src/std/net/http/http-test.ss b/src/std/net/http/http-test.ss
+index edb97a7e2..10af4306f 100644
+--- a/src/std/net/http/http-test.ss
++++ b/src/std/net/http/http-test.ss
+@@ -16,6 +16,8 @@
+ (def assets-dir (path-expand "assets" log-dir))
+ (def test-file-path (path-expand "resource.txt" log-dir))
+ (def private-dir (path-expand "assets-private" log-dir))
++;; Gambit doesn't make links on Windows
++(def links? (cond-expand (windows #f) (else #t)))
+ 
+ ;; the same directory as path, relative to the current directory
+ (def (relative-path path)
+@@ -69,7 +71,8 @@
+              (path-expand "site/page.txt" private-dir)])
+   (call-with-output-file (path-expand "private.txt" private-dir)
+     (cut display "private" <>))
+-  (create-symbolic-link private-dir (path-expand "link" assets-dir))
++  (when links?
++    (create-symbolic-link private-dir (path-expand "link" assets-dir)))
+   (using (server (force server) : Server)
+     (server.start!)))
+ 
+@@ -194,15 +197,17 @@
+               "/home/../private.txt"])
+          (check (get* paths) => (map (lambda (path) [path 404]) paths)))
+        (let (expected
+-             '(("/assets/file.txt" "file")
++             `(("/assets/file.txt" "file")
+                ("/assets//file.txt" "file")
+                ("/assets/./file.txt" "file")
+                ("/assets/sub" "page")
+                ("/assets/sub/" "page")
+                ("/assets/~page.txt" "page")
+                ;; a link that the administrator made
+-               ("/assets/link/private.txt" "private")
+-               ("/assets/link" 403)
++               ,@(if links?
++                   '(("/assets/link/private.txt" "private")
++                     ("/assets/link" 403))
++                   [])
+                ("/relative/file.txt" "file")
+                ("/home/page.txt" "page")))
+          (check (get* (map car expected)) => expected))
+diff --git a/src/std/net/http/server.md b/src/std/net/http/server.md
+index ce3fe9481..361fd50e8 100644
+--- a/src/std/net/http/server.md
++++ b/src/std/net/http/server.md
+@@ -370,7 +370,9 @@ Match the path itself or the path followed by a slash and a suffix. For example,
+ 
+ Cache the original file in memory up to 32 KiB. Each request checks the
+ device, inode, size and modification time. Replacing a file with an older
+-release invalidates the cache too.
++release invalidates the cache too. On Windows there is no device and inode to
++check: a file replaced by one of the same size and the same modification time
++is served from the cache.
+ 
+ Like `new-file-handler`, this handler can serve a [precompressed
+ copy](server/handlers/file.md#precompressed-copies). It remembers which
+@@ -420,6 +422,10 @@ repeated slashes count as one. A path with a `..` component, or one that doesn't
+ name an existing file, gets a 404 response. Symbolic links are followed, also
+ when they lead out of the directory.
+ 
++On Windows a path with `\`, `:` or another character that no file name has, one
++with a component that ends in a dot or a space, and the name of a device such
++as `NUL` get a 404 response too: Windows would open another file for them.
++
+ #### new-directory-listing-handler
+ 
+ ```scheme def
+diff --git a/src/std/net/http/server/file-test.ss b/src/std/net/http/server/file-test.ss
+index afba7e377..db720eea5 100644
+--- a/src/std/net/http/server/file-test.ss
++++ b/src/std/net/http/server/file-test.ss
+@@ -202,8 +202,12 @@
+               ;; A rollback, then a different inode at the same time and size.
+               (replace-page! "release 1" 1700000000.25)
+               (check (page-text) => "release 1")
+-              (replace-page! "release 3" 1700000000.25)
+-              (check (page-text) => "release 3")
++              ;; Gambit gives no inode on Windows, where the size and the time decide.
++              (cond-expand
++                (windows (void))
++                (else
++                 (replace-page! "release 3" 1700000000.25)
++                 (check (page-text) => "release 3")))
+               ;; Rewrite in place, changing only the size.
+               (write-page! page "release 3.1" 1700000000.25)
+               (check (page-text) => "release 3.1")
 diff --git a/src/std/net/http/server/handlers/directory.ss b/src/std/net/http/server/handlers/directory.ss
 index 5d1a5f245..3f6937d36 100644
 --- a/src/std/net/http/server/handlers/directory.ss
@@ -880,6 +971,39 @@ index 5d1a5f245..3f6937d36 100644
                              (try (file-info target)
                                   (catch (e) #f)))))
              (if info
+diff --git a/src/std/net/http/server/mux/dynamic-test.ss b/src/std/net/http/server/mux/dynamic-test.ss
+index e0b2e6bde..d765cb4c6 100644
+--- a/src/std/net/http/server/mux/dynamic-test.ss
++++ b/src/std/net/http/server/mux/dynamic-test.ss
+@@ -16,6 +16,9 @@
+         ./dynamic)
+ (export dynamic-mux-test)
+ 
++;; no name on Windows has a colon
++(def colons? (cond-expand (windows #f) (else #t)))
++
+ (def servlet-source #<<GERBIL
+ (import :std/net/http/server :std/net/http/server/mux/dynamic)
+ (export handler-init! request-handler)
+@@ -114,7 +117,7 @@ GERBIL
+       (call-with-temporary-directory "dynamic-mux-"
+         (lambda (dir)
+           (create-directory* (path-expand "v1/docs" dir))
+-          (create-directory* (path-expand "v1/a:b" dir))
++          (when colons? (create-directory* (path-expand "v1/a:b" dir)))
+           (write-file-string (path-expand "index.html" dir) "root")
+           (write-file-string (path-expand "v1/index.html" dir) "v1")
+           (write-file-string (path-expand "v1/docs/index.html" dir) "docs")
+@@ -128,7 +131,8 @@ GERBIL
+                      => [301 "docs/?lang=en" ""])
+               (check (get (string-append url "/v1/docs?lang=fr&v=%2F") #f)
+                      => [301 "docs/?lang=fr&v=%2F" ""])
+-              (check (get (string-append url "/v1/a:b") #f) => [301 "./a:b/" ""])
++              (when colons?
++                (check (get (string-append url "/v1/a:b") #f) => [301 "./a:b/" ""]))
+               (check (get (string-append url "/v1") #t) => [200 #f "v1"])
+               (check (get (string-append url "/v1/docs") #t) => [200 #f "docs"])
+               (check (get (string-append url "/v1/") #f) => [200 #f "v1"])
 diff --git a/src/std/net/http/server/mux/dynamic.ss b/src/std/net/http/server/mux/dynamic.ss
 index faaa08f7d..1a659249a 100644
 --- a/src/std/net/http/server/mux/dynamic.ss
@@ -906,6 +1030,33 @@ index faaa08f7d..1a659249a 100644
                        (file-cache-entry file-path expire now
                                          (find-servlet-handler self.servlets self.mx file-path self.cfg))
                        (file-cache-entry file-path expire now
+diff --git a/src/std/net/http/server/proxy-tls-test.ss b/src/std/net/http/server/proxy-tls-test.ss
+index 9c02e2dd5..e176d61e1 100644
+--- a/src/std/net/http/server/proxy-tls-test.ss
++++ b/src/std/net/http/server/proxy-tls-test.ss
+@@ -16,6 +16,9 @@
+         :std/time/timeout)
+ (export proxy-tls-test)
+ 
++;; the system error of a peer that is gone, as OpenSSL gives it: Winsock's own on Windows (WSAECONNRESET)
++(def connection-lost-code (cond-expand (windows 10054) (else EPIPE)))
++
+ (def upstream-address "inet4:127.0.0.1:20023")
+ (def proxy-address "inet4:127.0.0.1:20024")
+ 
+@@ -89,10 +92,10 @@
+     (test-case "a client that leaves in the middle of an answer is nothing to report"
+       (check (outcome-of-leaving) => 'quiet))
+     (test-case "a lost connection told from the other failures of TLS"
+-      (check (ssl-connection-lost? (tls-failure 5 (+ #x80000000 EPIPE))) => #t)
++      (check (ssl-connection-lost? (tls-failure 5 (+ #x80000000 connection-lost-code))) => #t)
+       ;; another error of the system, the protocol's, and errors that aren't TLS's
+       (check (ssl-connection-lost? (tls-failure 5 (+ #x80000000 9))) => #f)
+       (check (ssl-connection-lost? (tls-failure 5 0)) => #f)
+-      (check (ssl-connection-lost? (tls-failure 1 EPIPE)) => #f)
++      (check (ssl-connection-lost? (tls-failure 1 connection-lost-code)) => #f)
+       (check (ssl-connection-lost? (IOError "SSL error" irritants: [])) => #f)
+       (check (ssl-connection-lost? 'something) => #f))))
 diff --git a/src/std/net/ssl.md b/src/std/net/ssl.md
 index f53cdb7bb..34e66bc99 100644
 --- a/src/std/net/ssl.md
@@ -923,6 +1074,47 @@ index f53cdb7bb..34e66bc99 100644
  This context is appropriate for making http requests.
  
  #### insecure-client-ssl-context
+diff --git a/src/std/net/ssl/authority-test.ss b/src/std/net/ssl/authority-test.ss
+index 5bae492c1..81920630b 100644
+--- a/src/std/net/ssl/authority-test.ss
++++ b/src/std/net/ssl/authority-test.ss
+@@ -195,7 +195,16 @@
+     (test-case "the authority's files: the key its owner's alone, and neither ever replaced"
+       (call-with-authority
+        (lambda (dir root key)
+-         (check (bitwise-and (file-info-mode (file-info key)) #o777) => #o600)
++         (cond-expand
++           (windows
++            ;; full access for three: the user, the administrators and the system. Nothing is
++            ;; inherited, which icacls marks with (I)
++            (let (access (run-process ["icacls" key]))
++              (check (length (string-split access #\()) => 4)
++              (check (string-contains access "(I)") => #f)
++              (check (and (string-contains access "(F)") #t) => #t)))
++           (else
++            (check (bitwise-and (file-info-mode (file-info key)) #o777) => #o600)))
+          (let ((root-text (read-file-string root)) (key-text (read-file-string key)))
+            (check-exception (make-certificate-authority! root key) io-error?)
+            (check-exception (make-certificate-authority! (path-expand "new.crt" dir) key) io-error?)
+@@ -214,6 +223,9 @@
+        (lambda (dir root key)
+          ;; Use openssl ca for explicit validity dates on OpenSSL 3.0.
+          (def (file name) (path-expand name dir))
++         ;; the same with /, as \ is an escape in the configuration of openssl
++         (def (config-file name)
++           (list->string (map (lambda (c) (if (eqv? c #\\) #\/ c)) (string->list (file name)))))
+          (def (check-dates name start end message)
+            (invoke "openssl" ["req" "-new" "-key" key "-subj" (string-append "/CN=" name)
+                               "-out" (file "request")])
+@@ -227,7 +239,7 @@
+          (call-with-output-file (file "serial") (cut display "01\n" <>))
+          (call-with-output-file (file "ca.conf")
+            (cut display (string-append "[ca]\ndefault_ca = test\n[test]\n"
+-                                       "database = " (file "index") "\nserial = " (file "serial") "\n"
++                                       "database = " (config-file "index") "\nserial = " (config-file "serial") "\n"
+                                        "default_md = sha384\npolicy = names\nx509_extensions = root\n"
+                                        "[names]\ncommonName = supplied\n"
+                                        "[root]\nbasicConstraints = critical,CA:TRUE\n") <>))
 diff --git a/src/std/net/ssl/authority.md b/src/std/net/ssl/authority.md
 index d63e899d5..358a01eff 100644
 --- a/src/std/net/ssl/authority.md
@@ -1160,6 +1352,20 @@ index 90cd097b7..00e4aad77 100644
  
  ;; the result of a call in C, or the error it left a message for, read before another thread can call
  (defrule (with-authority-error where call)
+diff --git a/src/std/net/ssl/error.md b/src/std/net/ssl/error.md
+index 1ae15b60b..ab28f9fe7 100644
+--- a/src/std/net/ssl/error.md
++++ b/src/std/net/ssl/error.md
+@@ -88,7 +88,8 @@ required I/O direction. Raise on other results.
+ 
+ Whether `e` is an `SSLError` that only says the other end has gone: a read or
+ a write failed because the connection was reset or closed. On a socket without
+-TLS the same event is an `OSError` with `EPIPE` or `ECONNRESET`. Any other
++TLS the same event is an `OSError` with `EPIPE` or `ECONNRESET`. On Windows the
++`SSLError` has the code of Winsock instead, such as 10054. Any other
+ value gives `#f`, as does every error in JavaScript.
+ 
+ #### ssl-error?
 diff --git a/src/std/net/ssl/error.ss b/src/std/net/ssl/error.ss
 index e85c92a2c..5aa40677b 100644
 --- a/src/std/net/ssl/error.ss
@@ -1280,6 +1486,61 @@ index 72b338092..11923dae8 100644
  
    (,(compilation-target? js)
     (export #t)
+diff --git a/src/std/net/ssl/mutual-tls-test.ss b/src/std/net/ssl/mutual-tls-test.ss
+index 1671972df..cf1923ff1 100644
+--- a/src/std/net/ssl/mutual-tls-test.ss
++++ b/src/std/net/ssl/mutual-tls-test.ss
+@@ -14,6 +14,10 @@
+ (def test-directory (make-temporary-file-name "mutual-tls-test-"))
+ (def (test-file name) (path-expand name test-directory))
+ 
++;; the same with /, as \ is an escape in the configuration of openssl
++(def (config-file name)
++  (list->string (map (lambda (c) (if (eqv? c #\\) #\/ c)) (string->list (test-file name)))))
++
+ (def (openssl . args)
+   (invoke "openssl" args stderr-redirection: #t))
+ 
+@@ -65,8 +69,8 @@
+   (call-with-output-file (test-file "ca.conf")
+     (lambda (port)
+       (display (string-append "[ca]\ndefault_ca = test\n[test]\n"
+-                              "database = " (test-file "index") "\n"
+-                              "serial = " (test-file "serial") "\n"
++                              "database = " (config-file "index") "\n"
++                              "serial = " (config-file "serial") "\n"
+                               "default_md = sha256\npolicy = names\n"
+                               "[names]\ncommonName = supplied\n")
+                port)))
+@@ -112,13 +116,16 @@
+                              (test-file (string-append name ".key")))))
+ 
+ ;; Connect two peers: what the client and the server say, accepted or refused. With TLS 1.3
+-;; the client is done before the server checks its certificate, so each is on its own.
++;; the client is done before the server checks its certificate, so each is on its own. The client
++;; closes when the server is done: OpenSSL on Windows doesn't accept a client that has gone before it
++;; got the session tickets, which are the last step of the server.
+ (def (connect client server host: (host "peer.test"))
+   (using (listener (ssl-listen (string->address "inet4:127.0.0.1:0") server) : ServerSocket)
+     (def deadline (timeout->deadline 5))
+-    (def (outcome connect)
++    (def (outcome connect (before-close void))
+       (try
+         (using (sock (connect) : StreamSocket)
++          (before-close)
+           (sock.close)
+           'accepted)
+         (catch (ssl-error? e) 'refused)))
+@@ -126,7 +133,8 @@
+            (client-outcome
+             (outcome (lambda ()
+                        (ssl-connect (listener.address) timeout: deadline
+-                                    context: client host: host))))
++                                    context: client host: host))
++                     (lambda () (thread-join! thread 5 'timeout))))
+            (server-outcome (thread-join! thread 5 'timeout)))
+       (listener.close)
+       [client-outcome server-outcome])))
 diff --git a/src/std/os/device.md b/src/std/os/device.md
 index 7940f3067..e41046d15 100644
 --- a/src/std/os/device.md
@@ -2155,7 +2416,7 @@ index 5e46a9a1e..63cf95f66 100644
  #### hostname
  
 diff --git a/src/std/os/hostname.ss b/src/std/os/hostname.ss
-index b4dd8946e..ec7f1d9b7 100644
+index b4dd8946e..ab4622d02 100644
 --- a/src/std/os/hostname.ss
 +++ b/src/std/os/hostname.ss
 @@ -2,6 +2,9 @@
@@ -2193,7 +2454,7 @@ index b4dd8946e..ec7f1d9b7 100644
 +  unsigned long hash = 2166136261u;
 +  char *p;
 +  if (RegGetValueA (HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", "MachineGuid",
-+                    RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, guid, &size) != ERROR_SUCCESS)
++                    RRF_RT_REG_SZ, NULL, guid, &size) != ERROR_SUCCESS)
 +    return 0;
 +  for (p = guid; *p; p++)
 +    hash = (hash ^ (unsigned char)*p) * 16777619u;
@@ -2451,15 +2712,16 @@ index 9203d2389..404ec54bc 100644
    => :fixnum
    "sizeof(((struct sockaddr_un *)0)->sun_path)")
 diff --git a/src/std/os/socket.md b/src/std/os/socket.md
-index 944a34dcd..9f6d5b781 100644
+index 944a34dcd..3ca4bee54 100644
 --- a/src/std/os/socket.md
 +++ b/src/std/os/socket.md
-@@ -27,6 +27,11 @@ within the buffer. A nonnegative count may be shorter than requested.
+@@ -27,6 +27,12 @@ within the buffer. A nonnegative count may be shorter than requested.
  A pending operation can return `-EAGAIN` or `-EWOULDBLOCK`. Wait for
  readiness before retrying. Other failures raise [OS errors](error.md).
  
 +On Windows the descriptor is one of the C library that owns a socket of Winsock.
-+Its errors become the same `errno` values as on other systems. Local sockets
++Its errors become the same `errno` values as on other systems. Connecting to
++`0.0.0.0` or `::` connects to the machine itself, as on Linux. Local sockets
 +(`AF_UNIX`) are only for streams there. An IPv6 socket is for IPv4 too, unless
 +`IPV6_V6ONLY` is set.
 +
@@ -2607,10 +2869,10 @@ index 4ec5c4c57..e412b138d 100644
     (def (__getsockopt fd level name value)
 diff --git a/src/std/os/winsock.h b/src/std/os/winsock.h
 new file mode 100644
-index 000000000..aa8108e5b
+index 000000000..373259b51
 --- /dev/null
 +++ b/src/std/os/winsock.h
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,353 @@
 +/* The calls of POSIX sockets, on Windows. A module includes this after (C-windows-errors) and
 +   (C-windows-devices).
 +
@@ -2750,6 +3012,15 @@ index 000000000..aa8108e5b
 +  return 0;
 +}
 +
++static ___GERBIL_UNUSED int gerbil_is_any (struct sockaddr *sa)
++{
++  if (sa->sa_family == AF_INET)
++    return ((struct sockaddr_in *)sa)->sin_addr.s_addr == htonl (INADDR_ANY);
++  if (sa->sa_family == AF_INET6)
++    return IN6_IS_ADDR_UNSPECIFIED (&((struct sockaddr_in6 *)sa)->sin6_addr);
++  return 0;
++}
++
 +static ___GERBIL_UNUSED int gerbil_path_exists (const char *path, int size)
 +{
 +  WCHAR wide[sizeof (((struct sockaddr_un *)0)->sun_path) + 1];
@@ -2762,6 +3033,17 @@ index 000000000..aa8108e5b
 +static ___GERBIL_UNUSED int gerbil_connect (int fd, struct sockaddr *sa, int len)
 +{
 +  SOCKET s = gerbil_fd_socket (fd);
++  struct sockaddr_storage local;
++  if (gerbil_is_any (sa) && len <= (int)sizeof (local))
++    {
++      /* connecting to 0.0.0.0 or :: is connecting to this machine on Unix, and an error here */
++      memcpy (&local, sa, len);
++      if (sa->sa_family == AF_INET)
++        ((struct sockaddr_in *)&local)->sin_addr.s_addr = htonl (INADDR_LOOPBACK);
++      else
++        ((struct sockaddr_in6 *)&local)->sin6_addr = in6addr_loopback;
++      sa = (struct sockaddr *)&local;
++    }
 +  if (gerbil_is_loopback (sa))
 +    {
 +      /* Windows tries a refused connection again for 2 seconds. This fails for UDP. */
@@ -2797,6 +3079,9 @@ index 000000000..aa8108e5b
 +/* Winsock reports a datagram that is larger than the buffer as an error, after filling it. */
 +static ___GERBIL_UNUSED int gerbil_recv_result (int r, int count)
 +{
++  /* the other end is gone: ECONNRESET on Unix */
++  if (r == SOCKET_ERROR && WSAGetLastError () == WSAECONNABORTED)
++    WSASetLastError (WSAECONNRESET);
 +  if (r == SOCKET_ERROR && WSAGetLastError () == WSAEMSGSIZE)
 +    return count;
 +  return gerbil_wsa_result (r);
@@ -2804,6 +3089,14 @@ index 000000000..aa8108e5b
 +
 +/* MSG_WAITALL is an error for a non-blocking socket; on other systems it does nothing there. */
 +#define GERBIL_RECV_FLAGS(flags) ((flags) & ~MSG_WAITALL)
++
++/* sending to an end that is gone: EPIPE on Unix, WSAECONNABORTED here */
++static ___GERBIL_UNUSED int gerbil_send_result (int r)
++{
++  if (r == SOCKET_ERROR && WSAGetLastError () == WSAECONNABORTED)
++    WSASetLastError (WSAESHUTDOWN);
++  return gerbil_wsa_result (r);
++}
 +
 +static ___GERBIL_UNUSED int gerbil_recv (int fd, void *buf, int count, int flags)
 +{
@@ -2922,7 +3215,7 @@ index 000000000..aa8108e5b
 +#define accept(fd, sa, len) gerbil_accept (fd, sa, len)
 +#define connect(fd, sa, len) gerbil_connect (fd, sa, len)
 +#define send(fd, buf, count, flags) \
-+  gerbil_wsa_result (send (gerbil_fd_socket (fd), (char *)(buf), count, flags))
++  gerbil_send_result (send (gerbil_fd_socket (fd), (char *)(buf), count, flags))
 +#define sendto(fd, buf, count, flags, sa, len) \
 +  gerbil_wsa_result (sendto (gerbil_fd_socket (fd), (char *)(buf), count, flags, sa, len))
 +#define recv(fd, buf, count, flags) gerbil_recv (fd, buf, count, flags)

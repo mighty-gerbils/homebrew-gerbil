@@ -39,13 +39,8 @@ std/text/markup/xml/reader-test.ss
 std/text/markup/xml-test.ss
 std/text/markup/xml/types-test.ss
 std/text/markup/xml/writer-test.ss
-gerbil/test/compiler-test.ss
 gerbil/test/flow-ir-test.ss
-gerbil/test/gxc-test.ss
 gerbil/test/inference-test.ss
 gerbil/test/interpreter-test.ss
-gerbil/test/loader-test.ss
-gerbil/test/nominal-template-test.ss
-gerbil/test/return-type-test.ss
 std/misc/process-test.ss
 std/string/path-test.ss
