@@ -28,7 +28,7 @@ build bootstrap $m bootstrap; build bootclean $m bootclean; build core2 $m core
 cp ../probe.scm ../ctypes.scm tests/; cd tests
 o=-:~~bin=../bin,~~lib=../lib,~~include=../include,debug-settings=-,io-settings=lu
 command -v timeout > /dev/null || timeout() { shift; "$@"; } # macOS
-if command -v taskkill > /dev/null; then ${CC_LONE:-gcc} $([ -n "${CC_LONE:-}" ] && echo -Fe:lone.exe || echo -o lone.exe) ../lone.c > "$logs/lone.log" 2>&1; cat "$logs/lone.log"; fi
+if command -v taskkill > /dev/null; then ${CC_LONE:-gcc} $([ -n "${CC_LONE:-}" ] && echo -Fe:lone.exe || echo -o lone.exe) ../../lone.c > "$logs/lone.log" 2>&1; cat "$logs/lone.log"; fi
 timeout 100 ../gsi/gsi $o -f probe.scm > "$logs/probe.txt" 2>&1; echo "status $?" >> "$logs/probe.txt"
 timeout 200 ../gsc/gsc $o -o ctypes.o1 ctypes.scm > "$logs/ctypes.txt" 2>&1; timeout 60 ../gsi/gsi $o ctypes.o1 >> "$logs/ctypes.txt" 2>&1
 timeout 60 ../gsi/gsi $o -f unit-tests/12-os/unicode_above_bmp.scm > "$logs/new-test.txt" 2>&1; echo "status $?" >> "$logs/new-test.txt"
