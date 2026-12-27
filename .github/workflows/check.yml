@@ -28,7 +28,7 @@ jobs:
     container: ${{ matrix.container }}
     timeout-minutes: 350
     env:
-      LC_ALL: ${{ matrix.locale }}
+      LANG: ${{ matrix.locale }}
     steps:
       - uses: actions/checkout@v4
       - name: Packages for Linux
