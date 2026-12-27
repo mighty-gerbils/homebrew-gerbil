@@ -14,8 +14,8 @@ defaults:
   run:
     shell: msys2 {0}
 env:
-  BASE_RUN: 52145466662
-  BASE_NAME: core
+  BASE_RUN: 52156702353
+  BASE_NAME: net
 jobs:
   net:
     runs-on: windows-2025

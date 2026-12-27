@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 12:02:32 -0700
+Date: Sun, 27 Dec 2026 12:47:15 -0700
 Subject: [PATCH] Windows
 
 ---
@@ -29,37 +29,48 @@ Subject: [PATCH] Windows
  src/std/crypto/libcrypto.ss                   | 179 ++++--
  src/std/encoding/protobuf/protobuf-test.ss    |   3 +-
  src/std/ensemble/agent-test.ss                |   2 +-
+ src/std/ensemble/agent.md                     |   3 +
  src/std/ensemble/agent/proto.ss               |  12 +-
  src/std/ensemble/agent/server.ss              |   6 +-
  src/std/ensemble/agent/stores.ss              |   3 +-
+ src/std/ensemble/client-test.ss               |   3 +-
  src/std/ensemble/client/config.ss             |   7 +-
- src/std/ensemble/client/shell-test.ss         |  77 ++-
+ src/std/ensemble/client/shell-test.ss         |  81 ++-
+ src/std/ensemble/client/shell.md              |   3 +
  src/std/ensemble/client/shell.ss              |  65 +-
  src/std/ensemble/config.ss                    |   4 +-
  src/std/ensemble/keystore.md                  |   3 +-
  src/std/ensemble/keystore/persistent-test.ss  |  42 +-
  src/std/ensemble/keystore/persistent.ss       |  43 +-
- src/std/ensemble/network/handshake-test.ss    |  20 +-
- src/std/ensemble/network/handshake.ss         |   3 +-
+ src/std/ensemble/network/handshake-test.ss    |  73 ++-
+ src/std/ensemble/network/handshake.md         |   4 +
+ src/std/ensemble/network/handshake.ss         |   6 +-
  src/std/ensemble/network/listener-test.ss     |  18 +-
  src/std/ensemble/network/listener.ss          |   3 +-
  src/std/ensemble/server/bundle.ss             |   7 +-
- src/std/ensemble/server/config-test.ss        |  26 +-
+ src/std/ensemble/server/config-test.ss        |  37 +-
  src/std/ensemble/server/config.ss             |  14 +-
  src/std/ensemble/server/deploy.ss             |  40 +-
+ src/std/ensemble/server/deployment.md         |   3 +-
  src/std/ensemble/server/local-runner.ss       |  18 +
  src/std/ensemble/server/release.ss            |  29 +-
  src/std/ensemble/server/runner-test.ss        |  79 ++-
+ src/std/ensemble/server/runner.md             |   5 +
  src/std/ensemble/server/runner.ss             | 109 +++-
+ src/std/ensemble/server/server-test.ss        |  16 +-
  src/std/ensemble/server/util-test.ss          |   3 +-
- src/std/ensemble/svc/app/httpd.ss             |  11 +-
- src/std/ensemble/svc/sys/exec-test.ss         |  88 ++-
+ src/std/ensemble/svc/app/httpd.md             |   3 +
+ src/std/ensemble/svc/app/httpd.ss             |  20 +-
+ src/std/ensemble/svc/sys/exec-test.ss         | 106 ++--
+ src/std/ensemble/svc/sys/exec.md              |   4 +
  src/std/ensemble/svc/sys/exec/bootstrap.ss    |  11 +-
  src/std/ensemble/svc/sys/exec/owner.ss        |  20 +-
  src/std/ensemble/svc/sys/fs-test.ss           |   5 +-
+ src/std/ensemble/svc/sys/fs.md                |   4 +-
  src/std/ensemble/svc/sys/fs/files.ss          |  30 +-
  src/std/ensemble/svc/sys/fs/service.ss        |   3 +-
- src/std/ensemble/svc/sys/loader/files.ss      |   7 +-
+ src/std/ensemble/svc/sys/loader/files.md      |   2 +
+ src/std/ensemble/svc/sys/loader/files.ss      |  29 +-
  src/std/ensemble/svc/sys/logger-test.ss       |  12 +-
  src/std/ensemble/svc/sys/logger/files-test.ss |   5 +-
  src/std/ensemble/svc/sys/logger/files.ss      |  13 +-
@@ -70,6 +81,7 @@ Subject: [PATCH] Windows
  src/std/io/bio/port.ss                        |   7 +-
  src/std/io/bio/types.md                       |  10 +
  src/std/io/bio/types.ss                       |   8 +
+ src/std/io/filename.md                        |  42 ++
  src/std/io/filename.ss                        |  45 ++
  src/std/io/socket/api.ss                      |  11 +-
  src/std/io/socket/socket-test.ss              |   5 +-
@@ -112,6 +124,7 @@ Subject: [PATCH] Windows
  src/std/os/memory-native-test.ss              |   2 +-
  src/std/os/memory-native.h                    |  14 +
  src/std/os/memory-native.ss                   |   2 +-
+ src/std/os/memory.md                          |   7 +-
  src/std/os/pid.ss                             |  25 +-
  src/std/os/pipe.md                            |   2 +
  src/std/os/pipe.ss                            |  13 +-
@@ -137,8 +150,9 @@ Subject: [PATCH] Windows
  src/std/os/sockopt.ss                         |  33 +-
  src/std/os/winsock.h                          | 376 +++++++++++
  src/std/shell.ss                              |  63 +-
- src/std/string/path.md                        |   2 +-
- src/std/string/path.ss                        |  21 +-
+ src/std/string/path-test.ss                   |  11 +-
+ src/std/string/path.md                        |   8 +-
+ src/std/string/path.ss                        |  31 +-
  src/std/text/markup/sink.ss                   |   2 +-
  src/std/time/date.ss                          |  14 +-
  src/tools/build-spec.ss                       |   9 +-
@@ -149,9 +163,10 @@ Subject: [PATCH] Windows
  src/tools/gxpkg/resolve-test.ss               |   9 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 145 files changed, 6086 insertions(+), 670 deletions(-)
+ 159 files changed, 6274 insertions(+), 728 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
+ create mode 100644 src/std/io/filename.md
  create mode 100644 src/std/io/filename.ss
  create mode 100644 src/std/os/link-test.ss
  create mode 100644 src/std/os/link.md
@@ -1162,7 +1177,7 @@ index 49f42ec01..14be73000 100644
 +    (apply make spec dependency-processes: #t args)))
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
 new file mode 100644
-index 000000000..fee8faa6d
+index 000000000..798d765ad
 --- /dev/null
 +++ b/src/std/build-windows.ss
 @@ -0,0 +1,168 @@
@@ -1328,7 +1343,7 @@ index 000000000..fee8faa6d
 +    "ensemble/svc/sys/exec/client" "ensemble/svc/sys/exec/group"
 +    "ensemble/svc/sys/exec/interface" "ensemble/svc/sys/exec/owner"
 +    "ensemble/svc/sys/exec/podman" "ensemble/svc/sys/exec/proto" "ensemble/svc/sys/exec/service"
-+    "text/markup/highlight" "text/markup/md/defs"))
++    "text/markup/highlight"))
 +
 +(def (windows-build-spec spec)
 +  (filter (lambda (item)
@@ -1736,6 +1751,20 @@ index fa0284c9e..367960bca 100644
          (cond
           ((file-exists? socket) (proc))
           ((time-seconds-before? deadline) (thread-sleep! .05) (loop deadline))
+diff --git a/src/std/ensemble/agent.md b/src/std/ensemble/agent.md
+index ab9a41c6e..d43379bfa 100644
+--- a/src/std/ensemble/agent.md
++++ b/src/std/ensemble/agent.md
+@@ -376,6 +376,9 @@ already be attached. A refusal at the agent terminal raises `AgentDenied`. An in
+ 
+ `agent-socket-path` returns `$XDG_RUNTIME_DIR/gerbil/ensemble/name.sock` or `home/agent.sock` if no runtime directory is configured.
+ 
++The checks of the socket's directory are for its owner and mode, and on Windows
++for its access list, see [private files](../os/private.md).
++
+ #### call-with-agent-server-passphrase
+ 
+ ```scheme def
 diff --git a/src/std/ensemble/agent/proto.ss b/src/std/ensemble/agent/proto.ss
 index 66d6b76ed..c33cdfcf7 100644
 --- a/src/std/ensemble/agent/proto.ss
@@ -1820,6 +1849,27 @@ index 05d551712..77af107ad 100644
            (call-with-temporary-file-name (path-expand ".store-" base)
              (lambda (tmp)
                (Keystore-close (create-persistent-keystore tmp secret))
+diff --git a/src/std/ensemble/client-test.ss b/src/std/ensemble/client-test.ss
+index b87ab91f0..bac703e03 100644
+--- a/src/std/ensemble/client-test.ss
++++ b/src/std/ensemble/client-test.ss
+@@ -5,6 +5,7 @@
+ (cond-expand
+  (config-have-sqlite
+   (import :std/test
++          (only-in :std/os/error os-error?)
+           :std/error
+           :std/format
+           :std/interface
+@@ -59,7 +60,7 @@
+              (check copy.name => "alice.laptop")
+              (check copy.identity => config.identity))
+            (check-exception (create-client! "alice.laptop" passphrase directory: home)
+-                            file-exists-exception?)
++                            (cond-expand (windows os-error?) (else file-exists-exception?)))
+            (check (file-exists? (path-expand "svc" home)) => #f)
+            (let (moved (path-expand "moved" root))
+              (rename-file home moved)
 diff --git a/src/std/ensemble/client/config.ss b/src/std/ensemble/client/config.ss
 index 40dc5c779..7ff98812e 100644
 --- a/src/std/ensemble/client/config.ss
@@ -1848,10 +1898,16 @@ index 40dc5c779..7ff98812e 100644
  
  (def (read-client-config (directory : :string))
 diff --git a/src/std/ensemble/client/shell-test.ss b/src/std/ensemble/client/shell-test.ss
-index c938546da..1b5079afa 100644
+index c938546da..f5fccccc0 100644
 --- a/src/std/ensemble/client/shell-test.ss
 +++ b/src/std/ensemble/client/shell-test.ss
-@@ -10,12 +10,14 @@
+@@ -5,17 +5,20 @@
+ (cond-expand
+  (config-have-sqlite
+   (import :std/actor
++          (only-in :std/source this-source-directory)
+           :std/error
+           :std/io
            :std/os/device
            :std/os/fcntl
            :std/os/file
@@ -1867,7 +1923,7 @@ index c938546da..1b5079afa 100644
            ./shell)
    (export shell-test)
  
-@@ -163,17 +165,64 @@
+@@ -163,17 +166,67 @@
          (device-close master)
          (device-close slave))))
  
@@ -1914,7 +1970,10 @@ index c938546da..1b5079afa 100644
 +         (test-case "the console of the client is the terminal of a remote program"
 +           (let (gxi (path-expand "~~bin/gxi.exe"))
 +             (using ((child (start-process! gxi
-+                              [gxi "-e" "(import :std/ensemble/client/shell-test)" "-e" "(run-console-client)"]
++                              [gxi "-e" (object->string
++                                         `(set-load-path! (append (load-path)
++                                                            (list ,(path-expand "../../.." (this-source-directory))))))
++                                   "-e" "(import :std/ensemble/client/shell-test)" "-e" "(run-console-client)"]
 +                              terminal: #t gxexec: #t)
 +                            : Process)
 +                     (keyboard (child.stdin) : Writer))
@@ -1945,6 +2004,20 @@ index c938546da..1b5079afa 100644
 +                (lambda (exec) (call-with-local-pty exec exercise-shell))
 +                (ExecConfig environment: ["TERM=dumb" "SHELL_CHECK=config"] grace: .1))))))))))
   (else (export)))
+diff --git a/src/std/ensemble/client/shell.md b/src/std/ensemble/client/shell.md
+index c6cbdf6e4..7129cfb36 100644
+--- a/src/std/ensemble/client/shell.md
++++ b/src/std/ensemble/client/shell.md
+@@ -121,6 +121,9 @@ copies bytes in both directions, and restores the saved mode on return or error.
+ It samples the local window size every quarter second and sends changes to
+ Exec. The embedding program retains its process-wide signal handlers.
+ 
++On Windows the local terminal is always the console of the process, for the
++default `tty:`, and another one raises an error.
++
+ Local input EOF closes the remote stdin writer while output drains. In a PTY,
+ the terminal driver's configured EOF character (usually Ctrl-D in canonical
+ mode) travels as an ordinary input byte. A network or local IO failure
 diff --git a/src/std/ensemble/client/shell.ss b/src/std/ensemble/client/shell.ss
 index 4f146796e..2a28e2bbe 100644
 --- a/src/std/ensemble/client/shell.ss
@@ -2309,39 +2382,85 @@ index 802175d8c..8687a36de 100644
                          (file-device-sync parent)
                          (device-close parent))))))
 diff --git a/src/std/ensemble/network/handshake-test.ss b/src/std/ensemble/network/handshake-test.ss
-index cc8f7bc94..37248b7d4 100644
+index cc8f7bc94..d3935e53b 100644
 --- a/src/std/ensemble/network/handshake-test.ss
 +++ b/src/std/ensemble/network/handshake-test.ss
-@@ -154,6 +154,12 @@
-     (check candidate.committed? => committed?)
-     (check-exception (Reader-read candidate.reader (make-u8vector 1) 0 1 1) Closed?))
+@@ -464,38 +464,42 @@
+                    (handshake-test-closed smaller)
+                    (handshake-test-closed larger))))))))
  
-+  ;; On Windows a failed write also discards what the peer sent, so there is an error.
-+  (def (peer-refused? result)
-+    (cond-expand
-+      (windows (eq? (car result) 'raised))
-+      (else (equal? result '(returned #f)))))
-+
-   (def (handshake-test-writers (group : :thread-group)) => List
-     (filter (lambda ((thread : :thread))
-               (eq? (thread-name thread) 'network-handshake-write))
-@@ -490,9 +496,12 @@
-                               (handshake-test-authenticate smaller)
-                               (check (handshake-reject! smaller reason-refused) => #f)
-                               (completion-post! refused #t)))
+-      (test-case "a refusal is found after the peer has already closed"
+-        (with-handshake-contexts
+-         (lambda (ctx1 ctx2 small large other)
+-           (with-handshake-sockets 'unix ctx1 large small
+-             (lambda (server client)
+-               (let ((start (current-time-seconds)) (refused (make-completion)))
+-                 (using ((smaller (make-handshake client ctx1 small large DIRECTION-OUT
+-                                    start (+ start 30) (+ start 3600))
+-                            :- Handshake)
+-                         (larger (make-handshake server ctx2 large #f DIRECTION-IN
+-                                   start (+ start 30) 0)
+-                            :- Handshake))
+-                   (check (handshake-test-peer server client
+-                            (lambda ()
+-                              (handshake-test-authenticate larger)
+-                              ;; Send only when nobody is there to receive it
+-                              (completion-wait! refused)
+-                              ;; The write of the ACCEPT can fail, or go to a
+-                              ;; buffer, as in JS. Then the refusal is read
+-                              ;; in place of the commitment.
+-                              (and (handshake-ready! larger)
+-                                   (handshake-commit! larger)))
+-                            (lambda ()
+-                              (handshake-test-authenticate smaller)
+-                              (check (handshake-reject! smaller reason-refused) => #f)
+-                              (completion-post! refused #t)))
 -                          => '(returned #f))
 -                   (check larger.reason => reason-refused)
 -                   (check larger.peer-rejected? => #t)
-+                          ? peer-refused?)
-+                   (cond-expand
-+                     (windows (void))
-+                     (else
-+                      (check larger.reason => reason-refused)
-+                      (check larger.peer-rejected? => #t)))
-                    (check larger.committed? => #f)
-                    (handshake-test-closed smaller)
-                    (handshake-test-closed larger))))))))
-@@ -753,7 +762,10 @@
+-                   (check larger.committed? => #f)
+-                   (handshake-test-closed smaller)
+-                   (handshake-test-closed larger))))))))
++      ;; On Windows a refusal waits for the ACCEPT, see handshake-reject!.
++      (cond-expand
++        (windows)
++        (else
++        (test-case "a refusal is found after the peer has already closed"
++          (with-handshake-contexts
++           (lambda (ctx1 ctx2 small large other)
++             (with-handshake-sockets 'unix ctx1 large small
++               (lambda (server client)
++                 (let ((start (current-time-seconds)) (refused (make-completion)))
++                   (using ((smaller (make-handshake client ctx1 small large DIRECTION-OUT
++                                      start (+ start 30) (+ start 3600))
++                              :- Handshake)
++                           (larger (make-handshake server ctx2 large #f DIRECTION-IN
++                                     start (+ start 30) 0)
++                              :- Handshake))
++                     (check (handshake-test-peer server client
++                              (lambda ()
++                                (handshake-test-authenticate larger)
++                                ;; Send only when nobody is there to receive it
++                                (completion-wait! refused)
++                                ;; The write of the ACCEPT can fail, or go to a
++                                ;; buffer, as in JS. Then the refusal is read
++                                ;; in place of the commitment.
++                                (and (handshake-ready! larger)
++                                     (handshake-commit! larger)))
++                              (lambda ()
++                                (handshake-test-authenticate smaller)
++                                (check (handshake-reject! smaller reason-refused) => #f)
++                                (completion-post! refused #t)))
++                            => '(returned #f))
++                     (check larger.reason => reason-refused)
++                     (check larger.peer-rejected? => #t)
++                     (check larger.committed? => #f)
++                     (handshake-test-closed smaller)
++                     (handshake-test-closed larger))))))))))
+ 
+       (test-case "plaintext TCP and unexpected TLS certificate identity close the socket"
+         (with-handshake-contexts
+@@ -753,7 +757,10 @@
                                          (check (> header.payload-length 1048576) => #t)))
                                      ;; No AUTH payload is drained: it cannot fit in the
                                      ;; small socket buffers, so its output worker is live.
@@ -2353,17 +2472,35 @@ index cc8f7bc94..37248b7d4 100644
                                      (handshake-close! candidate))
                                    10))
                              (check (car result) => 'raised))
+diff --git a/src/std/ensemble/network/handshake.md b/src/std/ensemble/network/handshake.md
+index c4b194ffd..0d49dff86 100644
+--- a/src/std/ensemble/network/handshake.md
++++ b/src/std/ensemble/network/handshake.md
+@@ -9,6 +9,10 @@ between candidates, publish a connection, or run established transport workers.
+ `run-handshake!` invokes internal owner hooks in protocol order; policy and actual
+ ownership remain the network owner's responsibility.
+ 
++On Windows a local socket also drops what the other side hasn't read yet once a
++write to it fails. So the smaller DID reads the ACCEPT that the larger one can be
++sending before it closes after a refusal, in more cases than on other systems.
++
+ ### Construction And Ownership
+ 
+ `make-handshake(socket, context, host, peer, direction, start, deadline, min-auth-expire,
 diff --git a/src/std/ensemble/network/handshake.ss b/src/std/ensemble/network/handshake.ss
-index 1acbdf7ee..d28d826d8 100644
+index 1acbdf7ee..dc853163f 100644
 --- a/src/std/ensemble/network/handshake.ss
 +++ b/src/std/ensemble/network/handshake.ss
-@@ -347,7 +347,8 @@
+@@ -347,7 +347,11 @@
        ;; The larger DID can already be writing ACCEPT. Closing TCP with its
        ;; frame unread can reset the connection and discard our signed-peer
        ;; rejection. Drain that one bounded frame under the handshake deadline.
 -      (when (and (not self.unix?) self.smaller? (eq? self.phase 'identified))
 +      ;; On Windows this is also so for local sockets.
-+      (when (and (cond-expand (windows #t) (else (not self.unix?))) self.smaller? (eq? self.phase 'identified))
++      (when (and self.smaller?
++                 (cond-expand
++                   (windows (memq self.phase '(identified authenticated)))
++                   (else (and (not self.unix?) (eq? self.phase 'identified)))))
          (ignore-errors (handshake-read-frame self frame-accept))))
      (handshake-close! self))
    #f)
@@ -2498,7 +2635,7 @@ index 6e2751168..a9e9f3593 100644
              (let (entry (cons source target))
                (unless (member entry mappings)
 diff --git a/src/std/ensemble/server/config-test.ss b/src/std/ensemble/server/config-test.ss
-index 05c722170..ab8b5eb60 100644
+index 05c722170..c3c79e3cf 100644
 --- a/src/std/ensemble/server/config-test.ss
 +++ b/src/std/ensemble/server/config-test.ss
 @@ -6,6 +6,7 @@
@@ -2537,7 +2674,19 @@ index 05c722170..ab8b5eb60 100644
              (for-each
               (lambda (value)
                 (if value (setenv "XDG_DATA_HOME" value) (setenv "XDG_DATA_HOME"))
-@@ -100,7 +107,7 @@
+@@ -64,8 +71,9 @@
+                   (check (server-directory "site") => (path-expand "~/.local/share/gerbil/ensemble/servers/site"))
+                   (check (client-directory "site") => (path-expand "~/.local/share/gerbil/ensemble/clients/site")))
+                  (else
+-                  (check (server-directory "site") => (path-expand "ensemble/site" (gerbil-path)))
+-                  (check (client-directory "site") => (path-expand "ensemble/site" (gerbil-path))))))
++                  (let (directory (slashes (path-expand "ensemble/site" (gerbil-path))))
++                    (check (slashes (server-directory "site")) => directory)
++                    (check (slashes (client-directory "site")) => directory)))))
+              [#f "" "relative"]))
+           (if original (setenv "XDG_DATA_HOME" original) (setenv "XDG_DATA_HOME")))))
+     (test-case "network endpoints and actor destinations survive configuration round trips"
+@@ -100,7 +108,7 @@
         '("bad name" "host_name" "-host.example" "host-.example"
           "host..example" ".host" "host." "host:1234" "host\n"))
        (check-exception (server-name? #f) ContractViolation?)
@@ -2546,7 +2695,7 @@ index 05c722170..ab8b5eb60 100644
               => "/tmp/server/svc/http_admin")
        (for-each
         (lambda (name)
-@@ -117,7 +124,7 @@
+@@ -117,7 +125,7 @@
             (write-execution-config! name '("port" 8080))
             (create-execution-directory! name)
             (write-execution-config! name '("port" 9000) home)
@@ -2555,7 +2704,7 @@ index 05c722170..ab8b5eb60 100644
             (check (call-with-input-file asset read-line) => "site"))
           (let (moved (string-append home "-moved"))
             (rename-file home moved)
-@@ -136,8 +143,8 @@
+@@ -136,8 +144,8 @@
                (write-service-config! name (ServerConfig name: "test.example" identity: test-identity))
                (check (file-type (service-directory name home)) => 'directory))
              names)
@@ -2566,7 +2715,20 @@ index 05c722170..ab8b5eb60 100644
             (check (service-directory "ensemble/resolver/v0" home)
                    => (service-directory "/ensemble/resolver/v0" home))
             (using (config (read-service-config "ensemble/resolver/v0") : ServerConfig)
-@@ -271,7 +278,8 @@
+@@ -242,7 +250,11 @@
+                 (ServerConfig name: "test.example" identity: test-identity
+                               host-config: (HostConfig address-book-path: path)))
+               (using (loaded (read-server-config moved) : ServerConfig)
+-                (check loaded.host-config.address-book-path => path)))
++                (check loaded.host-config.address-book-path
++                       => (cond-expand
++                            ;; with a drive
++                            (windows (if (string-prefix? "/" path) (path-expand path) path))
++                            (else path)))))
+             '(":memory:" "/tmp/external-server-addresses.db"))))))
+     (test-case "every component configuration validates deserialized slots"
+       (with-config-directory
+@@ -271,7 +283,8 @@
           (check (server-keystore-path home) => (path-expand "keys" home))
           (check (server-capability-db-path home) => (path-expand "cap/db" home))
           (check (server-address-book-path home) => (path-expand "addr/db" home))
@@ -2756,6 +2918,20 @@ index 6acef9034..b8bb149da 100644
                      (publish-server-release! release sources root)))
                  (cond
                   (unchanged?
+diff --git a/src/std/ensemble/server/deployment.md b/src/std/ensemble/server/deployment.md
+index 6404c0e6c..7a483768f 100644
+--- a/src/std/ensemble/server/deployment.md
++++ b/src/std/ensemble/server/deployment.md
+@@ -368,7 +368,8 @@ including keys, releases and databases stored there. Treat ordinary
+ directories inside the home as exclusively owned. Keep shared data outside
+ the home and mount or link it where the application expects it. Unmount it
+ before purging. Purge refuses mount points, including Linux bind mounts on
+-the same device, and unlinks symbolic links without following them.
++the same device, and unlinks symbolic links and the junctions of Windows without
++following them.
+ 
+ The target takes deployment and startup locks, rechecks the identity and
+ renames the home before removing it. If removal is interrupted after the
 diff --git a/src/std/ensemble/server/local-runner.ss b/src/std/ensemble/server/local-runner.ss
 index bb107e5d2..a92308d51 100644
 --- a/src/std/ensemble/server/local-runner.ss
@@ -3073,6 +3249,22 @@ index 83a2c8e84..5e15d49ca 100644
 +                                      (else '(execve "/bin/pwd" '("pwd") '()))))))))
                => "/\n"))))))))
   (else (export)))
+diff --git a/src/std/ensemble/server/runner.md b/src/std/ensemble/server/runner.md
+index ba9479ad2..beec49938 100644
+--- a/src/std/ensemble/server/runner.md
++++ b/src/std/ensemble/server/runner.md
+@@ -28,6 +28,11 @@ working directory; the Server has already been closed. Successful exec does not
+ return. The launcher is responsible for supplying credentials again after exec;
+ the runner does not store the passphrase in launch settings.
+ 
++Windows can't replace the program of a process. There the replacement is a child
++with its own PID, and with the standard input and output of the runner. The first
++process waits for it and exits with its exit code. When the first process is
++ended, the replacement ends too. `ServerLaunch.executable` can be without `.exe`.
++
+ Logger failure, root supervisor failure, and exhausted restart intensity for a
+ system service root notify the runner. Application-root exhaustion stays under
+ supervision. The first accepted action or terminal failure wins the completion;
 diff --git a/src/std/ensemble/server/runner.ss b/src/std/ensemble/server/runner.ss
 index 9944071bc..9ade09fc4 100644
 --- a/src/std/ensemble/server/runner.ss
@@ -3228,6 +3420,47 @@ index 9944071bc..9ade09fc4 100644
  
  (def (runner-run (self : server-runner))
    => :fixnum
+diff --git a/src/std/ensemble/server/server-test.ss b/src/std/ensemble/server/server-test.ss
+index db47b6dd5..554e41782 100644
+--- a/src/std/ensemble/server/server-test.ss
++++ b/src/std/ensemble/server/server-test.ss
+@@ -19,6 +19,12 @@
+           :std/ensemble/server/util)
+   (export server-test)
+ 
++  ;; The separators that path-expand adds are \ on Windows.
++  (def (slashes path)
++    (cond-expand
++      (windows (string-map (lambda (c) (if (eqv? c #\\) #\/ c)) path))
++      (else path)))
++
+   (def test-passphrase #u8(11 22 33 44))
+ 
+   (def (with-server-home (proc : :procedure))
+@@ -111,10 +117,10 @@
+                (unwind-protect
+                  (begin
+                    (check (map car (take-events events 4)) => '(factory start factory start))
+-                   (check (server.status sys)
+-                          => [sys "system-options" (service-directory sys home) home "test.example"])
+-                   (check (server.status app)
+-                          => [app "application-options" (service-directory app home) home "test.example"])
++                   (check (map slashes (server.status sys))
++                          => (map slashes [sys "system-options" (service-directory sys home) home "test.example"]))
++                   (check (map slashes (server.status app))
++                          => (map slashes [app "application-options" (service-directory app home) home "test.example"]))
+                    (check (read-file-string (path-expand "started" (service-directory sys home))) => sys)
+                    (check (read-file-string (path-expand "started" (service-directory app home))) => app)
+                    (let (handle (server.service app))
+@@ -209,7 +215,7 @@
+                      (supervisor.restart! child))
+                    (let (events (take-events events 2))
+                      (check (car (car events)) => 'stop)
+-                     (check (caddr (cadr events)) => (service-directory name home)))
++                     (check (slashes (caddr (cadr events))) => (slashes (service-directory name home))))
+                    (using ((supervisor subtree : Supervisor)
+                            (status (supervisor.lookup child) : ChildStatus))
+                      (check (->> status.actor (!Status) proto:/actor/control)
 diff --git a/src/std/ensemble/server/util-test.ss b/src/std/ensemble/server/util-test.ss
 index 31e293464..d2a923df8 100644
 --- a/src/std/ensemble/server/util-test.ss
@@ -3249,11 +3482,25 @@ index 31e293464..d2a923df8 100644
             (using (loaded (read-server-config home) : ServerConfig)
               (check loaded.identity => config.identity)))))
        (test-case "key and capability mutations persist across scoped opens"
+diff --git a/src/std/ensemble/svc/app/httpd.md b/src/std/ensemble/svc/app/httpd.md
+index bafcc4345..b30471abb 100644
+--- a/src/std/ensemble/svc/app/httpd.md
++++ b/src/std/ensemble/svc/app/httpd.md
+@@ -81,6 +81,9 @@ group. Once ready, a control status request returns the group's current
+ `ExecutionGroupStatus`, including per-slot failures and restart counts.
+ Stopping the service unregisters all file views and removes the group.
+ 
++Windows can't share a listening address between processes, so there
++`new-httpd-worker-params` raises an error for more than one replica.
++
+ Worker slots are numbered from zero. For service `/app/httpd/v0`, slot 2
+ writes `request.log` in its private directory. Logger exposes its active
+ file and plain rotated archives under `/app/httpd/v0/worker/2`. A live
 diff --git a/src/std/ensemble/svc/app/httpd.ss b/src/std/ensemble/svc/app/httpd.ss
-index 4f1746c28..8b4c6091d 100644
+index 4f1746c28..af08c2f27 100644
 --- a/src/std/ensemble/svc/app/httpd.ss
 +++ b/src/std/ensemble/svc/app/httpd.ss
-@@ -40,7 +40,10 @@
+@@ -40,15 +40,25 @@
        (raise-bad-argument run-http-worker "qualified mux factory in the active release" factory))
      (using (server (new-http-server
                      (ServerConfig mux: (make-mux) listen: [address] log: sink
@@ -3265,7 +3512,23 @@ index 4f1746c28..8b4c6091d 100644
                     : Server)
        (server.start!)
        (unwind-protect
-@@ -99,6 +102,12 @@
+         (begin
+-          (write-config-object! dir (path-expand "ready" dir) [incarnation (getpid)])
++          (write-config-object! dir (path-expand "ready" dir) [incarnation (runner-pid)])
+           (thread-sleep! +inf.0))
+         (server.stop!)))))
+ 
++;; The PID that Exec knows. On Windows gxrun.exe starts the runtime as a child.
++(def (runner-pid)
++  => :integer
++  (cond-expand
++    (windows (getppid))
++    (else (getpid))))
++
+ (def (worker-directory (base : :string) (index : :fixnum))
+   => :string
+   (path-expand (number->string index) (path-expand "replicas" base)))
+@@ -99,6 +109,12 @@
                                environment: (environment : List := [])
                                dependencies: (dependencies : List := []))
    => ActorParams
@@ -3279,10 +3542,10 @@ index 4f1746c28..8b4c6091d 100644
      startup-timeout: 60 shutdown-timeout: 30
      run:
 diff --git a/src/std/ensemble/svc/sys/exec-test.ss b/src/std/ensemble/svc/sys/exec-test.ss
-index 22dfaf5a2..cd777b257 100644
+index 22dfaf5a2..a36fb71d7 100644
 --- a/src/std/ensemble/svc/sys/exec-test.ss
 +++ b/src/std/ensemble/svc/sys/exec-test.ss
-@@ -21,12 +21,36 @@
+@@ -21,12 +21,42 @@
            ./cap ./control
            (only-in ./exec/group execution-start-order execution-replica-count)
            ./exec ./fs)
@@ -3306,6 +3569,12 @@ index 22dfaf5a2..cd777b257 100644
 +      (else
 +       (let (path (string-append "/bin/" name))
 +         (if (file-exists? path) path (string-append "/usr/bin/" name))))))
++  ;; Point the uninstalled test binary at its build tree. Its libraries can be in PATH on Windows.
++  (def runtime-environment
++    [(string-append "GAMBOPT=~~=" (path-expand ".." (path-expand "~~bin")))
++     (cond-expand
++       (windows [(string-append "PATH=" (getenv "PATH" ""))])
++       (else [])) ...])
 +  (def true-program (unix-program "true"))
 +  (def false-program (unix-program "false"))
 +  (def sh-program (unix-program "sh"))
@@ -3324,7 +3593,29 @@ index 22dfaf5a2..cd777b257 100644
  
    (def (add-grants! (issuer : ucan/CapabilityContext) (receiver : ucan/CapabilityContext)
                      from to protocols)
-@@ -475,7 +499,7 @@
+@@ -341,7 +371,7 @@
+             (def other (public-key-bytes->did DID-KEY-ED25519-code (make-u8vector 32 12)))
+             (def local-root (public-key-bytes->did DID-KEY-ED25519-code (make-u8vector 32 13)))
+             (def config (ExecConfig podman: (and image "/usr/bin/podman")
+-                                    environment: [(string-append "GAMBOPT=~~=" (path-expand ".." (path-expand "~~bin")))]))
++                                    environment: runtime-environment))
+             (using (parent (create-server! "parent" pass directory: home) : ServerConfig)
+               (set! parent.host-config (test-host-config))
+               (write-server-config! home parent)
+@@ -464,18 +494,18 @@
+                       (job.wait timeout: 10))))
+                 (let (first (run-child #f))
+                   (check (run-child localhost4) => first)))
+-              (ExecConfig environment: [(string-append "GAMBOPT=~~=" (path-expand ".." (path-expand "~~bin")))]
++              (ExecConfig environment: runtime-environment
+                           grace: .1)))))
+       (test-case "a provisioned child supervises a subserver that launches a worker"
+         (with-exec-temp-dir "exec-nested-"
+           (lambda (root)
+             (def delegated (getenv "GERBIL_TEST_CGROUP_ROOT" #f))
+             (def contained? (and delegated #t))
+-            (def env [(string-append "GAMBOPT=~~=" (path-expand ".." (path-expand "~~bin")))])
++            (def env runtime-environment)
              (def marker (path-expand "worker" root))
              (def child (ExecSubserver name: "child" provisioned: #t))
              (def grandchild (ExecSubserver name: "grandchild" provisioned: #t))
@@ -3333,7 +3624,7 @@ index 22dfaf5a2..cd777b257 100644
                                      cgroup: contained?))
              (def (prepare parent pass slot (program : ExecSubserver) name params)
                (let (home (path-expand (string-append slot "/server") parent))
-@@ -491,7 +515,7 @@
+@@ -491,7 +521,7 @@
                  home))
              (with-exec-server root
                (lambda ((exec : Exec))
@@ -3342,9 +3633,16 @@ index 22dfaf5a2..cd777b257 100644
                          (job (exec.execute (ExecParams program: child cgroup: contained?)) : Execution))
                    (unwind-protect
                      (begin
-@@ -527,10 +551,11 @@
-                 (ExecConfig environment: [(string-append "GAMBOPT=~~=" build)]
-                             executions: groups)))
+@@ -522,15 +552,14 @@
+             (def worker (path-expand "worker.ss" root))
+             (def home (path-expand "server" root))
+             (def (module-config . groups)
+-              ;; Point the uninstalled test binary at its build tree.
+-              (let (build (path-expand ".." (path-expand "~~bin")))
+-                (ExecConfig environment: [(string-append "GAMBOPT=~~=" build)]
+-                            executions: groups)))
++              (ExecConfig environment: runtime-environment
++                          executions: groups))
              (def expected
 -              (string->utf8 (string-append "--debug|" (path-expand "exec/web/replicas/0/.gerbil" home) "\n")))
 +              (string-append "--debug|" (path-expand "exec/web/replicas/0/.gerbil" home) "\n"))
@@ -3356,7 +3654,7 @@ index 22dfaf5a2..cd777b257 100644
                  (job.detach)))
              (create-directory lib)
              (write-file-string dep
-@@ -624,7 +649,7 @@
+@@ -624,7 +653,7 @@
             (string-append "#{std/ensemble/svc/sys/exec/interface#ExecConfig::t "
                            "capacity: 32 replay-size: 65536 grant-ttl: 3600 environment: () "
                            "helper: \"~~bin/gxexec\" grace: 5 cgroup-root: #f}")))
@@ -3365,7 +3663,7 @@ index 22dfaf5a2..cd777b257 100644
          (def (spec name . deps)
            (ExecutionSpec name: name params: params dependencies: deps))
          (check (execution-start-order legacy) => [])
-@@ -657,9 +682,9 @@
+@@ -657,9 +686,9 @@
                    (job.detach)))
                (ExecConfig capacity: 3 executions:
                  [(ExecutionSpec name: "site/web" dependencies: ["base"] replicas: 2
@@ -3377,7 +3675,7 @@ index 22dfaf5a2..cd777b257 100644
                (lambda (home) (write-execution-config! "site/web" 8080 home))))))
  
        (test-case "a failed startup group rolls back earlier processes and the home can restart"
-@@ -670,8 +695,8 @@
+@@ -670,8 +699,8 @@
                     (pass #u8(1 3 5))
                     (system [(cons actor:/sys/exec new-exec-params)])
                     (base (ExecutionSpec name: "base"
@@ -3388,7 +3686,7 @@ index 22dfaf5a2..cd777b257 100644
                (create-server! "rollback.example" pass directory: home)
                (write-service-config! actor:/sys/exec
                  (ExecConfig executions: [base (ExecutionSpec name: "bad" dependencies: ["base"]
-@@ -695,9 +720,9 @@
+@@ -695,9 +724,9 @@
                        (def cgroup? (and (getenv "GERBIL_TEST_CGROUP_ROOT" #f) #t))
                        (def spec
                          (ExecutionSpec name: "web" replicas: 2 restart: 'permanent shared: "share"
@@ -3400,7 +3698,7 @@ index 22dfaf5a2..cd777b257 100644
                        (using ((pool (exec.execute-group spec) : ExecutionGroup)
                                (again (exec.group "web") : ExecutionGroup)
                                (initial (again.status) : ExecutionGroupStatus)
-@@ -715,10 +740,10 @@
+@@ -715,10 +744,10 @@
                          (check-exception (exec.execute (ExecParams program: true-program)) actor-error?)
                          (using ((io (first.attach) : ExecutionIO)
                                  (output (io.stdout) : Reader))
@@ -3415,7 +3713,7 @@ index 22dfaf5a2..cd777b257 100644
                            (first.detach))
                          (first.signal SIGKILL)
                          (wait-member pool 0
-@@ -743,7 +768,7 @@
+@@ -743,7 +772,7 @@
                (lambda ((exec : Exec))
                  (using ((pool (exec.execute-group
                                 (ExecutionSpec name: "environment" shared: "site"
@@ -3424,7 +3722,7 @@ index 22dfaf5a2..cd777b257 100644
                                             environment: ["TERM=" "GERBIL_EXEC_CONFIG=conf"
                                                           "GERBIL_EXEC_PRIVATE=private" "GERBIL_EXEC_SHARED=site"]
                                             arguments: ["-c" "test \"$TERM|$GERBIL_EXEC_CONFIG|$GERBIL_EXEC_PRIVATE|$GERBIL_EXEC_SHARED\" = '|conf|private|site'"])))
-@@ -774,13 +799,14 @@
+@@ -774,13 +803,14 @@
                    (failing.remove))
                  (using ((pool (exec.execute-group
                                 (ExecutionSpec name: "task" restart: 'permanent private: #f shared: "site"
@@ -3443,7 +3741,7 @@ index 22dfaf5a2..cd777b257 100644
                    (run.stop)
                    (using (status (run.wait) : ExecutionExit)
                      (check status.signal => SIGTERM))
-@@ -795,7 +821,7 @@
+@@ -795,7 +825,7 @@
            (lambda (home)
              (with-exec-server home
                (lambda ((exec : Exec))
@@ -3452,7 +3750,7 @@ index 22dfaf5a2..cd777b257 100644
                  (def spec (ExecutionSpec name: "base" params: params))
                  (check-exception
                   (exec.execute-group (ExecutionSpec name: "base"
-@@ -839,7 +865,7 @@
+@@ -839,7 +869,7 @@
              (let (pid
                    (with-exec-server home
                      (lambda ((exec : Exec))
@@ -3461,7 +3759,7 @@ index 22dfaf5a2..cd777b257 100644
                                (info (run.status) : ExecutionInfo)
                                (io (run.attach) : ExecutionIO)
                                (input (io.stdin) : Writer))
-@@ -869,7 +895,7 @@
+@@ -869,7 +899,7 @@
                                   actor-error?)
                  (check-exception (exec.execute (ExecParams program: true-program cgroup: #t)) actor-error?)
                  (using ((job (exec.execute
@@ -3470,7 +3768,7 @@ index 22dfaf5a2..cd777b257 100644
                                            arguments: ["-c" "cat; printf err >&2; exit 7"]))
                               : Execution)
                          (io (job.attach) : ExecutionIO)
-@@ -882,7 +908,7 @@
+@@ -882,7 +912,7 @@
                      (check result.code => 7))
                    (check-exception (exec.execute (ExecParams program: true-program)) actor-error?)
                    (io.close))
@@ -3479,7 +3777,7 @@ index 22dfaf5a2..cd777b257 100644
                          (io (job.attach) : ExecutionIO)
                          (input (io.stdin) : Writer)
                          (output (io.stdout) : Reader))
-@@ -907,7 +933,7 @@
+@@ -907,7 +937,7 @@
                  (for-each
                   (lambda (policy)
                     (using ((job (exec.execute
@@ -3488,7 +3786,7 @@ index 22dfaf5a2..cd777b257 100644
                                               terminal: #t on-disconnect: policy))
                                  : Execution)
                             (io (job.attach) : ExecutionIO))
-@@ -921,7 +947,7 @@
+@@ -921,7 +951,7 @@
                       (using (result (job.wait timeout: 10) : ExecutionExit)
                         (check result.signal => SIGTERM))))
                   '(stop detach))
@@ -3497,6 +3795,21 @@ index 22dfaf5a2..cd777b257 100644
                              : Execution)
                    (check-exception (job.wait timeout: .05) Timeout?)
                    (job.stop)
+diff --git a/src/std/ensemble/svc/sys/exec.md b/src/std/ensemble/svc/sys/exec.md
+index 72f96ef20..07d78515a 100644
+--- a/src/std/ensemble/svc/sys/exec.md
++++ b/src/std/ensemble/svc/sys/exec.md
+@@ -41,6 +41,10 @@ environment uses `ExecConfig.environment`, which defaults to an empty list.
+ The service requires `gxexec` for process group cleanup. Set `ExecConfig.helper`
+ to its deployed path when the tool lives outside the Gerbil bin directory.
+ 
++On Windows the service needs no `gxexec`: each execution is in a job object, and
++all its processes end with it. A stop ends them at once, because Windows has no
++signal that asks a process to end. There are no cgroups or containers.
++
+ `executions` lists execution status records. Use `execution(id)` to obtain a
+ fresh grant. An execution supports status, wait, signal, stop, attach and detach.
+ Closing the stdin writer delivers pipe EOF. Terminal attachments support resize
 diff --git a/src/std/ensemble/svc/sys/exec/bootstrap.ss b/src/std/ensemble/svc/sys/exec/bootstrap.ss
 index 96e2c807d..3efe5cf3a 100644
 --- a/src/std/ensemble/svc/sys/exec/bootstrap.ss
@@ -3596,7 +3909,7 @@ index 0381d4c2c..8762f589f 100644
      (let* ((env (or params.environment config.environment))
             (path (if endpoint (path-expand "~~bin/gxrun") params.program))
 diff --git a/src/std/ensemble/svc/sys/fs-test.ss b/src/std/ensemble/svc/sys/fs-test.ss
-index be0a606ec..8121b703d 100644
+index be0a606ec..bc005520d 100644
 --- a/src/std/ensemble/svc/sys/fs-test.ss
 +++ b/src/std/ensemble/svc/sys/fs-test.ss
 @@ -9,6 +9,7 @@
@@ -3613,11 +3926,26 @@ index be0a606ec..8121b703d 100644
                              (reader.close)))
 -                        (create-symbolic-link home (string-append root "/tree/link"))
 +                        (create-directory-link home (string-append root "/tree/link"))
-+                        (check (map (lambda ((entry :- FSEntry)) entry.kind) (fs.list "share" "tree"))
-+                               => '(directory symlink file))
++                        (using (entry (fs.stat "share" "tree/link") : FSEntry)
++                          (check entry.kind => 'symlink))
                          (check-exception (fs.delete "share" "tree") ActorError?)
                          (check (fs.delete "share" "tree" recursive: #t) => #t)
                          (check (directory-files root) => [])
+diff --git a/src/std/ensemble/svc/sys/fs.md b/src/std/ensemble/svc/sys/fs.md
+index 83976ba2f..21e223ef6 100644
+--- a/src/std/ensemble/svc/sys/fs.md
++++ b/src/std/ensemble/svc/sys/fs.md
+@@ -35,7 +35,9 @@ beginning with the reserved staging prefix `.fs-upload-` are rejected. Other nam
+ are literal: `~` is an ordinary character and is never expanded. Parent
+ components must be directories, not symlinks. Downloads and replacement uploads
+ require regular files. Stat/list can report symlinks; deletion removes the link
+-itself and never follows it. Special files are not downloadable or upload targets.
++itself and never follows it. A junction of Windows counts as a symlink there.
++Names that Windows would open as another file, such as `con` or `a:b`, are
++rejected on Windows. Special files are not downloadable or upload targets.
+ 
+ These checks constrain remote requests; they are not a sandbox against adversarial
+ concurrent OS namespace changes. Other services sharing a root must coordinate
 diff --git a/src/std/ensemble/svc/sys/fs/files.ss b/src/std/ensemble/svc/sys/fs/files.ss
 index ea11189f8..ee00b9539 100644
 --- a/src/std/ensemble/svc/sys/fs/files.ss
@@ -3728,8 +4056,21 @@ index cd949b15e..0ee7c29c3 100644
      (log.debug "directory created" root: name path: path)))
  
  (def (fs-delete (self      : fs-service)
+diff --git a/src/std/ensemble/svc/sys/loader/files.md b/src/std/ensemble/svc/sys/loader/files.md
+index 6fa5cd129..d08126922 100644
+--- a/src/std/ensemble/svc/sys/loader/files.md
++++ b/src/std/ensemble/svc/sys/loader/files.md
+@@ -109,6 +109,8 @@ reaches the core loader. There is no override.
+ 
+ Deletes one committed directory recursively and returns whether it existed. The
+ actor enforces transfer reservations and serializes deletion with native loading.
++On Windows the artifact of a loaded module can't be deleted: it moves to a staging
++directory, which goes when the service starts again.
+ 
+ #### loader-open-directory
+ 
 diff --git a/src/std/ensemble/svc/sys/loader/files.ss b/src/std/ensemble/svc/sys/loader/files.ss
-index 52cc822fe..6e0a5529f 100644
+index 52cc822fe..68860dbd5 100644
 --- a/src/std/ensemble/svc/sys/loader/files.ss
 +++ b/src/std/ensemble/svc/sys/loader/files.ss
 @@ -2,9 +2,11 @@
@@ -3754,7 +4095,43 @@ index 52cc822fe..6e0a5529f 100644
      (raise-bad-argument Loader "nonempty upload name without slash or leading dot" name))
    (path-expand (string-append "./" name) directory))
  
-@@ -95,7 +98,7 @@
+@@ -45,7 +48,11 @@
+     (for-each
+      (lambda ((name :- :string))
+        (when (string-prefix? loader-staging-prefix name)
+-         (delete-file-or-directory (path-expand name uploads) #t)))
++         (let (path (path-expand name uploads))
++           (cond-expand
++             ;; the artifact of a deleted upload can still be loaded
++             (windows (ignore-errors (delete-file-or-directory path #t)))
++             (else (delete-file-or-directory path #t))))))
+      (directory-files [path: uploads ignore-hidden: 'dot-and-dot-dot]))
+     uploads))
+ 
+@@ -70,7 +77,21 @@
+   => :boolean
+   (let (entry (loader-upload-directory directory name))
+     (and (file-exists? entry)
+-         (begin (delete-file-or-directory entry #t) #t))))
++         (begin
++           (cond-expand
++             (windows
++              ;; Windows can move the file of a loaded module, but not delete it. The next
++              ;; start of the service deletes it.
++              (let ((artifact (loader-artifact-path entry))
++                    (deleted (parameterize ((current-temporary-directory directory))
++                               (make-temporary-file-name loader-staging-prefix))))
++                (create-private-directory deleted)
++                (when (file-exists? artifact)
++                  (rename-file artifact (loader-artifact-path deleted)))
++                (delete-file-or-directory entry #t)
++                (ignore-errors (delete-file-or-directory deleted #t))))
++             (else (delete-file-or-directory entry #t)))
++           #t))))
+ 
+ (defclass loader-upload
+   ((metadata    : ModuleUpload)
+@@ -95,7 +116,7 @@
                (string-empty? metadata.loader)
                (string-empty? metadata.version))
        (raise-contract-violation Loader.upload "module name, loader name and Gerbil version must be nonempty"))
@@ -3995,6 +4372,54 @@ index a923a03ff..5ec658608 100644
 +       (cond-expand
 +         ((and ,(compilation-target? C) windows) (not (tty? port)))
 +         (else #t))))
+diff --git a/src/std/io/filename.md b/src/std/io/filename.md
+new file mode 100644
+index 000000000..200e09615
+--- /dev/null
++++ b/src/std/io/filename.md
+@@ -0,0 +1,42 @@
++# File names in requests
++
++Check a path from a request before a program opens a file with it. Windows
++opens another file for some names, such as `con`, `a.ss.` or `a:b`.
++
++```scheme
++(import :std/io/filename)
++```
++
++## Exports
++
++| Binding | Purpose |
++| --- | --- |
++| [`file-names?`](#file-names) | Check the parts of a path. |
++| [`servlet-file?`](#servlet-file) | Check for the extension `.ss`. |
++
++See also [File I/O](file.md).
++
++## Reference
++
++### Procedures
++
++#### file-names?
++
++```scheme def
++(def (file-names? (path : :string))
++  => :boolean)
++```
++
++Whether each part of `path`, between slashes, is the name of a file and nothing
++else. On Windows it is false for a part with `\`, `:`, a control character or
++one of `*?"<>|`, for one that ends in a dot or a space, and for the names of
++devices. On other systems it is always true. The caller checks for `..`.
++
++#### servlet-file?
++
++```scheme def
++(def (servlet-file? (path : :string))
++  => :boolean)
++```
++
++Whether the extension of `path` is `.ss`, on Windows in upper or lower case.
 diff --git a/src/std/io/filename.ss b/src/std/io/filename.ss
 new file mode 100644
 index 000000000..aef2d0c29
@@ -6910,6 +7335,31 @@ index 125e4cbba..eb01731ea 100644
  (import :std/ffi
          :std/os/error)
  (export native-available-memory)
+diff --git a/src/std/os/memory.md b/src/std/os/memory.md
+index df056d76c..8c6468f61 100644
+--- a/src/std/os/memory.md
++++ b/src/std/os/memory.md
+@@ -3,7 +3,7 @@
+ ## Overview
+ 
+ `:std/os/memory` reports a byte-count snapshot for resource planning on Linux,
+-Darwin/macOS, FreeBSD, OpenBSD, NetBSD and DragonFly BSD. It contains no
++Darwin/macOS, FreeBSD, OpenBSD, NetBSD, DragonFly BSD and Windows. It contains no
+ application-specific budget policy. Native VM statistics are platform-specific
+ estimates, not a universal equivalent of Linux's `MemAvailable`.
+ 
+@@ -15,6 +15,11 @@ allocation.
+ (import :std/os/memory)
+ ```
+ 
++### Windows
++
++On Windows it is the free physical memory, or what this process can still commit
++if that is less.
++
+ ### Linux
+ 
+ On Linux, detection reads `MemAvailable` from `/proc/meminfo`, not `MemTotal` or
 diff --git a/src/std/os/pid.ss b/src/std/os/pid.ss
 index ab85cc059..b405717fd 100644
 --- a/src/std/os/pid.ss
@@ -10188,11 +10638,52 @@ index c479b0cdf..b2b918107 100644
                (loop)))))))
    (unwind-protect
      (begin
+diff --git a/src/std/string/path-test.ss b/src/std/string/path-test.ss
+index dda878ac3..022ba5402 100644
+--- a/src/std/string/path-test.ss
++++ b/src/std/string/path-test.ss
+@@ -147,6 +147,8 @@
+     (test-case "absolute-path?"
+       (check (absolute-path? "/foo") => #t)
+       (check (absolute-path? "foo") => #f)
++      (check (absolute-path? "C:\\foo") => (cond-expand (windows #t) (else #f)))
++      (check (absolute-path? "C:foo") => #f)
+       (check (absolute-path? 'foo) => #f)
+       (check (absolute-path? 42) => #f)
+       (check (absolute-path? #f) => #f)
+@@ -161,12 +163,13 @@
+     (test-case "ensure-absolute-path"
+       (check (ensure-absolute-path "/foo" #f) => "/foo")
+       (check (ensure-absolute-path "/foo" error) => "/foo")
+-      (check (ensure-absolute-path "foo" "/bar") => "/bar/foo")
+-      (check (ensure-absolute-path "foo" current-directory) => (subpath (current-directory) "foo"))
+-      (check (ensure-absolute-path "foo" #f) => (subpath (current-directory) "foo"))
++      (check (ensure-absolute-path "foo" "/bar") => (path-expand "foo" "/bar"))
++      (check (ensure-absolute-path "foo" current-directory) => (path-expand "foo" (current-directory)))
++      (check (ensure-absolute-path "foo" #f) => (path-expand "foo" (current-directory)))
+       (check-exception (ensure-absolute-path "foo" "bar") true))
+     (test-case "path-maybe-normalize"
+-      (check (path-maybe-normalize "/etc/.") => (path-normalize "/etc/"))
++      (let (dir (cond-expand (windows "/") (else "/etc/")))
++        (check (path-maybe-normalize (string-append dir ".")) => (path-normalize dir)))
+       (check (path-maybe-normalize "/../../../does////../not/../exist/../etc") => "/etc"))
+     (test-case "path-enough"
+       (check (path-enough "/home/user/.gerbil/lib" "/home/user") => ".gerbil/lib")
 diff --git a/src/std/string/path.md b/src/std/string/path.md
-index ff28700fb..cc2b94fae 100644
+index ff28700fb..4cea2b3db 100644
 --- a/src/std/string/path.md
 +++ b/src/std/string/path.md
-@@ -426,7 +426,7 @@ Given a `path`, keep only its directory portion, then simplify it.
+@@ -140,7 +140,8 @@ Raise an error if the designator is invalid or does not designate an absolute pa
+   => :boolean)
+ ```
+ 
+-Given `path`, a string, return true if that `path` is absolute.
++Given `path`, a string, return true if that `path` is absolute. On Windows this
++is also so for a path that starts with `"\\"`, or with a drive and a separator.
+ 
+ We only support POSIX paths, where a path absolute iff it starts with `"/"`.
+ In a hypothetical future where we better support Windows,
+@@ -426,7 +427,7 @@ Given a `path`, keep only its directory portion, then simplify it.
  
  Given a `top` path and any number of `sub-components`, all of them strings,
  construct a path made by joining `top` and all the `sub-components` in order
@@ -10201,8 +10692,18 @@ index ff28700fb..cc2b94fae 100644
  
  ::: tip Examples:
  ```scheme
+@@ -452,7 +453,8 @@ a path that, when used with `path-expand` with defaults `base-path`, yields
+ The comparison is lexical and does not touch the filesystem: `"."` and `".."`
+ are not resolved (use `path-simplify` first if they should count), and a run of
+ several `"/"` counts as one. Both paths must be absolute, or both relative. An
+-empty relative `base-path` returns `maybe-subpath` unchanged.
++empty relative `base-path` returns `maybe-subpath` unchanged. On Windows `"\\"`
++is a separator like `"/"`, but upper and lower case are different, as elsewhere.
+ 
+ ::: tip Examples:
+ ```scheme
 diff --git a/src/std/string/path.ss b/src/std/string/path.ss
-index 4af943dee..bb953ab83 100644
+index 4af943dee..6a8cb077a 100644
 --- a/src/std/string/path.ss
 +++ b/src/std/string/path.ss
 @@ -28,7 +28,19 @@
@@ -10254,6 +10755,23 @@ index 4af943dee..bb953ab83 100644
                                           lb))
                                   (len (- jb ib))
                                   (js (+ is len)))
+@@ -99,7 +114,15 @@
+ 
+ (def (path-absolute? (path : :string))
+   => :boolean
+-  (string-prefix? "/" path))
++  (cond-expand
++    (windows
++     (def (slash? i)
++       (and (memv (string-ref path i) '(#\/ #\\)) #t))
++     (let (n (string-length path))
++       (or (and (fx> n 0) (slash? 0))
++           ;; C:\dir, but C:dir is relative to the directory of that drive
++           (and (fx> n 2) (eqv? (string-ref path 1) #\:) (slash? 2)))))
++    (else (string-prefix? "/" path))))
+ 
+ (def (absolute-path? path)
+   => :boolean
 diff --git a/src/std/text/markup/sink.ss b/src/std/text/markup/sink.ss
 index 958821fa8..f32db1bd0 100644
 --- a/src/std/text/markup/sink.ss

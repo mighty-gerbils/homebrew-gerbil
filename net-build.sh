@@ -6,6 +6,7 @@ cd gerbil
 export GERBIL_BUILD_CORES=$(nproc)
 cd src
 find . -name .git -prune -o -type f -exec touch -d 2026-01-01 {} +
+xargs touch < ../../changed.txt
 time ./build.sh stdlib
 time ./build.sh tools
 ls -l ../build/bin
