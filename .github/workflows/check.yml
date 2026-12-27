@@ -1,27 +1,30 @@
-# Start-up speed of the expander and the JavaScript REPL: v0.19.1-staging of
-# https://git.cons.io/mighty-gerbils/gerbil with the patches of each variant (none for base).
-#   js-compile-hints: V8 compile hints on the std modules (and GERBIL_JS_COMPILE_HINTS=all)
-#   expander-prelude-eq: an eq table for the prelude context of a module
-#   expander-lazy-type-props: that and a fast path for (%#ref id) properties
-# Each job builds Gerbil with target js, runs the tests, times imports in gxi, then makes
-# the doc site with the REPL, an artifact for timing the REPL in a browser.
-name: check expander-speed
+# PR #1839 of https://git.cons.io/mighty-gerbils/gerbil (compact per-section syntax-quote and
+# mark vector tables in the compiler) against v0.19.1-staging, on the same runner type:
+#   base                    v0.19.1-staging
+#   pr1839                  with the PR's commit 24467a67c
+#   pr1839-iface-ext-once   with that and #1847 (iface-ext-once), which also changes compiled output
+# Each job builds with target js, timing stage1, stdlib and build-js, measures the sizes of the
+# compiled output, times imports in gxi, runs the tests (C, JS packages, test/run.mjs node), and
+# makes the doc site. The REPL (build-js/repl) and the logs are artifacts.
+name: check pr-1839
 on:
   push:
-    branches: ["check/expander-speed"]
+    branches: ["check/pr-1839"]
 permissions:
   contents: read
 defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  COMMIT: 7c097183055c54a8f7f5f091ece4cc871c8115f8
+  COMMIT: e1582ae144d0d447c6b174d62adf1875b44670f2
+  # failing on v0.19.1-staging already
+  KNOWN_FAILURES: "std/net/http/server/proxy-tls-test.ss lang/c/import-test.ss"
 jobs:
   check:
     strategy:
       fail-fast: false
       matrix:
-        variant: [base, js-compile-hints, expander-prelude-eq, expander-lazy-type-props]
+        variant: [base, pr1839, pr1839-iface-ext-once]
     name: ${{ matrix.variant }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -38,46 +41,114 @@ jobs:
       - name: Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config time
           echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
           mkdir -p "$LOGS"
-          nproc; free -g
+          { nproc; free -g; grep -m1 'model name' /proc/cpuinfo; } | tee "$LOGS/runner.txt"
       - name: Source
         run: |
           git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
           cd "$SRC"
           git checkout -q "$COMMIT"
           for p in "$GITHUB_WORKSPACE"/check/patches/${{ matrix.variant }}/*.patch; do
-            [ -f "$p" ] && git -c user.name=check -c user.email=check@localhost am -q "$p"
+            [ -f "$p" ] && git -c user.name=check -c user.email=check@localhost am -3 -q "$p"
           done
-          git log --oneline -3 | tee "$LOGS/source.txt"
-      - name: Build
+          git log --oneline -4 | tee "$LOGS/source.txt"
+      - name: Build (timed stages)
         working-directory: gerbil
         run: |
           ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= --enable-targets=js > "$LOGS/configure.log" 2>&1
-          make -j"$(nproc)" > "$LOGS/make.log" 2>&1 || { tail -200 "$LOGS/make.log"; exit 1; }
-          tail -5 "$LOGS/make.log"
+          # stage NAME CMD...: run it, appending wall, user and sys seconds to times.txt
+          stage() {
+            n=$1; shift
+            /usr/bin/time -o "$LOGS/time-$n.txt" -f "$n wall %e user %U sys %S maxrss_kb %M" "$@" > "$LOGS/make-$n.log" 2>&1 \
+              || { tail -200 "$LOGS/make-$n.log"; exit 1; }
+            cat "$LOGS/time-$n.txt" | tee -a "$LOGS/times.txt"
+          }
+          stage boot make -j"$(nproc)" boot
+          stage stage0 make -j"$(nproc)" stage0
+          stage stage1 make -j"$(nproc)" stage1
+          stage stdlib make -j"$(nproc)" stdlib
+          stage libgerbil make -j"$(nproc)" libgerbil
+          stage lang ./build.sh lang
+          stage tools make -j"$(nproc)" tools
+      - name: Sizes of the C output
+        working-directory: gerbil
+        run: bash "$GITHUB_WORKSPACE/check/bench/sizes.sh" c | tee "$LOGS/sizes-c.txt"
       - name: Time imports in gxi
         working-directory: gerbil
         run: sh "$GITHUB_WORKSPACE/check/bench/gxi-imports.sh" 15 2>&1 | tee "$LOGS/gxi-imports.log"
-      - name: Gerbil tests
-        if: ${{ !cancelled() && matrix.variant != 'js-compile-hints' }}
-        working-directory: gerbil
-        run: |
-          ./build.sh test --parallel "$(nproc)" gerbil/test/... std/... lang/... tools/... > "$LOGS/test.log" 2>&1 \
-            || { grep -iE 'FAIL|ERROR' "$LOGS/test.log" | tail -80; exit 1; }
-          tail -20 "$LOGS/test.log"
-      - name: Gerbil in JavaScript (build.sh build-js)
+      - name: Gerbil in JavaScript (build.sh build-js, timed)
         if: ${{ !cancelled() }}
         working-directory: gerbil
-        run: ./run.sh src/gerbil/js/build.sh "$SRC/build-js" > "$LOGS/build-js.log" 2>&1 || { tail -100 "$LOGS/build-js.log"; exit 1; }
-      - name: JavaScript packages (pnpm install, build, test)
+        run: |
+          /usr/bin/time -o "$LOGS/time-build-js.txt" -f "build-js wall %e user %U sys %S maxrss_kb %M" \
+            ./run.sh src/gerbil/js/build.sh "$SRC/build-js" > "$LOGS/build-js.log" 2>&1 || { tail -100 "$LOGS/build-js.log"; exit 1; }
+          cat "$LOGS/time-build-js.txt" | tee -a "$LOGS/times.txt"
+          bash "$GITHUB_WORKSPACE/check/bench/sizes.sh" js | tee "$LOGS/sizes-js.txt"
+      - name: JavaScript packages (pnpm install, build)
         if: ${{ !cancelled() }}
         working-directory: gerbil/src/gerbil/js
         run: |
-          pnpm install --no-frozen-lockfile > "$LOGS/pnpm-install.log" 2>&1
-          BUILD_DIR="$SRC/build-js" pnpm build 2>&1 | tee "$LOGS/pnpm-build.log"
-          pnpm test 2>&1 | tee "$LOGS/pnpm-test.log"
+          pnpm install --frozen-lockfile > "$LOGS/pnpm-install.log" 2>&1
+          /usr/bin/time -o "$LOGS/time-pnpm-build.txt" -f "pnpm-build wall %e user %U sys %S maxrss_kb %M" \
+            env BUILD_DIR="$SRC/build-js" pnpm build > "$LOGS/pnpm-build.log" 2>&1 || { tail -100 "$LOGS/pnpm-build.log"; exit 1; }
+          cat "$LOGS/time-pnpm-build.txt" | tee -a "$LOGS/times.txt"
+          cd "$SRC" && bash "$GITHUB_WORKSPACE/check/bench/sizes.sh" dist | tee "$LOGS/sizes-dist.txt"
+          cd src/gerbil/js/gerbil-scheme
+          pnpm pack --pack-destination "$RUNNER_TEMP" > "$LOGS/pnpm-pack.log" 2>&1
+          ls -l "$RUNNER_TEMP"/gerbil-scheme-*.tgz | tee -a "$LOGS/sizes-dist.txt"
+          echo "unpacked: $(tar -xzOf "$RUNNER_TEMP"/gerbil-scheme-*.tgz | wc -c)" | tee -a "$LOGS/sizes-dist.txt"
+      - name: Trim (trim.mjs and trim-check.mjs on dist/std, and on format and iter)
+        if: ${{ !cancelled() }}
+        working-directory: gerbil/src/gerbil/js/gerbil-scheme
+        run: |
+          node trim.mjs "$RUNNER_TEMP/trim-all" dist/std 2>&1 | tee "$LOGS/trim.txt"
+          node trim-check.mjs "$RUNNER_TEMP/trim-all/gerbil.js" dist/std 2>&1 | tee -a "$LOGS/trim.txt"
+          node trim.mjs "$RUNNER_TEMP/trim-two" dist/std/format.js dist/std/iter.js 2>&1 | tee -a "$LOGS/trim.txt"
+          node trim-check.mjs "$RUNNER_TEMP/trim-two/gerbil.js" dist/std/format.js dist/std/iter.js 2>&1 | tee -a "$LOGS/trim.txt"
+      - name: Tests of the packages
+        if: ${{ !cancelled() }}
+        working-directory: gerbil/src/gerbil/js
+        run: |
+          set +e
+          status=0; summary=""
+          for p in gambit/gambit-scheme gambit/gambit-loader gerbil-scheme gerbil-loader socket-proxy; do
+            echo "::group::test $p"
+            (cd "$p" && timeout 1200 pnpm test) > "$LOGS/pnpm-test-$(basename $p).log" 2>&1; r=$?
+            tail -30 "$LOGS/pnpm-test-$(basename $p).log"
+            echo "::endgroup::"
+            summary="$summary$p exit $r"$'\n'; [ $r = 0 ] || status=1
+          done
+          timeout 600 pnpm exec tsc > "$LOGS/tsc.log" 2>&1; r=$?
+          summary="${summary}tsc exit $r"$'\n'; [ $r = 0 ] || status=1
+          printf '%s' "$summary" | tee "$LOGS/pnpm-test-summary.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: test/run.mjs node
+        if: ${{ !cancelled() }}
+        working-directory: gerbil/src/gerbil/js
+        run: timeout 1200 node test/run.mjs node 2>&1 | tee "$LOGS/run-mjs-node.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: repl-${{ matrix.variant }}
+          path: gerbil/build-js/repl
+          retention-days: 14
+      - name: Gerbil tests (C)
+        if: ${{ !cancelled() }}
+        working-directory: gerbil
+        run: |
+          set +e
+          ./build.sh test --parallel "$(nproc)" gerbil/test/... std/... lang/... tools/... > "$LOGS/test.log" 2>&1
+          echo "exit $?"
+          sed -n '/^FAILED MODULES/,$p' "$LOGS/test.log" | tee "$LOGS/test-failures.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          tail -5 "$LOGS/test.log"
+          new=0
+          for m in $(sed -n 's/^  \([^:]*\): .*/\1/p' "$LOGS/test-failures.txt"); do
+            case " $KNOWN_FAILURES " in *" $m "*) ;; *) echo "NEW FAILURE: $m"; new=1 ;; esac
+          done
+          grep -q 'HARNESS-OK\|MODULE-OK' "$LOGS/test.log" || { echo "no test ran"; exit 1; }
+          exit $new
       - name: Doc site (make doc)
         if: ${{ !cancelled() }}
         working-directory: gerbil
@@ -85,27 +156,7 @@ jobs:
           (cd doc/app && pnpm install --no-frozen-lockfile) > "$LOGS/doc-app-install.log" 2>&1
           make doc > "$LOGS/make-doc.log" 2>&1 || { tail -100 "$LOGS/make-doc.log"; exit 1; }
           test -f build/doc/repl/index.html
-          git log -1 --format='%H %s' > build/doc/BUILD-INFO.txt
-      - name: The REPL's repl.js and core.js with GERBIL_JS_COMPILE_HINTS=all
-        if: ${{ matrix.variant == 'js-compile-hints' }}
-        working-directory: gerbil/src/gerbil/js/gerbil-scheme
-        run: |
-          GERBIL_JS_COMPILE_HINTS=all BUILD_DIR="$SRC/build-js" node build.mjs
-          mkdir -p "$SRC/hints-all"
-          cp "$SRC/build-js/repl/repl.js" "$SRC/build-js/repl/core.js" "$SRC/hints-all/"
-          head -c 40 "$SRC/hints-all/repl.js"; echo
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: doc-site-${{ matrix.variant }}
-          path: gerbil/build/doc
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        if: ${{ matrix.variant == 'js-compile-hints' }}
-        with:
-          name: hints-all
-          path: gerbil/hints-all
-          retention-days: 14
+          du -sb build/doc build/doc/repl | tee "$LOGS/sizes-doc.txt"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

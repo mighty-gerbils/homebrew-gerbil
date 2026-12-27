@@ -1,0 +1,441 @@
+From 24467a67ca5a5283b9bdf1377b531422944cd116 Mon Sep 17 00:00:00 2001
+From: guangtao <gtrunsec@hardenedlinux.org>
+Date: Sun, 27 Dec 2026 11:59:14 +0800
+Subject: [PATCH] gerbil/compiler: compact per-section syntax-quote and mark
+ vector tables
+
+Replace per-identifier top-level syntax-quote and mark definitions in phase and runtime sections with at most two per-section vector tables initialized via unshadowable ##... primitives. Preserve v0.19 5-slot syntax-quote layout, external quote contexts, inline SSI box lifts, and per-section runtime identifier scoping across nested modules.
+---
+ src/gerbil/compiler/compile.ss                | 234 +++++++++++++++---
+ src/gerbil/compiler/driver.ss                 |   8 +-
+ .../syntax-quote-table.ss                     |  74 ++++++
+ src/gerbil/test/compiler-test.ss              |  24 +-
+ 4 files changed, 307 insertions(+), 33 deletions(-)
+ create mode 100644 src/gerbil/test/compiler-test-support/syntax-quote-table.ss
+
+diff --git a/src/gerbil/compiler/compile.ss b/src/gerbil/compiler/compile.ss
+index 67423c08d..35668209a 100644
+--- a/src/gerbil/compiler/compile.ss
++++ b/src/gerbil/compiler/compile.ss
+@@ -1229,52 +1229,228 @@ namespace: gxc
+      (cons 'begin (reverse (fold-runtime-imports load [] #'imports))))))
+ 
+ ;;; runtime-phi
++(defstruct compile-lift-state
++  ((marks-gid   :? :symbol)
++   (quotes-gid  :? :symbol)
++   (ctx-table   : HashTable)
++   (ctx-count   : :fixnum)
++   (ctx-list    :- List)
++   (mark-count  : :fixnum)
++   (mark-list   :- List)
++   (quote-table : HashTable)
++   (quote-count : :fixnum)
++   (quote-list  :- List)
++   (extra-lifts :- List))
++  constructor: :init!)
++
++(defmethod {:init! compile-lift-state}
++  (lambda (self)
++    (set! self.ctx-table (make-hash-table))
++    (set! self.ctx-count 0)
++    (set! self.ctx-list [])
++    (set! self.mark-count 0)
++    (set! self.mark-list [])
++    (set! self.quote-table (make-hash-table))
++    (set! self.quote-count 0)
++    (set! self.quote-list [])
++    (set! self.extra-lifts [])))
++
++(def (compile-lift-state-definitions (state : compile-lift-state))
++  (let* ((marks-gid state.marks-gid)
++         (quotes-gid state.quotes-gid)
++         (ctx-exprs
++          (map (lambda (c)
++                 (if c
++                   ['gx#import-module ['quote c]]
++                   '(gx#current-expander-context)))
++               (reverse state.ctx-list)))
++         (mark-list (reverse state.mark-list))
++         (quote-list (reverse state.quote-list))
++         (extra (reverse state.extra-lifts))
++         (defs []))
++    (when (pair? mark-list)
++      (let (mark-specs (list->vector mark-list))
++        (set! defs
++          (cons
++           `(define ,marks-gid
++              (let ((ctxs (##vector ,@ctx-exprs))
++                    (specs (quote ,mark-specs)))
++                (let* ((n (##vector-length specs))
++                       (v (##make-vector n)))
++                  (let lp ((i 0))
++                    (if (##fx< i n)
++                      (let ((e (##vector-ref specs i)))
++                        (##vector-set! v i
++                          (gx#core-deserialize-mark
++                           (##cdr e)
++                           (##vector-ref ctxs (##car e))))
++                        (lp (##fx+ i 1)))
++                      v)))))
++           defs))))
++    (when (pair? quote-list)
++      (let (quote-specs (list->vector quote-list))
++        (set! defs
++          (cons
++           (if (fxzero? state.ctx-count)
++             `(define ,quotes-gid
++                (let ((ctx (gx#current-expander-context))
++                      (specs (quote ,quote-specs)))
++                  (let* ((n (##vector-length specs))
++                         (v (##make-vector n)))
++                    (let lp ((i 0))
++                      (if (##fx< i n)
++                        (begin
++                          (##vector-set! v i
++                            (##structure gx#syntax-quote::t
++                                         (##vector-ref specs i)
++                                         #f ctx '() #f))
++                          (lp (##fx+ i 1)))
++                        v)))))
++             `(define ,quotes-gid
++                (let ((ctx (gx#current-expander-context))
++                      (ctxs (##vector ,@ctx-exprs))
++                      ,@(if marks-gid `((marks ,marks-gid)) '())
++                      (specs (quote ,quote-specs)))
++                  (let* ((n (##vector-length specs))
++                         (v (##make-vector n)))
++                    (let lp ((i 0))
++                      (if (##fx< i n)
++                        (let ((e (##vector-ref specs i)))
++                          (##vector-set! v i
++                            (if (##pair? e)
++                              (let ((d (##cdr e)))
++                                (##structure gx#syntax-quote::t
++                                             (##car e)
++                                             #f
++                                             (##vector-ref ctxs (##car d))
++                                             ,(if marks-gid
++                                                '(let ml ((r (##cdr d)))
++                                                   (if (##pair? r)
++                                                     (##cons (##vector-ref marks (##car r))
++                                                             (ml (##cdr r)))
++                                                     '()))
++                                                ''())
++                                             #f))
++                              (##structure gx#syntax-quote::t e #f ctx '() #f)))
++                          (lp (##fx+ i 1)))
++                        v))))))
++           defs))))
++    (append (reverse defs) extra)))
++
+ (def (generate-runtime-phi stx)
+-  (let (lifts (box []))
++  (let (lifts (make-compile-lift-state))
+     (parameterize ((current-compile-lift lifts)
+                    (current-compile-identifiers (make-bound-identifier-table))
+                    (current-compile-marks (make-hash-table-eq)))
+-      (let (code (apply-generate-runtime-phi stx))
+-        (if (null? (unbox lifts)) code
+-            ['begin (reverse (unbox lifts)) ... code])))))
++      (let* ((code (apply-generate-runtime-phi stx))
++             (lift-defs (compile-lift-state-definitions lifts)))
++        (if (null? lift-defs) code
++            ['begin lift-defs ... code])))))
+ 
+ ;; Lift syntax constants into the phase body. Reconstruct their marks and
+ ;; defining context so a later expansion resolves quoted identifiers
+ ;; hygienically.
+ (def (generate-runtime-quote-syntax% self stx)
++  (def lift (current-compile-lift))
++
+   (def (add-lift! expr)
+-    (set! (box (current-compile-lift))
+-      (cons expr (unbox (current-compile-lift)))))
++    (if (compile-lift-state? lift)
++      (using (state lift :- compile-lift-state)
++        (set! state.extra-lifts (cons expr state.extra-lifts)))
++      (set! (box lift)
++        (cons expr (unbox lift)))))
++
++  (def (quote-context-key stxq)
++    (let (ctx (core-context-top (syntax-quote-context stxq)))
++      (and (module-context? ctx)
++           (not (eq? ctx (core-context-top)))
++           (context-ref ctx))))
++
++  (def (mark-context-key mark)
++    (let (ctx (core-context-top (expander-mark-context mark)))
++      (and (not (eq? ctx (current-expander-context)))
++           (context-ref ctx))))
+ 
+   (def (generate-syntax-quote stxq id marks)
+     ['##structure 'gx#syntax-quote::t
+                   ['quote id]
+                   #f
+-                  (let (ctx (core-context-top (syntax-quote-context stxq)))
+-                    (if (and (module-context? ctx)
+-                             (not (eq? ctx (core-context-top))))
+-                      ['gx#import-module ['quote (context-ref ctx)]]
++                  (let (ref (quote-context-key stxq))
++                    (if ref
++                      ['gx#import-module ['quote ref]]
+                       '(gx#current-expander-context)))
+                   marks #f])
+ 
++  (def (intern-ctx! (state :- compile-lift-state) key)
++    (let (tbl state.ctx-table)
++      (cond
++       ((hash-get tbl key))
++       (else
++        (let (idx state.ctx-count)
++          (set! state.ctx-count (fx1+ idx))
++          (hash-put! tbl key idx)
++          (set! state.ctx-list (cons key state.ctx-list))
++          idx)))))
++
++  (def (intern-mark! (state :- compile-lift-state) mark)
++    (cond
++     ((hash-get (current-compile-marks) mark))
++     (else
++      (unless state.marks-gid
++        (set! state.marks-gid (generate-runtime-temporary #t)))
++      (let* ((repr (serialize-mark mark))
++             (ctx-idx (intern-ctx! state (mark-context-key mark)))
++             (idx state.mark-count))
++        (set! state.mark-count (fx1+ idx))
++        (set! state.mark-list (cons (cons ctx-idx repr) state.mark-list))
++        (hash-put! (current-compile-marks) mark idx)
++        idx))))
++
++  (def (intern-quote! (state :- compile-lift-state) stxq qid marks)
++    (unless state.quotes-gid
++      (set! state.quotes-gid (generate-runtime-temporary #t)))
++    (let* ((ctx-key (quote-context-key stxq))
++           (spec
++            (if (and (not ctx-key) (null? marks))
++              qid
++              (let* ((mark-idxs (map (cut intern-mark! state <>) marks))
++                     (ctx-idx (intern-ctx! state ctx-key)))
++                (cons* qid ctx-idx mark-idxs))))
++           (tbl state.quote-table)
++           (idx (cond
++                 ((hash-get tbl spec))
++                 (else
++                  (let (i state.quote-count)
++                    (set! state.quote-count (fx1+ i))
++                    (hash-put! tbl spec i)
++                    (set! state.quote-list (cons spec state.quote-list))
++                    i))))
++           (ref ['##vector-ref state.quotes-gid idx]))
++      (hash-put! (current-compile-identifiers) stxq ref)
++      ref))
++
+   (def (generate-simple stxq)
+-    (let ((gid (generate-runtime-temporary #t))
+-          (qid (generate-runtime-identifier stxq)))
+-      (add-lift! ['define gid (generate-syntax-quote stxq qid '(quote ()))])
+-      (hash-put! (current-compile-identifiers) stxq gid)
+-      gid))
++    (let (qid (generate-runtime-identifier stxq))
++      (if (compile-lift-state? lift)
++        (intern-quote! lift stxq qid [])
++        (let (gid (generate-runtime-temporary #t))
++          (add-lift! ['define gid (generate-syntax-quote stxq qid '(quote ()))])
++          (hash-put! (current-compile-identifiers) stxq gid)
++          gid))))
+ 
+   (def (generate-serialized stxq marks)
+-    (let* ((mark-refs (map generate-mark marks))
+-           (gid (generate-runtime-temporary #t))
+-           ;; The serialized mark maps the original name to its compiled binding.
+-           ;; Applying that substitution here loses the context where it was bound.
+-           (qid (generate-runtime-identifier-key (stx-e stxq))))
+-      ;; The SSI expands this in the importer's prelude, which need not bind
+-      ;; list; refer to the primitive, as generate-syntax-quote does.
+-      (add-lift! ['define gid (generate-syntax-quote stxq qid ['##list mark-refs ...])])
+-      (hash-put! (current-compile-identifiers) stxq gid)
+-      gid))
++    ;; The serialized mark maps the original name to its compiled binding.
++    ;; Applying that substitution here loses the context where it was bound.
++    (let (qid (generate-runtime-identifier-key (stx-e stxq)))
++      (if (compile-lift-state? lift)
++        (intern-quote! lift stxq qid marks)
++        (let ((mark-refs (map generate-mark marks))
++              (gid (generate-runtime-temporary #t)))
++          ;; The SSI expands this in the importer's prelude, which need not bind
++          ;; list; refer to the primitive, as generate-syntax-quote does.
++          (add-lift! ['define gid (generate-syntax-quote stxq qid ['##list mark-refs ...])])
++          (hash-put! (current-compile-identifiers) stxq gid)
++          gid))))
+ 
+   (def (generate-mark mark)
+     (cond
+@@ -1282,11 +1458,11 @@ namespace: gxc
+      (else
+       (let* ((gid (generate-runtime-temporary #t))
+              (repr (serialize-mark mark))
+-             (ctx (core-context-top (expander-mark-context mark)))
++             (ref (mark-context-key mark))
+              (ctx-ref
+-              (if (eq? ctx (current-expander-context))
+-                '(gx#current-expander-context)
+-                ['gx#import-module ['quote (context-ref ctx)]])))
++              (if ref
++                ['gx#import-module ['quote ref]]
++                '(gx#current-expander-context))))
+         (hash-put! (current-compile-marks) mark gid)
+         (add-lift! ['define gid
+                      ['gx#core-deserialize-mark ['quote repr] ctx-ref]])
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index 911f51dec..adbd69e52 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -971,24 +971,26 @@ namespace: gxc
+ 
+   (def (generate-runtime-code ctx code rtm)
+     (let* ((runtime-code? (and rtm #t))
+-           (lifts (box []))
++           (lifts (make-compile-lift-state))
+            (runtime-code
+             (and runtime-code?
+                  (parameterize ((current-expander-context ctx)
+                                 (current-expander-phi 0)
+                                 (current-compile-lift lifts)
+                                 (current-compile-marks (make-hash-table-eq))
++                                (current-compile-identifiers (make-bound-identifier-table))
+                                 (current-compile-fixed-entries
+                                  (and (current-compile-optimize)
+                                       (current-compile-fast-call)
+                                       (eq? (current-compilation-target) 'C)
+                                       (optimizer-info-fixed-entries (current-compile-optimizer-info)))))
+                    (apply-generate-runtime code))))
++           (lift-defs (and runtime-code? (compile-lift-state-definitions lifts)))
+            (runtime-code
+             (and runtime-code?
+-                 (if (null? (unbox lifts))
++                 (if (null? lift-defs)
+                    runtime-code
+-                   ['begin (reverse (unbox lifts)) ... runtime-code])))
++                   ['begin lift-defs ... runtime-code])))
+            (loader-code
+             (parameterize ((current-expander-context ctx))
+               (apply-generate-loader code)))
+diff --git a/src/gerbil/test/compiler-test-support/syntax-quote-table.ss b/src/gerbil/test/compiler-test-support/syntax-quote-table.ss
+new file mode 100644
+index 000000000..648846566
+--- /dev/null
++++ b/src/gerbil/test/compiler-test-support/syntax-quote-table.ss
+@@ -0,0 +1,74 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++package: test
++
++(import :gerbil/expander
++        :std/test
++        :std/iter)
++(export main
++        sqt-a sqt-a? make-sqt-a sqt-a-x sqt-a-y
++        sqt-b sqt-b? make-sqt-b sqt-b-x sqt-b-y
++        sqt-c sqt-c? make-sqt-c sqt-c-x sqt-c-y
++        sqt-d sqt-d? make-sqt-d sqt-d-x sqt-d-y
++        with-hidden-secret
++        nested-hygiene-macro)
++
++(begin-syntax
++  ;; Shadow Scheme vector/list primitives at phi=1 to verify emitted table
++  ;; initializers rely only on unshadowable ##... primitives.
++  (def (vector . _) (error "shadowed phi=1 vector must not be called"))
++  (def (make-vector . _) (error "shadowed phi=1 make-vector must not be called"))
++  (def (vector-ref . _) (error "shadowed phi=1 vector-ref must not be called"))
++  (def (vector-set! . _) (error "shadowed phi=1 vector-set! must not be called"))
++  (def (list . _) (error "shadowed phi=1 list must not be called")))
++
++(defstruct sqt-a ((x : :fixnum) (y : :fixnum)) transparent: #t)
++(defstruct sqt-b ((x : :fixnum) (y : :fixnum)) transparent: #t)
++(defstruct sqt-c ((x : :fixnum) (y : :fixnum)) transparent: #t)
++(defstruct sqt-d ((x : :fixnum) (y : :fixnum)) transparent: #t)
++
++(def secret 100)
++
++(def (outer-runtime-quote)
++  [(stx-e (quote-syntax secret)) (stx-e (quote-syntax cons))])
++
++(defsyntax (with-hidden-secret stx)
++  (syntax-case stx ()
++    ((_ body)
++     #'(let (secret 1)
++         (+ secret body)))))
++
++(defsyntax (nested-hygiene-macro stx)
++  (syntax-case stx ()
++    ((_ val)
++     #'(for/fold (acc 0) (n (in-range 1 3))
++         (+ acc (with-hidden-secret (+ secret val n)))))))
++
++(module Sub
++  (import :gerbil/expander)
++  (export sub-tag sub-runtime-quote
++          sub-struct sub-struct? make-sub-struct sub-struct-v)
++  (def secret 200)
++  (defstruct sub-struct ((v : :fixnum)) transparent: #t)
++  (def (sub-runtime-quote)
++    [(stx-e (quote-syntax secret)) (stx-e (quote-syntax cons))])
++  (defsyntax (sub-tag stx)
++    (syntax-case stx ()
++      ((_ x) #'(+ secret (sub-struct-v (make-sub-struct x)))))))
++
++(import Sub)
++
++(def (main)
++  (check (sqt-a-x (make-sqt-a 1 2)) => 1)
++  (check (sqt-b-y (make-sqt-b 3 4)) => 4)
++  (check (sqt-c-x (make-sqt-c 5 6)) => 5)
++  (check (sqt-d-y (make-sqt-d 7 8)) => 8)
++  ;; Runtime quote-syntax in both outer and nested module sections must not alias lifts.
++  (check (outer-runtime-quote) => '(secret cons))
++  (check (sub-runtime-quote) => '(secret cons))
++  ;; Hygienic macro binds its own `secret` (1) without capturing caller's `secret` (40).
++  (check (let (secret 40) (with-hidden-secret secret)) => 41)
++  ;; Nested hygienic macro combining external :std/iter `for/fold` + local `with-hidden-secret` + outer `secret`.
++  (check (let (secret 999) (nested-hygiene-macro 7)) => 219)
++  ;; Nested module macro resolves Sub's own `secret` (200) independently of outer `secret` (100).
++  (check (sub-tag 42) => 242))
+diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
+index 4e897f7a9..06a73eb46 100644
+--- a/src/gerbil/test/compiler-test.ss
++++ b/src/gerbil/test/compiler-test.ss
+@@ -821,7 +821,29 @@
+             (check (gx#syntax->datum ca) => 'baz)
+             (check (eq? (gx#syntax-e (gx#stx-apply-mark ca m1)) ca) => #t)))))
+     (test-case "interface mixins"
+-      (must-compile-and-execute "compiler-test-support/interface-mixin.ss"))))
++      (must-compile-and-execute "compiler-test-support/interface-mixin.ss"))
++    (test-case "compact syntax-quote and mark vector tables"
++      (must-compile-and-execute "compiler-test-support/syntax-quote-table.ss"
++        []
++        (lambda (output-dir)
++          (let* ((phi1 (path-expand "test/syntax-quote-table~1.scm" output-dir))
++                 (types0 (path-expand "test/syntax-quote-table~0~types.scm" output-dir))
++                 (code (call-with-input-file phi1 read-all))
++                 (types-code (call-with-input-file types0 read-all))
++                 (stxq-calls (filter (lambda (f)
++                                       (and (pair? (cdr f))
++                                            (eq? (cadr f) 'gx#syntax-quote::t)))
++                                     (forms '##structure code)))
++                 (types-stxq-calls (filter (lambda (f)
++                                             (and (pair? (cdr f))
++                                                  (eq? (cadr f) 'gx#syntax-quote::t)))
++                                           (forms '##structure types-code)))
++                 (mark-calls (forms 'gx#core-deserialize-mark code))
++                 (vec-refs (forms '##vector-ref code)))
++            (check (<= (length stxq-calls) 2) => #t)
++            (check (<= (length types-stxq-calls) 2) => #t)
++            (check (<= (length mark-calls) 1) => #t)
++            (check (> (length vec-refs) 10) => #t)))))))
+ 
+ (def compiler-builtins-test
+   (test-suite "compiler builtins support"
+-- 
+2.56.1
+
