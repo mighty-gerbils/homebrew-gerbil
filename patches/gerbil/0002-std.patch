@@ -1,15 +1,16 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 21:58:38 -0700
+Date: Sat, 26 Dec 2026 22:02:49 -0700
 Subject: [PATCH] The std on Windows: files, sockets, SSL
 
 ---
  src/build.sh                                  |   2 +-
- src/std/build-spec.ss                         |  32 +-
- src/std/build-windows.ss                      |  42 ++-
+ src/std/build-spec.ss                         |  34 +-
+ src/std/build-windows.ss                      |  41 ++-
  src/std/crypto/kdf.md                         |   6 +-
  src/std/crypto/kdf.ss                         |  39 ++-
  src/std/crypto/libcrypto.ss                   | 179 +++++++---
+ src/std/interactive-test.ss                   |   4 +-
  src/std/io.md                                 |   4 +-
  src/std/io/api.ss                             |  24 +-
  src/std/io/interface.ss                       |  12 +-
@@ -48,7 +49,7 @@ Subject: [PATCH] The std on Windows: files, sockets, SSL
  src/std/os/sockopt.ss                         |  33 +-
  src/std/os/winsock.h                          | 322 ++++++++++++++++++
  src/tools/build-spec.ss                       |   5 +-
- 44 files changed, 1713 insertions(+), 186 deletions(-)
+ 45 files changed, 1715 insertions(+), 189 deletions(-)
  create mode 100644 src/std/net/http/common/filename.ss
  create mode 100644 src/std/os/winsock.h
 
@@ -66,7 +67,7 @@ index b9d002aa0..df865541c 100755
      done
      return
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 5282147d4..a157b46bd 100644
+index 5282147d4..4913f6e46 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
 @@ -3,6 +3,12 @@
@@ -82,7 +83,7 @@ index 5282147d4..a157b46bd 100644
  (def (build-spec . _)
    `(;; v0.19 stdlib
      (gxc: "build-config" (extra-inputs: ("build-features.ss")))
-@@ -57,10 +63,10 @@
+@@ -57,20 +63,20 @@
      "ffi"
      "ffi-test-support"
      "os/error"
@@ -97,13 +98,14 @@ index 5282147d4..a157b46bd 100644
      "os/shared-memory"
      (gxc: "os/pipe" "-cc-options" "-D _GNU_SOURCE")
      ,@(cond-expand
-@@ -68,9 +74,9 @@
+         (linux '("os/inotify"))
          (else '()))
      "os/time"
-     "os/sockaddr"
+-    "os/sockaddr"
 -    (gxc: "os/socket" "-cc-options" "-D _GNU_SOURCE")
 -    "os/sockopt"
 -    "os/hostname"
++    (gxc: "os/sockaddr" ,@winsock-options)
 +    (gxc: "os/socket" (extra-inputs: ("os/winsock.h")) "-cc-options" "-D _GNU_SOURCE" ,@winsock-options)
 +    (gxc: "os/sockopt" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
 +    (gxc: "os/hostname" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
@@ -144,7 +146,7 @@ index 5282147d4..a157b46bd 100644
      "net/http/common/chunked"
      "net/http/client/request"
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
-index 35f289666..3e511c0ce 100644
+index 35f289666..38374d1ba 100644
 --- a/src/std/build-windows.ss
 +++ b/src/std/build-windows.ss
 @@ -1,6 +1,6 @@
@@ -155,7 +157,7 @@ index 35f289666..3e511c0ce 100644
  (def windows-modules
    '("build-config" "interactive/doc" "interactive" "dynamic" "error" "js" "interface"
      "instance" "deprecation" "debug/DBG" "debug/heap" "debug/memleak" "debug/threads"
-@@ -8,6 +8,33 @@
+@@ -8,6 +8,32 @@
      "iter/interface" "iter/iterators" "iter/macros" "iter/api" "iter" "string/misc"
      "string/path" "string/utf8" "string/stringer" "string/symbol" "cache" "sync/rwlock"
      "sync/spinlock" "sync/threads" "ffi" "ffi-test-support" "os/error" "os/time"
@@ -175,8 +177,7 @@ index 35f289666..3e511c0ce 100644
 +    "net/http/server/handlers/ban" "net/http/server/handlers/waf" "net/http/server/mux/static"
 +    "net/http/server/request" "net/http/server/server" "net/http/server/api" "net/http/server"
 +    "net/http/server/mux/dynamic" "net/websocket/interface" "net/websocket/socket"
-+    "net/websocket/client" "net/websocket/server" "net/websocket/api" "net/websocket" "net/json-
-+    rpc" "net/socks/interface" "net/socks/client" "net/socks/server" "net/socks/api" "net/socks"
++    "net/websocket/client" "net/websocket/server" "net/websocket/api" "net/websocket" "net/json-rpc" "net/socks/interface" "net/socks/client" "net/socks/server" "net/socks/api" "net/socks"
 +    "net/smtp/interface" "net/smtp/session" "net/smtp/client" "net/smtp/connection"
 +    "net/smtp/auth" "net/smtp/api" "net/smtp" "net/repl" "net/s3/client" "net/s3"
 +    "net/waf/operator" "net/waf/rule" "net/waf/url" "net/waf"
@@ -189,7 +190,7 @@ index 35f289666..3e511c0ce 100644
      "os/memory-native" "os/memory" "io/interface/base" "io/interface/bio" "io/interface/msg"
      "io/interface" "io/bio/types" "io/bio/buffer" "io/bio/macros" "io/bio/cache"
      "io/bio/input" "io/bio/output" "io/bio/reader" "io/bio/writer" "io/bio/delimited"
-@@ -61,7 +88,18 @@
+@@ -61,7 +87,18 @@
      "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md"
      "text/markup/txi/ast" "text/markup/txi/parse" "text/markup/txi" "net/s3/interface"
      "net/s3/response" "text/markup/tal/reader" "text/markup/tal/compiler"
@@ -568,6 +569,28 @@ index bf6a40297..f5c4c06ef 100644
   return job;
  }
  
+diff --git a/src/std/interactive-test.ss b/src/std/interactive-test.ss
+index 13e5ccc78..f3d1a6069 100644
+--- a/src/std/interactive-test.ss
++++ b/src/std/interactive-test.ss
+@@ -3,6 +3,7 @@
+ ;;; test for :std/interactive
+ (import :std/test
+         :std/interactive
++        (only-in :std/io/tempfile make-temporary-file-name)
+         (only-in :std/format/api format))
+ (export interactive-test)
+ 
+@@ -19,8 +20,7 @@
+     (only-an-example ("std/example" 5 2))))
+ 
+ (def (with-index thunk)
+-  (let (file (path-expand (string-append "doc-index-" (number->string (random-integer 1000000000)) ".scm")
+-                          (or (getenv "TMPDIR" #f) "/tmp")))
++  (let (file (make-temporary-file-name "doc-index"))
+     (call-with-output-file file (cut write index <>))
+     (setenv "GERBIL_DOC_INDEX" file)
+     (unwind-protect
 diff --git a/src/std/io.md b/src/std/io.md
 index f6392b3be..155a8ad72 100644
 --- a/src/std/io.md
