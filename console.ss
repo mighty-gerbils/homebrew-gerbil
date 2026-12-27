@@ -1,10 +1,14 @@
-;; What the console port does without a console; the result goes to a file, as stdout is part of the question.
+(import :std/log/api :std/log/console :std/log/interface :std/log/level :std/time/precise :std/list/walist :std/io)
+(def (show e)
+  (cond ((os-exception? e) (display-exception e (current-output-port))
+         (displayln [(os-exception-procedure e) (os-exception-arguments e) (os-exception-code e)]))
+        ((RuntimeException? e) (display "runtime ") (show (RuntimeException-exception e)))
+        (else (display-exception e (current-output-port)))))
 (def (try-it what thunk)
-  (with-exception-catcher
-   (lambda (e) (display what) (display ": ") (display-exception e) (newline))
+  (with-catch (lambda (e) (display what) (display ": ") (show e) (newline))
    (lambda () (thunk) (display what) (display ": ok") (newline))))
-(call-with-output-file "console.txt"
-  (lambda (p)
-    (parameterize ((current-output-port p))
-      (try-it "console" (lambda () (display "to the console\n" ##console-port) (force-output ##console-port)))
-      (try-it "again" (lambda () (display "to the console\n" ##console-port) (force-output ##console-port))))))
+(def r (Record (current-time-coarse) ERROR "test" "message" (wanull)))
+(try-it "stderr" (lambda () (using (s (stderr-log-sink) :- LogSink) (s.log r))))
+(try-it "bytes" (lambda () (write-u8vector #u8(65 66 10) ##console-port) (force-output ##console-port)))
+(try-it "console" (lambda () (using (s (console-log-sink) :- LogSink) (s.log r))))
+(try-it "console in a thread" (lambda () (thread-join! (spawn (lambda () (using (s (console-log-sink) :- LogSink) (s.log r)))))))
