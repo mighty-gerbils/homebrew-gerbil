@@ -1,0 +1,48 @@
+From 5df4f561f02c114a1a228a6c170137ace1514286 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 20:06:00 -0700
+Subject: [PATCH] js: define six.infix on its first use
+
+Expanding the six.infix macro was a large part of what init-expander!
+does when the repl starts, and most sessions never use SIX. Until its
+first use, six.infix is now a small macro that defines the full one in
+the context of the repl, with no marks, and then expands with it, so
+an expansion is the same as before.
+---
+ src/gerbil/js/init.ss | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/src/gerbil/js/init.ss b/src/gerbil/js/init.ss
+index 360e57ff8..9fb844268 100644
+--- a/src/gerbil/js/init.ss
++++ b/src/gerbil/js/init.ss
+@@ -47,7 +47,7 @@ package: gerbil/js
+ ;; on datums, so name the scheme expressions in the ast and put them back afterwards,
+ ;; to preserve their lexical context. A scheme expression is a datum that isn't a node
+ ;; of six, as \datum reads, or a quasiquote, as `datum reads with the old syntax.
+-(def (define-six-infix!)
++(def (load-six-infix!)
+   (eval '(defsyntax (six.infix stx)
+            (def exprs '())
+            (def (scheme-expr stx)
+@@ -98,6 +98,17 @@ package: gerbil/js
+                           (map (lambda (name) (cdr (assq name exprs))) (cdr call)))
+                     call)))))))) ; it raises an error, for import
+ 
++;; the repl starts faster without expanding that macro: until its first use, six.infix
++;; is a small macro that defines it in the context of the repl and then expands with it
++(def (define-six-infix!)
++  (eval '(defsyntax six.infix
++           (let (ctx (current-expander-context))
++             (lambda (stx)
++               (parameterize ((current-expander-context ctx)
++                              (gx#current-expander-marks []))
++                 (gerbil/js/init#load-six-infix!)
++                 (gx#core-apply-expander (syntax-local-value 'six.infix) stx)))))))
++
+ ;; expand to a call of a javascript function, where @1@ in its body is the first
+ ;; argument and so on
+ (def (js-call-expand before code after args)
+-- 
+2.56.1
+

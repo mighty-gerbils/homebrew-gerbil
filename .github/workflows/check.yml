@@ -1,0 +1,101 @@
+# Three speed fixes for the browser REPL, each a patch over v0.19.1-staging of
+# https://git.cons.io/mighty-gerbils/gerbil, and the base to compare with:
+#   gambit-ns-sep-fast     ##namespace-separator-index without ##memv per character (src/gambit)
+#   js-iface-reader-pairs  dotted pairs in the fast .ssi reader of the js target
+#   js-lazy-six-infix      six.infix defined on its first use in the REPL
+# Each job builds with target js, runs build.sh and the tests of the npm packages, and
+# uploads build-js/repl to measure the REPL with.
+name: check js-repl-speed
+on:
+  push:
+    branches: ["check/js-repl-speed"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: 7c097183055c54a8f7f5f091ece4cc871c8115f8
+  SRC: /var/tmp/gerbil
+jobs:
+  js:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, gambit-ns-sep-fast, js-iface-reader-pairs, js-lazy-six-infix]
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 12.4.1 }
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
+      - name: Source
+        run: |
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
+          git -C "$SRC" checkout -q "$COMMIT"
+          git -C "$SRC" log -1 --format='%H %s'
+      - name: Configure
+        working-directory: /var/tmp/gerbil
+        run: ./configure --prefix=/var/tmp/prefix --enable-march= --enable-targets=js
+      - name: Patch
+        working-directory: /var/tmp/gerbil
+        run: |
+          case ${{ matrix.variant }} in
+            base) ;;
+            gambit-*) git -C src/gambit apply -v "$GITHUB_WORKSPACE/patches/${{ matrix.variant }}.patch" ;;
+            *) git apply -v "$GITHUB_WORKSPACE/patches/${{ matrix.variant }}.patch" ;;
+          esac
+          git status --short; git -C src/gambit status --short
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: make -j"$(nproc)"
+      - name: Gambit unit tests of names
+        if: matrix.variant == 'gambit-ns-sep-fast'
+        working-directory: /var/tmp/gerbil/src/gambit/tests/unit-tests
+        run: |
+          for t in 08-symkey/*.scm 14-control/define_macro.scm 14-control/eval_environments.scm; do
+            case $t in *'#.scm') continue ;; esac
+            echo "== $t"; ../../gsi/gsi -:~~=/var/tmp/gerbil/src/gambit "$t"
+          done
+      - name: build.sh
+        working-directory: /var/tmp/gerbil
+        run: ./run.sh src/gerbil/js/build.sh "$SRC/build-js"
+      - name: pnpm install and build
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          pnpm install --frozen-lockfile || pnpm install
+          BUILD_DIR="$SRC/build-js" pnpm build
+      - name: Tests of the packages
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          set +e
+          status=0; summary=""
+          for p in gambit/gambit-scheme gambit/gambit-loader gerbil-scheme gerbil-loader socket-proxy; do
+            echo "::group::test $p"
+            (cd "$p" && timeout 1200 pnpm test); r=$?
+            echo "::endgroup::"
+            summary="$summary$p exit $r"$'\n'; [ $r = 0 ] || status=1
+          done
+          timeout 600 pnpm exec tsc; r=$?
+          summary="${summary}tsc exit $r"$'\n'; [ $r = 0 ] || status=1
+          printf '%s' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: test/run.mjs node
+        if: success() || failure()
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: timeout 1200 node test/run.mjs node
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: repl-${{ matrix.variant }}
+          path: /var/tmp/gerbil/build-js/repl
+          if-no-files-found: error
+          retention-days: 14

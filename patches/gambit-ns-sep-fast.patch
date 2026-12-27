@@ -1,0 +1,93 @@
+From bfc2dbcd262fb1677b81e27d0e7443bca6461d12 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sat, 26 Dec 2026 20:01:34 -0700
+Subject: [PATCH] Find the namespace separator without a call per character
+
+##namespace-separator-index called ##memv on ##namespace-separators
+for each character of the name. ##full-name? and ##namespace-split
+run it on every symbol that the expanders look up, and on the
+universal targets each of those calls goes through the trampoline.
+
+With the usual single separator, compare the characters with
+##char=? in a loop that the compiler unrolls; keep the general loop
+for a list of several separators. The result is the same.
+---
+ gambit-patches/README.md                      |  1 +
+ lib/_eval.scm                                 | 19 +++++++++++-----
+ .../08-symkey/namespace_separator.scm         | 22 +++++++++++++++++++
+ 3 files changed, 36 insertions(+), 6 deletions(-)
+ create mode 100644 tests/unit-tests/08-symkey/namespace_separator.scm
+
+diff --git a/gambit-patches/README.md b/gambit-patches/README.md
+index 691e3a0e..3c0467c9 100644
+--- a/gambit-patches/README.md
++++ b/gambit-patches/README.md
+@@ -40,6 +40,7 @@ Gambit and the changes we maintain in this fork.
+ | [`c7336750`](https://git.cons.io/mighty-gerbils/gambit/commit/c73367504afc57f02b5e0347e98cf2db07b03857) | Report the failure of the C compiler on Windows: [`gambuild-C.bat`](#small-faults-on-windows) always exited with 0 | no PR yet |
+ | [`73224ae9`](https://git.cons.io/mighty-gerbils/gambit/commit/73224ae96760d0ec941ab564dbc26482b54f1602) | Pass empty arguments, and arguments with a tab, to [processes on Windows](#small-faults-on-windows) | no PR yet |
+ | [`928c5aa5`](https://git.cons.io/mighty-gerbils/gambit/commit/928c5aa540ef905f447bf2c8287f69adf168501f) | End processes with [`##os-device-process-signal`](#small-faults-on-windows) on Windows | Gerbil fork only |
++| `gambit-ns-sep-fast` | Find the namespace separator of a name without a call to `##memv` per character, when there is one separator | no PR yet |
+ 
+ When you add a fix, commit it with its tests, and then add it to this table. When Gambit merges one,
+ write that here too: the next merge of upstream may conflict with our version, and then upstream's
+diff --git a/lib/_eval.scm b/lib/_eval.scm
+index af945e06..22926dcd 100644
+--- a/lib/_eval.scm
++++ b/lib/_eval.scm
+@@ -902,12 +902,19 @@
+   (set! ##namespace-separators x))
+ 
+ (define (##namespace-separator-index str)
+-  (let loop ((i (##fx- (##string-length str) 1)))
+-    (if (##fx< i 0)
+-        -1
+-        (if (##memv (##string-ref str i) ##namespace-separators)
+-            i
+-            (loop (##fx- i 1))))))
++  (let ((seps ##namespace-separators))
++    (if (and (##pair? seps) (##null? (##cdr seps)))
++        (let ((sep (##car seps))) ;; the usual case of one separator
++          (let loop ((i (##fx- (##string-length str) 1)))
++            (if (or (##fx< i 0) (##char=? (##string-ref str i) sep))
++                i
++                (loop (##fx- i 1)))))
++        (let loop ((i (##fx- (##string-length str) 1)))
++          (if (##fx< i 0)
++              -1
++              (if (##memv (##string-ref str i) seps)
++                  i
++                  (loop (##fx- i 1))))))))
+ 
+ (define (##full-name? sym) ;; full name if it contains a namespace separator
+   (##fx>= (##namespace-separator-index (##symbol->string sym)) 0))
+diff --git a/tests/unit-tests/08-symkey/namespace_separator.scm b/tests/unit-tests/08-symkey/namespace_separator.scm
+new file mode 100644
+index 00000000..595faccf
+--- /dev/null
++++ b/tests/unit-tests/08-symkey/namespace_separator.scm
+@@ -0,0 +1,22 @@
++(include "#.scm")
++
++(declare (extended-bindings))
++
++;; The index of the last namespace separator in a name, or -1.
++
++(test-equal -1 (##namespace-separator-index ""))
++(test-equal -1 (##namespace-separator-index "car"))
++(test-equal 0 (##namespace-separator-index "#"))
++(test-equal 6 (##namespace-separator-index "gx#foo#bar"))
++(test-assert (##full-name? 'gx#foo))
++(test-assert (not (##full-name? 'foo)))
++(test-equal '("gx#foo#" . bar) (##namespace-split 'gx#foo#bar))
++
++(let ((seps ##namespace-separators))
++  (##namespace-separators-set! '(#\# #\:))
++  (test-equal 3 (##namespace-separator-index "a#b:c"))
++  (test-equal 1 (##namespace-separator-index "a#bc"))
++  (test-equal -1 (##namespace-separator-index "abc"))
++  (##namespace-separators-set! '(#\:))
++  (test-equal -1 (##namespace-separator-index "a#bc"))
++  (##namespace-separators-set! seps))
+-- 
+2.56.1
+
