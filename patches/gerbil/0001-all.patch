@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 11:56:46 -0700
+Date: Sun, 27 Dec 2026 12:44:01 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -113,12 +113,14 @@ Subject: [PATCH] The changes for Windows
  src/tools/build-spec.ss                       |   9 +-
  src/tools/gxpkg-test.ss                       |  18 +-
  src/tools/gxpkg.md                            |   4 +
- src/tools/gxpkg.ss                            |  47 +-
+ src/tools/gxpkg.ss                            |  50 +-
  src/tools/gxpkg/install-test.ss               |   4 +-
  src/tools/gxpkg/resolve-test.ss               |   9 +-
+ src/tools/gxrun-test.ss                       |  23 +-
+ src/tools/gxtags-test.ss                      |   6 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 114 files changed, 5418 insertions(+), 465 deletions(-)
+ 116 files changed, 5443 insertions(+), 472 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
@@ -8261,7 +8263,7 @@ index 4904055e8..84c69a89d 100644
 +special rights: the checkout must be a directory of the same computer. A package's
 +`build.ss` always runs through `gxi`.
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 645cd6047..4d08e8b8c 100644
+index 645cd6047..524074765 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -32,6 +32,7 @@
@@ -8388,7 +8390,17 @@ index 645cd6047..4d08e8b8c 100644
       (interrupted?
        (error "A checkout of the package was interrupted, and it has other changes; save them, delete it and install again"
               pkg dest))
-@@ -1648,10 +1660,6 @@
+@@ -1561,7 +1573,8 @@
+ ;; A locked commit needs the network only if it isn't here yet.
+ (def (git-find-commit pkg dest ref commit)
+   (def (find name)
+-    (git-line dest "rev-parse" "-q" "--verify" (string-append name "^{commit}")))
++    ;; ^0 is ^{commit}, but the git of MSYS2 expands braces in its arguments
++    (git-line dest "rev-parse" "-q" "--verify" (string-append name "^0")))
+   (cond
+    (commit
+     (or (find commit)
+@@ -1648,10 +1661,6 @@
  (def (file-directory? path)
    (eq? (file-type path) 'directory))
  
@@ -8399,7 +8411,7 @@ index 645cd6047..4d08e8b8c 100644
  (def (displayln/err . args)
    (parameterize ((current-output-port (current-error-port)))
      (apply displayln args)))
-@@ -1681,7 +1689,7 @@
+@@ -1681,7 +1690,7 @@
  (def (path-normalize* (path : :string)) => :string
    (let* ((path (path-normalize path))
           (last (fx1- (string-length path))))
@@ -8408,7 +8420,7 @@ index 645cd6047..4d08e8b8c 100644
        (substring path 0 last)
        path)))
  
-@@ -1776,8 +1784,11 @@ END
+@@ -1776,8 +1785,11 @@ END
  
  ;; A build script that lost its executable bit, as in an archive or a
  ;; checkout without file modes, runs through gxi like its #! line would.
@@ -8477,6 +8489,64 @@ index f65fa789a..1ab20482f 100644
        (manifest! "u@v2")
        (deps "install")
        (check (read-file-string (path-expand "gerbil.lock" project)) => lock)
+diff --git a/src/tools/gxrun-test.ss b/src/tools/gxrun-test.ss
+index d412256d1..febba19b0 100644
+--- a/src/tools/gxrun-test.ss
++++ b/src/tools/gxrun-test.ss
+@@ -8,6 +8,17 @@
+         (prefix-in ./gxrun gxrun/))
+ (export gxrun-test)
+ 
++;; Call a procedure with other environment variables, that its processes get too.
++(def (call-with-environment settings proc)
++  (let (saved (map (lambda (setting) (cons (car setting) (getenv (car setting) #f))) settings))
++    (unwind-protect
++      (begin
++        (for-each (lambda (setting) (setenv (car setting) (cdr setting))) settings)
++        (proc))
++      (for-each (lambda (setting)
++                  (if (cdr setting) (setenv (car setting) (cdr setting)) (setenv (car setting))))
++                saved))))
++
+ (def gxrun-test
+   (test-suite "gxrun"
+     (test-case "malformed module names are usage errors"
+@@ -31,11 +42,13 @@
+           (def home (path-expand "worker" root))
+           (def args ["--help" "" "two words"])
+           (def (run program options (check-status #t))
+-            (invoke "env"
+-              [(string-append "GERBIL_PATH=" home)
+-               (string-append "GERBIL_LOADPATH=" lib ":" (path-expand "~~lib"))
+-               (path-expand program (path-expand "~~bin")) options ...]
+-              stdout-redirection: #t stderr-redirection: #t check-status: check-status))
++            (call-with-environment
++             [(cons "GERBIL_PATH" home)
++              (cons "GERBIL_LOADPATH" (string-append lib (cond-expand (windows ";") (else ":"))
++                                                   (path-expand "~~lib")))]
++             (lambda ()
++               (invoke (path-expand program (path-expand "~~bin")) options
++                 stdout-redirection: #t stderr-redirection: #t check-status: check-status))))
+           (create-directory compiled)
+           (create-directory home)
+           (create-directory* (path-expand "gxrun-test" lib))
+diff --git a/src/tools/gxtags-test.ss b/src/tools/gxtags-test.ss
+index 56504b2a3..b92d544dc 100644
+--- a/src/tools/gxtags-test.ss
++++ b/src/tools/gxtags-test.ss
+@@ -12,7 +12,11 @@
+ 
+ (def (test-path (name : :string))
+   => :string
+-  (path-expand name test-directory))
++  (path-expand (cond-expand
++                 ;; as gxtags writes paths
++                 (windows (string-map (lambda (c) (if (eq? c #\/) #\\ c)) name))
++                 (else name))
++               test-directory))
+ 
+ (def (write-fixture (name : :string) (contents : :string))
+   => :void
 diff --git a/src/tools/gxtest-test.ss b/src/tools/gxtest-test.ss
 index 12759f6cd..a206d270c 100644
 --- a/src/tools/gxtest-test.ss
