@@ -1,7 +1,8 @@
-std/os/signal-00-signalfd-test
-std/os/signal-01-signal-handler-test
-std/os/signal-handler-initialization-test
-std/os/signal-test
-std/os/process-windows-test
-std/os/descriptor-test
+std/os/link-test
+std/os/private-test
+std/io/tempfile-test
 std/os/shared-memory-test
+tools/gxpkg-test
+tools/gxpkg/install-test
+tools/gxpkg/resolve-test
+tools/gxtags-test

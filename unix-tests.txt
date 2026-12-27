@@ -1,0 +1,9 @@
+std/os/link-test
+std/os/private-test
+std/io/tempfile-test
+std/os/shared-memory-test
+tools/gxpkg-test
+tools/gxpkg/install-test
+tools/gxpkg/resolve-test
+tools/gxtags-test
+std/ensemble/svc/sys/loader-test
