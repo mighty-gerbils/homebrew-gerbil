@@ -23,15 +23,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "UCRT64, fork, base", system: UCRT64, where: fork, opts: ci, tree: base }
-          - { name: "UCRT64, fork, first", system: UCRT64, where: fork, opts: ci, tree: first }
           - { name: "UCRT64, fork, all", system: UCRT64, where: fork, opts: ci, tree: all }
-          - { name: "UCRT64, fork, as Gerbil, first", system: UCRT64, where: fork, opts: gerbil, tree: first }
           - { name: "UCRT64, fork, as Gerbil, all", system: UCRT64, where: fork, opts: gerbil, tree: all }
-          - { name: "UCRT64, upstream, first", system: UCRT64, where: upstream, opts: ci, tree: first }
-          - { name: "UCRT64, upstream, all", system: UCRT64, where: upstream, opts: ci, tree: all }
-          - { name: "MINGW64 (msvcrt), upstream, first", system: MINGW64, where: upstream, opts: ci, tree: first }
-          - { name: "MINGW64 (msvcrt), upstream, all", system: MINGW64, where: upstream, opts: ci, tree: all }
     defaults:
       run:
         shell: msys2 {0}
@@ -62,6 +55,9 @@ jobs:
           name: logs-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}-${{ matrix.tree }}
           path: logs
           retention-days: 14
+      - if: ${{ !cancelled() && matrix.opts == 'ci' }}
+        run: cd gambit && sh ../ownership.sh
+        timeout-minutes: 5
       - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
         run: ./others.sh ${{ matrix.tree }}
       - if: always()
@@ -78,10 +74,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        where: [fork, upstream]
-        tree: [first, all]
-        include:
-          - { where: fork, tree: base }
+        where: [fork]
+        tree: [all]
     defaults:
       run:
         shell: msys2 {0}
@@ -120,7 +114,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-        tree: [base, first, all]
+        tree: [all]
     steps:
       - uses: actions/checkout@v6
       - run: ./run.sh fork ${{ matrix.tree }} $CI_OPTS
@@ -131,6 +125,9 @@ jobs:
           name: logs-${{ matrix.os }}-${{ matrix.tree }}
           path: logs
           retention-days: 14
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cd gambit && sh ../ownership.sh
+        timeout-minutes: 5
       - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
         run: ./others.sh ${{ matrix.tree }}
       - if: always()

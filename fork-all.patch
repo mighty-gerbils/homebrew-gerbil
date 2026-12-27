@@ -1,3 +1,207 @@
+diff --git a/gambit-patches/README.md b/gambit-patches/README.md
+index 691e3a0e..d7e389ce 100644
+--- a/gambit-patches/README.md
++++ b/gambit-patches/README.md
+@@ -37,8 +37,11 @@ Gambit and the changes we maintain in this fork.
+ | [End of program](#testing-the-end-of-a-program) | [js, python] Force the output of stdout and stderr when a program ends without calling `exit` | no PR yet |
+ | [File timestamps](#file-timestamps) | Preserve subsecond access, modification and change times in POSIX file-info | Gerbil fork only |
++| [Raw descriptor ownership](test-raw-ownership.sh) | Leave the descriptor open for the caller when allocating the Scheme wrapper fails | Gerbil fork only |
+ | [#26](https://git.cons.io/mighty-gerbils/gambit/pulls/26) | Add a new top-level macro without copying the environment, which interpreted code kept alive | no PR yet |
+ | [`c7336750`](https://git.cons.io/mighty-gerbils/gambit/commit/c73367504afc57f02b5e0347e98cf2db07b03857) | Report the failure of the C compiler on Windows: [`gambuild-C.bat`](#small-faults-on-windows) always exited with 0 | no PR yet |
+ | [`73224ae9`](https://git.cons.io/mighty-gerbils/gambit/commit/73224ae96760d0ec941ab564dbc26482b54f1602) | Pass empty arguments, and arguments with a tab, to [processes on Windows](#small-faults-on-windows) | no PR yet |
+ | [`928c5aa5`](https://git.cons.io/mighty-gerbils/gambit/commit/928c5aa540ef905f447bf2c8287f69adf168501f) | End processes with [`##os-device-process-signal`](#small-faults-on-windows) on Windows | Gerbil fork only |
++| [Heartbeats on Windows](#heartbeats-on-windows) | Don't wake up waiting threads at each heartbeat on Windows, and wait for the end of a process there | no PR yet |
++| [Raw devices on Windows](#raw-devices-on-windows) | Support raw devices on Windows, for files, pipes, sockets and the console | no PR yet |
+ 
+ When you add a fix, commit it with its tests, and then add it to this table. When Gambit merges one,
+@@ -221,2 +224,108 @@ twice, then `make core`, as in Gerbil's `build.sh`). The C files in the
+ repository are older than `_io.scm`, and a first `make core` uses them as they
+ are.
++
++## Heartbeats on Windows
++
++This is the commit "Don't wake up waiting threads at each heartbeat on
++Windows". It works by itself, and the next section needs it.
++
++The heartbeats occur in real time on Windows. Each one aborted
++`___device_select`, about every 10 ms, so all threads that waited for a device
++woke up. Now a heartbeat only ends the wait of the processor. It isn't reported
++as an interrupt, unless there is another one.
++
++The end of a child process was only noticed because of those wakeups. The
++process device now checks the status itself, and waits for the handle of the
++process, so the end is noticed at once, also after `##os-device-process-signal`.
++The handle tells if the process has ended, because 259 (`STILL_ACTIVE`) is also a
++valid exit code. `process-status` never returned for a process with that code.
++
++`tests/unit-tests/12-os/process_wait.scm` counts the wakeups in a second, and
++waits for the end of a process, on all systems. `process_signal.scm` checks that
++a waiting thread notices a process that another thread ended.
++
++Upstream has no `##os-device-process-signal`. There, leave out the change to
++`process_signal.scm`, and give `___device_process_status_set` the argument
++`status << 8` in `___device_process_status_poll`.
++
++## Raw devices on Windows
++
++This is the commit "Support raw devices on Windows". It applies to upstream's
++master after the one above.
++
++A raw device lets a program do its own reads and writes, and use the
++scheduler of Gambit to wait. `##os-device-open-raw-from-fd` returned
++"unimplemented" on Windows. The structure had a handle, but nothing set
++it, nothing was added to the wait, and a socket would have been closed
++with `CloseHandle`. The call from Scheme is the same as on POSIX, and
++POSIX works as before.
++
++**The integer is a file descriptor of the C runtime library**, as returned
++by `_open` and `_pipe`. A handle or a socket gets one with
++`_open_osfhandle`, and `_get_osfhandle` gives it back. The reasons:
++
++- There is one kind of number. A `SOCKET` is a handle, whose value can be
++  equal to an open file descriptor, so the two can't be told apart.
++- The number is small, and `_read`, `_write`, `_lseek` and `_close` accept
++  it for files.
++- The type of the object is found once, when the device is opened:
++  `GetFileType`, and `getsockopt` for a socket.
++
++**Ownership.** A successful open gives the file descriptor to the device.
++It is closed when both directions are closed, or when the device is
++garbage collected. When the open fails, the caller still owns it.
++`_open_osfhandle` gives the handle to the file descriptor, and Microsoft's
++documentation says to close it only with `_close`. That calls `CloseHandle`,
++but a socket needs `closesocket`. So the device sets
++`HANDLE_FLAG_PROTECT_FROM_CLOSE`, calls `_close`, which then only frees the
++file descriptor, clears the flag and calls `closesocket`. Code that closes
++the file descriptor of a socket itself must do the same.
++
++**Waiting**
++
++- Sockets: `WSAEventSelect` with one event for all the sockets of a
++  processor, so there can be more than the 63 objects that a thread can wait
++  for. `select` without a timeout tells what is ready, because `FD_WRITE` is
++  only signaled after a failed send, and the events are shared by reading
++  and writing. A wait for output also checks every 0.2 seconds. A failed
++  connection is ready for output, as on POSIX.
++- Pipes: Windows can't wait for an anonymous pipe. They are checked with
++  `PeekNamedPipe` or `NtQueryInformationFile` at intervals that grow from
++  1 ms to 200 ms for input and 50 ms for output, as the pipe device does.
++- Console: input is ready when there is a complete line, or a character if
++  the console isn't in line mode.
++- Files, console output and other devices are always ready.
++
++An interrupt can end a wait early on every system, so a program must try the
++operation again and then wait again.
++
++**Limits**
++
++- The first wait makes a socket non-blocking, which `WSAEventSelect` can't
++  avoid. Pipes keep their mode, as on POSIX. The program must set
++  `PIPE_NOWAIT` with `SetNamedPipeHandleState`, or a read or write can block
++  all threads.
++- `_read` and `_write` aren't for sockets, whose handles are overlapped. Use
++  `recv` and `send` with `_get_osfhandle`. With `PIPE_NOWAIT`, use `ReadFile`
++  and `WriteFile`. An empty pipe gives `ERROR_NO_DATA`. A write that doesn't
++  fit succeeds with 0 bytes written, even when there is room for a part. So
++  try again with half the length, and wait when 1 byte doesn't fit either.
++- The file descriptors belong to one C library. Code that opens them must use
++  the same one as Gambit. It allows 8192 of them.
++- Windows subtracts a pending read from the space of a pipe, so an empty pipe
++  can look full. After 0.1 seconds a full pipe is therefore reported as ready.
++  Make pipes larger than the reads at the other end, for example 64 KB.
++- In line mode, the console shows what is typed only when the program reads.
++- `PeekNamedPipe` can block while another process reads from the same end of
++  the pipe.
++- Closing one direction does not shut down that side of a socket, as on POSIX.
++- A refused connection is only ready for output, not for input. While a
++  connection is still being made, `getpeername` succeeds and `SO_ERROR` is 0.
++  `SO_CONNECT_TIME` tells if it is complete.
++- An accepted socket inherits the events of the listening socket until its
++  first wait. This does no harm.
++
++**Test.** Run `make -C tests test-raw-devices` after building. It is a part of
++`make check` and runs on every system. It does the reads and writes in C,
++and covers pipes, local sockets (TCP on Windows), a refused connection, 70
++pairs of sockets at once, files, closing, and the console on Windows.
+diff --git a/gambit-patches/test-raw-ownership.sh b/gambit-patches/test-raw-ownership.sh
+new file mode 100755
+index 00000000..9c5a68ae
+--- /dev/null
++++ b/gambit-patches/test-raw-ownership.sh
+@@ -0,0 +1,73 @@
++#!/bin/sh
++# Run from a static Gambit build on Linux with a GNU-compatible linker.
++# Fail only the conversion that wraps an already allocated raw device.
++set -eu
++gsc=${GSC:-./gsc/gsc}
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT
++
++cat > "$work/ownership.scm" <<'SCM'
++(##include "~~lib/_gambit#.scm")
++(c-declare #<<c-end
++#include <fcntl.h>
++#include <unistd.h>
++
++extern ___SCMOBJ ___os_device_raw_open_from_fd (___SCMOBJ, ___SCMOBJ);
++extern ___SCMOBJ __real____NONNULLPOINTER_to_SCMOBJ
++  (___processor_state, void *, ___SCMOBJ, ___SCMOBJ (*)(void *), ___SCMOBJ *, int);
++
++static int inject;
++
++___SCMOBJ __wrap____NONNULLPOINTER_to_SCMOBJ
++  (___processor_state ps, void *ptr, ___SCMOBJ tags,
++   ___SCMOBJ (*release_fn)(void *), ___SCMOBJ *obj, int arg)
++{
++  if (inject)
++    {
++      inject = 0;
++      *obj = ___FAL;
++      return ___FIX(___CTOS_HEAP_OVERFLOW_ERR+arg);
++    }
++
++  return __real____NONNULLPOINTER_to_SCMOBJ (ps, ptr, tags, release_fn, obj, arg);
++}
++
++static int check_failed_open (int flags)
++{
++  int fd = open ("/dev/null", O_RDWR);
++  ___SCMOBJ result;
++
++  if (fd < 0)
++    return 1;
++
++  inject = 1;
++  result = ___os_device_raw_open_from_fd (___FIX(fd), ___FIX(flags));
++
++  if (inject || !___FIXNUMP(result) || result == ___FIX(___NO_ERR))
++    return 2;
++
++  /* The caller must still be able to close its descriptor. */
++  return close (fd) == 0 ? 0 : 3;
++}
++c-end
++)
++
++(define check (c-lambda (int) int "check_failed_open"))
++
++(for-each
++ (lambda (direction)
++   (let* ((flags (##make-psettings direction '() '()
++                                  (lambda () (error "bad settings"))
++                                  ##psettings->device-flags))
++          (rc (check flags)))
++     (case rc
++       ((0) #t)
++       ((1) (error "cannot open /dev/null"))
++       ((2) (error "fault not injected, check static linking"))
++       ((3) (error "failed open closed the caller's descriptor" direction)))))
++ '(1 2 3))
++SCM
++
++"$gsc" -f -exe -ld-options "-Wl,--wrap=___NONNULLPOINTER_to_SCMOBJ" \
++  -o "$work/ownership" "$work/ownership.scm"
++"$work/ownership" -:dq
 diff --git a/include/gambit.h.in b/include/gambit.h.in
 index 30cc465a..bb3c6db8 100644
 --- a/include/gambit.h.in
@@ -9,7 +213,7 @@ index 30cc465a..bb3c6db8 100644
  #else
    ___half_duplex_pipe select_abort; /* POSIX self-pipe */
 diff --git a/lib/os_io.c b/lib/os_io.c
-index 9fab1955..978be943 100644
+index 9fab1955..3b8a6173 100644
 --- a/lib/os_io.c
 +++ b/lib/os_io.c
 @@ -917,5 +917,7 @@ HANDLE wait_obj;)
@@ -681,7 +885,15 @@ index 9fab1955..978be943 100644
 +
  ___HIDDEN int ___device_raw_kind
     ___P((___device *self),
-@@ -10070,6 +10673,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
+@@ -10064,4 +10667,7 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
+       d->base.write_stage = ___STAGE_CLOSED;
+ 
++      if (!(d->base.close_direction & d->base.direction))
++        return ___FIX(___NO_ERR);
++
+ #ifdef USE_POSIX
+       if (___close_no_EINTR (d->fd) < 0)
+@@ -10070,6 +10676,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
  
  #ifdef USE_WIN32
 -      if (!CloseHandle (d->h))
@@ -689,14 +901,14 @@ index 9fab1955..978be943 100644
 +      return ___device_raw_close_fd (d);
  #endif
  
-@@ -10105,5 +10707,5 @@ ___device_select_state *state;)
+@@ -10105,5 +10710,5 @@ ___device_select_state *state;)
                 : d->base.write_stage);
  
 -  if (pass == ___SELECT_PASS_1)
 +  if (pass != ___SELECT_PASS_CHECK)
      {
        if (stage != ___STAGE_OPEN)
-@@ -10122,4 +10724,8 @@ ___device_select_state *state;)
+@@ -10122,4 +10727,8 @@ ___device_select_state *state;)
            ___device_select_add_fd (state, d->fd, for_op);
  #endif
 +
@@ -705,7 +917,7 @@ index 9fab1955..978be943 100644
 +#endif
          }
        return ___FIX(___SELECT_SETUP_DONE);
-@@ -10151,6 +10757,12 @@ ___device_select_state *state;)
+@@ -10151,6 +10760,12 @@ ___device_select_state *state;)
  #ifdef USE_WIN32
  
 -      if (state->devs_next[i] != -1)
@@ -720,7 +932,7 @@ index 9fab1955..978be943 100644
 +        }
  
  #endif
-@@ -10190,5 +10802,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
+@@ -10190,5 +10805,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
  };
  
 -#ifdef USE_POSIX
@@ -735,7 +947,7 @@ index 9fab1955..978be943 100644
 +#ifdef ___RAW_DEVICE_SUPPORTED
  
  ___SCMOBJ ___device_raw_setup_from_fd
-@@ -10208,4 +10828,13 @@ int direction;)
+@@ -10208,4 +10831,13 @@ int direction;)
    ___device_raw *d;
  
 +#ifdef USE_WIN32
@@ -749,9 +961,10 @@ index 9fab1955..978be943 100644
 +
  #ifdef USE_FDSET_RESIZING
  
-@@ -10239,4 +10868,16 @@ int direction;)
+@@ -10239,5 +10871,15 @@ int direction;)
    d->fd = fd;
  
+-  device_transfer_close_responsibility (___CAST(___device*,d));
 +#ifdef USE_WIN32
 +
 +  d->h = h;
@@ -763,17 +976,16 @@ index 9fab1955..978be943 100644
 +  d->full_since = 0;
 +
 +#endif
-+
-   device_transfer_close_responsibility (___CAST(___device*,d));
  
-@@ -10258,5 +10899,5 @@ ___SCMOBJ flags;)
+   *dev = d;
+@@ -10258,5 +10900,5 @@ ___SCMOBJ flags;)
  {
  
 -#ifdef USE_POSIX
 +#ifdef ___RAW_DEVICE_SUPPORTED
    ___SCMOBJ e;
    ___device_raw *dev;
-@@ -10264,11 +10905,32 @@ ___SCMOBJ flags;)
+@@ -10264,11 +10906,32 @@ ___SCMOBJ flags;)
  
    int ifd;
 -  int fl;
@@ -807,7 +1019,15 @@ index 9fab1955..978be943 100644
 +
    ifd = ___INT(fd);
  
-@@ -11918,4 +12580,18 @@ ___processor_state ___ps;)
+@@ -10294,4 +10957,7 @@ ___SCMOBJ flags;)
+     }
+ 
++  /* The caller owns the descriptor until the Scheme wrapper exists. */
++  device_transfer_close_responsibility (&dev->base);
++
+   return ___release_scmobj (result);
+ 
+@@ -11918,4 +12584,18 @@ ___processor_state ___ps;)
    if (___ps->os.select_abort == NULL)
      e = err_code_from_GetLastError ();
 +  else
@@ -826,7 +1046,7 @@ index 9fab1955..978be943 100644
 +    }
  
  #endif
-@@ -11942,4 +12618,5 @@ ___processor_state ___ps;)
+@@ -11942,4 +12622,5 @@ ___processor_state ___ps;)
  #ifdef USE_WIN32
  
 +  CloseHandle (___ps->os.raw_socket_event); /* ignore error */
