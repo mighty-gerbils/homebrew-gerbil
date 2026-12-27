@@ -38,8 +38,10 @@ jobs:
       - if: always()
         run: ./ssl-tests.sh 2>&1 | tee logs/tests.log
       - run: ./ssl-dist.sh 2>&1 | tee logs/dist.log
-      - run: tar -C gerbil -czf ssl.tgz build build-env.sh src/gerbil/runtime/version.ss
-      - uses: actions/upload-artifact@v6
+      - if: always()
+        run: tar -C gerbil -czf ssl.tgz build build-env.sh src/gerbil/runtime/version.ss
+      - if: always()
+        uses: actions/upload-artifact@v6
         with:
           name: ssl
           path: ssl.tgz

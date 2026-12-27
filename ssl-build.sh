@@ -26,5 +26,6 @@ cd ../build/lib
 missing=0
 for m in $(cat "$here/modules.txt"); do [ -e std/$m.ssi ] || { echo "NOT BUILT: $m"; missing=1; }; done
 for f in $(find std -name '*~0.scm'); do ls "${f%.scm}".o[0-9]* > /dev/null 2>&1 || { echo "NO OBJECT FILE: $f"; missing=1; }; done
-if [ $r = 0 ] && [ $missing = 0 ]; then cp "$here/sources.new" ../sources.sum; echo "ALL BUILT"; exit 0; fi
+cp "$here/sources.new" ../sources.sum
+if [ $r = 0 ] && [ $missing = 0 ]; then echo "ALL BUILT"; exit 0; fi
 exit 1

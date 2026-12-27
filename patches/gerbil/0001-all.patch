@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 22:00:42 -0700
+Date: Sat, 26 Dec 2026 22:06:21 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -17,7 +17,7 @@ Subject: [PATCH] The changes for Windows
  src/gerbil/main.ss                            |   8 +-
  src/gerbil/runtime/init.ss                    |   8 +-
  src/gerbil/runtime/util.ss                    |   8 +-
- src/std/build-spec.ss                         |  32 +-
+ src/std/build-spec.ss                         |  34 +-
  src/std/build-std.ss                          |   7 +-
  src/std/build-windows.ss                      | 106 ++++++
  src/std/crypto/kdf.md                         |   6 +-
@@ -36,6 +36,7 @@ Subject: [PATCH] The changes for Windows
  src/std/net/ssl.md                            |   6 +
  src/std/net/ssl/authority.md                  |   2 +
  src/std/net/ssl/authority.ss                  | 139 +++++++-
+ src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
  src/std/net/ssl/libssl.ss                     |  36 +-
  src/std/os/device.md                          |   3 +
@@ -64,7 +65,7 @@ Subject: [PATCH] The changes for Windows
  src/std/os/winsock.h                          | 322 ++++++++++++++++++
  src/std/time/date.ss                          |  14 +-
  src/tools/build-spec.ss                       |   9 +-
- 60 files changed, 2215 insertions(+), 250 deletions(-)
+ 61 files changed, 2218 insertions(+), 252 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
@@ -672,7 +673,7 @@ index c0431af83..629d7b5f4 100644
               (when (> x 0)
                 (create1 (substring dir 0 x)))
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 5282147d4..a157b46bd 100644
+index 5282147d4..4913f6e46 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
 @@ -3,6 +3,12 @@
@@ -688,7 +689,7 @@ index 5282147d4..a157b46bd 100644
  (def (build-spec . _)
    `(;; v0.19 stdlib
      (gxc: "build-config" (extra-inputs: ("build-features.ss")))
-@@ -57,10 +63,10 @@
+@@ -57,20 +63,20 @@
      "ffi"
      "ffi-test-support"
      "os/error"
@@ -703,13 +704,14 @@ index 5282147d4..a157b46bd 100644
      "os/shared-memory"
      (gxc: "os/pipe" "-cc-options" "-D _GNU_SOURCE")
      ,@(cond-expand
-@@ -68,9 +74,9 @@
+         (linux '("os/inotify"))
          (else '()))
      "os/time"
-     "os/sockaddr"
+-    "os/sockaddr"
 -    (gxc: "os/socket" "-cc-options" "-D _GNU_SOURCE")
 -    "os/sockopt"
 -    "os/hostname"
++    (gxc: "os/sockaddr" ,@winsock-options)
 +    (gxc: "os/socket" (extra-inputs: ("os/winsock.h")) "-cc-options" "-D _GNU_SOURCE" ,@winsock-options)
 +    (gxc: "os/sockopt" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
 +    (gxc: "os/hostname" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
@@ -1882,6 +1884,20 @@ index 90cd097b7..00e4aad77 100644
  
  ;; the result of a call in C, or the error it left a message for, read before another thread can call
  (defrule (with-authority-error where call)
+diff --git a/src/std/net/ssl/error.md b/src/std/net/ssl/error.md
+index 1ae15b60b..ab28f9fe7 100644
+--- a/src/std/net/ssl/error.md
++++ b/src/std/net/ssl/error.md
+@@ -88,7 +88,8 @@ required I/O direction. Raise on other results.
+ 
+ Whether `e` is an `SSLError` that only says the other end has gone: a read or
+ a write failed because the connection was reset or closed. On a socket without
+-TLS the same event is an `OSError` with `EPIPE` or `ECONNRESET`. Any other
++TLS the same event is an `OSError` with `EPIPE` or `ECONNRESET`. On Windows the
++`SSLError` has the code of Winsock instead, such as 10054. Any other
+ value gives `#f`, as does every error in JavaScript.
+ 
+ #### ssl-error?
 diff --git a/src/std/net/ssl/error.ss b/src/std/net/ssl/error.ss
 index e85c92a2c..5aa40677b 100644
 --- a/src/std/net/ssl/error.ss
