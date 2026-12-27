@@ -1,43 +1,94 @@
-# Try a fix of gerbil-loader for the paths of Windows with the published gerbil-scheme.
-# loader is src/gerbil/js/gerbil-loader of https://git.cons.io/mighty-gerbils/gerbil and
-# npm-check.mjs is from its dist/windows; GitHub only runs it.
-name: loader-windows
-
+# Test gerbil-loader on Windows with the packages of a commit of
+# https://git.cons.io/mighty-gerbils/gerbil and the patch here. GitHub only builds and tests.
+name: loader-windows-staging
 on:
   push:
-    branches:
-      - "windows/loader"
-
+    branches: ["windows/loader-staging"]
 permissions:
   contents: read
-
 jobs:
-  npm:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash -xeuo pipefail {0}
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - id: js
+        uses: actions/cache/restore@v5
+        with:
+          path: build-js.tgz
+          key: build-js-ceac6bd8a0488a895e86d08bcc76a6c1b1144fd4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          corepack enable
+          corepack prepare pnpm@12.4.1 --activate
+          git clone -q --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git gerbil
+          cd gerbil
+          git checkout -q ceac6bd8a0488a895e86d08bcc76a6c1b1144fd4
+          git apply --index ../patches/loader.patch
+      - if: steps.js.outputs.cache-hit != 'true'
+        run: |
+          cd gerbil
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= --enable-targets=js
+          make
+          ./run.sh src/gerbil/js/build.sh "$PWD/build-js"
+          tar -czf ../build-js.tgz build-js
+      - if: steps.js.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: build-js.tgz
+          key: build-js-ceac6bd8a0488a895e86d08bcc76a6c1b1144fd4
+      - run: |
+          cd gerbil
+          rm -rf build-js && tar -xzf ../build-js.tgz
+          top=$PWD; cd src/gerbil/js
+          pnpm install --frozen-lockfile
+          BUILD_DIR=$top/build-js pnpm build
+          mkdir ../../../../out
+          for package in gambit/gambit-scheme gambit/gambit-loader gerbil-scheme gerbil-loader; do
+              (cd "$package" && pnpm pack --pack-destination "$GITHUB_WORKSPACE/out")
+          done
+          mkdir "$GITHUB_WORKSPACE/out/loader"
+          cp -r gerbil-loader/src gerbil-loader/test "$GITHUB_WORKSPACE/out/loader/"
+          ls -lR "$GITHUB_WORKSPACE/out"
+      - uses: actions/upload-artifact@v6
+        with: { name: packages, path: out, if-no-files-found: error, retention-days: 14 }
+      - name: The tests of the loader in the workspace
+        run: |
+          cd gerbil/src/gerbil/js/gerbil-loader
+          pnpm test
+  use:
+    needs: packages
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025
-            node: 22
-          - os: windows-2025
-            node: 24
-          - os: windows-11-arm
-            node: 24
-          - os: ubuntu-24.04
-            node: 24
+          - { os: windows-2025, node: 22 }
+          - { os: windows-2025, node: 24 }
+          - { os: windows-11-arm, node: 24 }
+          - { os: ubuntu-24.04, node: 24 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ matrix.node }}
-      - name: Get pnpm
-        run: |
+        with: { node-version: "${{ matrix.node }}" }
+      - uses: actions/download-artifact@v7
+        with: { name: packages, path: out }
+      - run: |
           corepack enable
           corepack prepare pnpm@12.4.1 --activate
-      - name: Install the packages, change the loader and use them
-        run: node npm-check.mjs "$env:RUNNER_TEMP/a directory" loader
+      - run: |
+          $env:PACKAGES = "out"
+          node npm-check.mjs "$env:RUNNER_TEMP/a directory" out/loader

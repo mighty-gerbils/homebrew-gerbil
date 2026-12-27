@@ -1,0 +1,296 @@
+diff --git a/src/gerbil/js/gerbil-loader/package.json b/src/gerbil/js/gerbil-loader/package.json
+index d7dd7c6a3..9adf2350b 100644
+--- a/src/gerbil/js/gerbil-loader/package.json
++++ b/src/gerbil/js/gerbil-loader/package.json
+@@ -22,7 +22,7 @@
+   },
+   "scripts": {
+     "build": "rm -rf dist && cp -R src dist && cp ../gerbil-scheme/LICENSE* .",
+-    "test": "node test/test.mjs"
++    "test": "node test/paths.mjs && node test/test.mjs"
+   },
+   "peerDependencies": { "gerbil-scheme": "workspace:^" },
+   "devDependencies": { "gerbil-scheme": "workspace:*" }
+diff --git a/src/gerbil/js/gerbil-loader/src/compile.js b/src/gerbil/js/gerbil-loader/src/compile.js
+index e77e027d1..397348e61 100644
+--- a/src/gerbil/js/gerbil-loader/src/compile.js
++++ b/src/gerbil/js/gerbil-loader/src/compile.js
+@@ -5,7 +5,9 @@ import os from 'os';
+ import path from 'path';
+ import { createGerbil } from 'gerbil-scheme';
+ import { modulesSource, phaseOf } from 'gerbil-scheme/module';
++import { gerbilPaths } from './paths.js';
+ 
++const { toGerbil, fromGerbil, disk } = gerbilPaths();
+ let gerbil;                             // a promise; all the files share this compiler
+ let output = '';                        // the messages of the compiler
+ const loadPath = new Set();             // the directories that are on its load path
+@@ -111,10 +113,11 @@ function staticImports(compiled, modules, prefix) {
+   return { code, declarations: [...declarations.values()].map(([declaration]) => declaration) };
+ }
+ 
++// file and the paths in compiled are Gerbil's, see paths.js
+ function moduleCode(file, compiled) {
+   const names = Object.keys(compiled.exports);
+   const relative = (other) => {
+-    const result = path.relative(path.dirname(file), other).replaceAll(path.sep, '/');
++    const result = path.posix.relative(path.posix.dirname(file), other);
+     return result.startsWith('.') ? result : `./${result}`;
+   };
+   const { files, library } = imports(compiled);
+@@ -141,18 +144,20 @@ export { ${exports.join(', ')} };
+ 
+ async function compileFile(file, dirs, cache) {
+   const log = (text) => { output += text; };
+-  gerbil ??= createGerbil({ disk: fs, stdout: log, stderr: log });
++  gerbil ??= createGerbil({ disk, stdout: log, stderr: log });
+   output = '';
+   try {
+     for (const dir of dirs.filter((dir) => !loadPath.has(dir))) {
+-      await (await gerbil).eval(`(add-load-path! ${JSON.stringify(dir)})`);
++      await (await gerbil).eval(`(add-load-path! ${JSON.stringify(toGerbil(dir))})`);
+       loadPath.add(dir);
+     }
++    const source = toGerbil(file);
+     // the bundle has no use for the code for macros: the expander here has them from the source
+-    const compiled = await (await gerbil).compileFile(file, { macros: false, cache });
++    const compiled = await (await gerbil).compileFile(
++      source, { macros: false, cache: cache && toGerbil(cache) });
+     return {
+-      code: moduleCode(file, compiled),
+-      dependencies: Object.keys(compiled.sources).filter((other) => other !== file)
++      code: moduleCode(source, compiled),
++      dependencies: Object.keys(compiled.sources).filter((other) => other !== source).map(fromGerbil)
+     };
+   } catch (exn) {
+     throw new Error(`${file}: ${exn.message.trim()}\n${output}`.trim(), { cause: exn });
+diff --git a/src/gerbil/js/gerbil-loader/src/paths.js b/src/gerbil/js/gerbil-loader/src/paths.js
+new file mode 100644
+index 000000000..9fe4e8e13
+--- /dev/null
++++ b/src/gerbil/js/gerbil-loader/src/paths.js
+@@ -0,0 +1,38 @@
++// Gerbil in JavaScript has Unix paths on every system. D:\a\b.ss of Windows, which vite
++// writes as D:/a/b.ss, is /D:/a/b.ss there. On other systems these are the same paths.
++import nodeFs from 'fs';
++import nodePath from 'path';
++
++const drive = /^\/[A-Z]:(?=\/|$)/;
++
++/**
++ * @param {object} [path] node's path, or path.win32 to test this on another system
++ * @param {object} [fs] node's fs
++ * @returns {{toGerbil: (file: string) => string, fromGerbil: (file: string) => string,
++ *   disk: object}} disk is fs for the paths of Gerbil, see createGerbil
++ */
++export function gerbilPaths(path = nodePath, fs = nodeFs) {
++  if (path.sep === '/') return { toGerbil: (file) => file, fromGerbil: (file) => file, disk: fs };
++
++  const toGerbil = (file) =>
++    '/' + path.normalize(file).replaceAll('\\', '/').replace(/^[a-z]:/, (name) => name.toUpperCase());
++  const fromGerbil = (file) => (drive.test(file) ? path.normalize(`${file.slice(1)}/.`) : file);
++  // the others, such as /gerbil/lib, are only in Gerbil's memory
++  const onDisk = (name, missing) => (file, ...rest) =>
++    drive.test(file) ? fs[name](fromGerbil(file), ...rest) : missing;
++  // for the cache of compiled files
++  const write = (name) => (file, ...rest) => fs[name](fromGerbil(file), ...rest);
++  return {
++    toGerbil, fromGerbil,
++    disk: {
++      statSync: onDisk('statSync'),
++      existsSync: onDisk('existsSync', false),
++      readdirSync: onDisk('readdirSync', []),
++      readFileSync: onDisk('readFileSync'),
++      mkdirSync: write('mkdirSync'),
++      writeFileSync: write('writeFileSync'),
++      unlinkSync: write('unlinkSync'),
++      renameSync: (from, to) => fs.renameSync(fromGerbil(from), fromGerbil(to))
++    }
++  };
++}
+diff --git a/src/gerbil/js/gerbil-loader/src/vite.js b/src/gerbil/js/gerbil-loader/src/vite.js
+index 51cdd8c7f..6f1ac31d9 100644
+--- a/src/gerbil/js/gerbil-loader/src/vite.js
++++ b/src/gerbil/js/gerbil-loader/src/vite.js
+@@ -1,4 +1,5 @@
+ // The plugin for vite and rollup
++import path from 'path';
+ import { compile } from './compile.js';
+ 
+ // The Sec-Fetch-Dest of the requests that load a module
+@@ -30,7 +31,8 @@ export default function gerbil(options = {}) {
+       const file = id.split('?')[0];
+       if (!file.endsWith('.ss')) return null;
+       const { code, dependencies } = await compile(file, options);
+-      for (const file of dependencies) this.addWatchFile(file);
++      // vite has / in its paths on Windows too
++      for (const file of dependencies) this.addWatchFile(file.replaceAll(path.sep, '/'));
+       return { code, map: { mappings: '' } };
+     }
+   };
+diff --git a/src/gerbil/js/gerbil-loader/test/paths.mjs b/src/gerbil/js/gerbil-loader/test/paths.mjs
+new file mode 100644
+index 000000000..718692c0f
+--- /dev/null
++++ b/src/gerbil/js/gerbil-loader/test/paths.mjs
+@@ -0,0 +1,62 @@
++// Test the paths of Windows on any system, with a drive C: that is a directory here
++import assert from 'assert/strict';
++import fs from 'fs';
++import os from 'os';
++import path from 'path';
++import { createGerbil } from 'gerbil-scheme';
++import { gerbilPaths } from '../src/paths.js';
++
++const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gerbil-loader-'));
++process.on('exit', () => fs.rmSync(tmp, { recursive: true }));
++const local = (file) => {
++  assert.match(file, /^C:\\[^/]*$/);
++  return path.join(tmp, ...file.slice(3).split('\\'));
++};
++const windowsFs = Object.fromEntries(['statSync', 'existsSync', 'readdirSync', 'readFileSync',
++                                      'mkdirSync', 'writeFileSync', 'unlinkSync']
++  .map((name) => [name, (file, ...rest) => fs[name](local(file), ...rest)]));
++windowsFs.renameSync = (from, to) => fs.renameSync(local(from), local(to));
++const { toGerbil, fromGerbil, disk } = gerbilPaths(path.win32, windowsFs);
++
++assert.equal(toGerbil('C:\\my files\\a.ss'), '/C:/my files/a.ss');
++assert.equal(toGerbil('C:/my files/a.ss'), '/C:/my files/a.ss');       // vite
++assert.equal(toGerbil('c:\\x\\..\\a.ss'), '/C:/a.ss');
++assert.equal(fromGerbil('/C:/my files/a.ss'), 'C:\\my files\\a.ss');
++assert.equal(fromGerbil('/C:'), 'C:\\');
++assert.equal(fromGerbil('/gerbil/lib/std.ssi'), '/gerbil/lib/std.ssi');
++assert.equal(disk.statSync('/gerbil/lib', { throwIfNoEntry: false }), undefined);
++assert.equal(disk.existsSync('/tmp'), false);
++
++const unix = gerbilPaths(path.posix, fs);
++assert.equal(unix.toGerbil('/a\\b/c.ss'), '/a\\b/c.ss');
++assert.equal(unix.fromGerbil('/C:/a.ss'), '/C:/a.ss');
++assert.equal(unix.disk, fs);
++
++fs.mkdirSync(path.join(tmp, 'my files/lib'), { recursive: true });
++fs.writeFileSync(path.join(tmp, 'my files/main.ss'),
++                 '(import "lib/twice") (export f) (def (f x) (twice x))');
++fs.writeFileSync(path.join(tmp, 'my files/lib/twice.ss'),
++                 '(export twice) (defrules twice () ((_ e) (* 2 e)))');
++const gerbil = await createGerbil({ disk });
++const { sources, exports } = await gerbil.compileFile(toGerbil('C:\\my files\\main.ss'));
++assert.deepEqual(Object.keys(exports), ['f']);
++assert.deepEqual(Object.keys(sources).map(fromGerbil).sort(),
++                 ['C:\\my files\\lib\\twice.ss', 'C:\\my files\\main.ss']);
++
++// the cache of compiled files has an entry for each file, and the next process uses it
++const cache = toGerbil('C:\\my files\\cache');
++const main = toGerbil('C:\\my files\\main.ss');
++const compileCached = async () => {
++  const other = await createGerbil({ disk });
++  return (await other.compileFile(main, { macros: false, cache })).code;
++};
++const entries = () => fs.readdirSync(path.join(tmp, 'my files/cache/v1')).sort()
++  .map((name) => [name, fs.statSync(path.join(tmp, 'my files/cache/v1', name)).mtimeMs]);
++const first = await compileCached();
++const kept = entries();
++assert.equal(kept.length, 2);
++assert.ok(kept.every(([name]) => name.endsWith('.json')));
++assert.deepEqual(await compileCached(), first);
++assert.deepEqual(entries(), kept);
++console.log('paths ok');
++process.exit();
+diff --git a/src/gerbil/js/gerbil-loader/test/sync.mjs b/src/gerbil/js/gerbil-loader/test/sync.mjs
+index ad61cf3d1..a4fcef1e2 100644
+--- a/src/gerbil/js/gerbil-loader/test/sync.mjs
++++ b/src/gerbil/js/gerbil-loader/test/sync.mjs
+@@ -5,6 +5,7 @@
+ // The cases that need the runtime to refuse blocking say skip when it can't.
+ import fs from 'fs';
+ import path from 'path';
++import { pathToFileURL } from 'url';
+ import { compile } from '../src/compile.js';
+ 
+ const source = path.resolve(process.argv[2] ?? path.join(import.meta.dirname, 'sync.ss'));
+@@ -13,7 +14,7 @@ const tmp = fs.mkdtempSync(path.join(import.meta.dirname, 'tmp-'));
+ process.on('exit', () => fs.rmSync(tmp, { recursive: true }));
+ fs.writeFileSync(path.join(tmp, 'sync.ss'), fs.readFileSync(source));
+ fs.writeFileSync(path.join(tmp, 'sync.ss.mjs'), (await compile(path.join(tmp, 'sync.ss'))).code);
+-const m = await import(path.join(tmp, 'sync.ss.mjs'));
++const m = await import(pathToFileURL(path.join(tmp, 'sync.ss.mjs')));
+ 
+ let failures = 0;
+ const crashes = [];
+diff --git a/src/gerbil/js/gerbil-loader/test/test.mjs b/src/gerbil/js/gerbil-loader/test/test.mjs
+index 3aa3397db..dc5da2966 100644
+--- a/src/gerbil/js/gerbil-loader/test/test.mjs
++++ b/src/gerbil/js/gerbil-loader/test/test.mjs
+@@ -2,9 +2,11 @@
+ import fs from 'fs';
+ import path from 'path';
+ import { execFile } from 'child_process';
++import { pathToFileURL } from 'url';
+ import { promisify } from 'util';
+ import loader from 'gerbil-loader';
+ import plugin from 'gerbil-loader/vite';
++import { gerbilPaths } from '../src/paths.js';
+ 
+ // in this directory, so that the results find gerbil-scheme
+ const tmp = fs.mkdtempSync(path.join(import.meta.dirname, 'tmp-'));
+@@ -13,6 +15,8 @@ const write = (name, text) => {
+   fs.mkdirSync(path.dirname(path.join(tmp, name)), { recursive: true });
+   fs.writeFileSync(path.join(tmp, name), text);
+ };
++const { toGerbil } = gerbilPaths();
++const inTmp = (file) => path.relative(tmp, file).replaceAll(path.sep, '/');
+ // the cache of compiled files, see the tests of the cache at the end
+ process.env.GERBIL_LOADER_CACHE = path.join(tmp, 'cache');
+ let failures = 0;
+@@ -30,7 +34,7 @@ const webpack = (name, options = {}) => new Promise((resolve, reject) => {
+   const dependencies = [];
+   loader.call({
+     async: () => (error, code) => (error ? reject(error) : resolve({ code, dependencies })),
+-    addDependency: (file) => dependencies.push(path.relative(tmp, file)),
++    addDependency: (file) => dependencies.push(inTmp(file)),
+     resourcePath: path.join(tmp, name),
+     getOptions: () => options
+   }, '');
+@@ -43,7 +47,7 @@ async function build(name, options) {
+   for (const other of relative) await build(path.join(path.dirname(name), `${other}.ss`), options);
+   fs.writeFileSync(path.join(tmp, `${name}.mjs`),
+                    code.replace(/^import "(.*\.ss)";$/gm, 'import "$1.mjs";'));
+-  return import(path.join(tmp, `${name}.mjs`));
++  return import(pathToFileURL(path.join(tmp, `${name}.mjs`)));
+ }
+ 
+ write('basic.ss', `
+@@ -106,7 +110,7 @@ await test('a bundle without the types', [false, 13], async () => {
+                                  external: [/^gerbil-scheme/] });
+   const { output } = await build.write({ file: path.join(tmp, 'bundle.out.mjs'), format: 'es' });
+   return [output.some((chunk) => chunk.code?.includes('~0~types')),
+-          (await import(path.join(tmp, 'bundle.out.mjs'))).n];
++          (await import(pathToFileURL(path.join(tmp, 'bundle.out.mjs')))).n];
+ });
+ 
+ // a package, with modules that import each other in both ways, and macros
+@@ -237,13 +241,13 @@ await test('without eval', [42, 'é€😀aaaaaaaa21', 22, 21, 21, '21', 21, 22,
+   await build('host.ss');
+   const { stdout } = await promisify(execFile)(process.execPath, [
+     '--disallow-code-generation-from-strings', '--input-type=module', '-e',
+-    `const { run } = await import(${JSON.stringify(path.join(tmp, 'host.ss.mjs'))});
++    `const { run } = await import(${JSON.stringify(pathToFileURL(path.join(tmp, 'host.ss.mjs')))});
+      console.log(JSON.stringify(await run(21))); process.exit();`]);
+   return JSON.parse(stdout);
+ });
+ 
+ const watched = [];
+-const context = { addWatchFile: (file) => watched.push(path.relative(tmp, file)) };
++const context = { addWatchFile: (file) => watched.push(inTmp(file)) };
+ await test('vite', true, async () =>
+   (await plugin().transform.call(context, '', `${tmp}/app/main.ss?v=1`)).code
+     .includes('"macroState"'));
+@@ -260,7 +264,7 @@ const inProcess = async (...steps) => JSON.parse((await promisify(execFile)(
+ const written = (name) => {
+   const dir = path.join(cache, 'v1');
+   for (const file of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+-    if (JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')).path === path.join(tmp, name)) {
++    if (JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')).path === toGerbil(path.join(tmp, name))) {
+       return fs.statSync(path.join(dir, file)).mtimeMs;
+     }
+   }

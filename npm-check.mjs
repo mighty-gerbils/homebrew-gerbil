@@ -16,7 +16,16 @@ const versions = {
   'gerbil-scheme': '0.19.0',
   'gerbil-loader': '0.1.0'
 };
-const bundlers = { vite: '8.4.6', webpack: '5.114.4' };
+const bundlers = { vite: '8.4.6', webpack: '5.114.4', rolldown: '^1.5.0' };
+// PACKAGES is a directory with packages that aren't published, NAME-VERSION.tgz
+const packages = process.env.PACKAGES && path.resolve(process.env.PACKAGES);
+if (packages) {
+  for (const name of Object.keys(versions)) {
+    const file = fs.readdirSync(packages).find((file) => file.startsWith(`${name}-`) && file.endsWith('.tgz'));
+    if (!file) throw new Error(`no ${name} in ${packages}`);
+    versions[name] = `file:${path.join(packages, file).replaceAll('\\', '/')}`;
+  }
+}
 const limit = 10 * 60 * 1000;            // milliseconds, for each step
 
 if (!process.argv[2]) throw new Error('usage: node npm-check.mjs DIRECTORY [LOADER]');
@@ -53,7 +62,8 @@ write('package.json', JSON.stringify({
   dependencies: { ...versions, ...bundlers }
 }, null, 2));
 // the public registry, whatever the user has, and versions of today too
-write('pnpm-workspace.yaml', 'registry: https://registry.npmjs.org/\nminimumReleaseAge: 0\n');
+write('pnpm-workspace.yaml', 'registry: https://registry.npmjs.org/\nminimumReleaseAge: 0\n' +
+  (packages ? `overrides:\n${Object.entries(versions).map(([name, at]) => `  ${name}: ${JSON.stringify(at)}\n`).join('')}` : ''));
 // pnpm is a .cmd file on Windows, which needs a shell
 execSync('pnpm install', { cwd: dir, stdio: 'inherit', timeout: limit });
 
@@ -73,7 +83,7 @@ if (loader) {
       output = exn.stdout ?? '';
       // it is for the gerbil-scheme of the same checkout; the published one has no js-sync
       const failed = output.match(/^FAIL .*/gm) ?? [];
-      if (failed.length !== 1 || !failed[0].startsWith('FAIL js-sync')) throw exn;
+      if (packages || failed.length !== 1 || !failed[0].startsWith('FAIL js-sync')) throw exn;
     }
     console.log(output);
   });
