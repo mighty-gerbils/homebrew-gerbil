@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { branch: v0.19.1-staging, commit: 7640fe59abb68961c8a1354a6a82a9c16867e462 }
+          - { branch: v0.19.1-staging, commit: e1582ae144d0d447c6b174d62adf1875b44670f2 }
     name: ${{ matrix.branch }}
     runs-on: ubuntu-24.04
     container: ubuntu:26.04

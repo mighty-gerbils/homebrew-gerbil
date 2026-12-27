@@ -1,37 +1,27 @@
-From cbfd2105978d90d51a1d141a712d55d833d6c4a6 Mon Sep 17 00:00:00 2001
+From 118d0f9dda1f3a5628caa965e39e75ef32352e64 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
-Date: Sat, 26 Dec 2026 18:25:14 -0700
+Date: Sun, 27 Dec 2026 14:10:55 -0700
 Subject: [PATCH] gerbil-loader: an eager runtime in a build, gerbil({ eager:
- false }) to opt out
+ false }) to opt out (js-loader-eager-runtime at d8c85f159)
 
-Vite and rollup put the runtime, gerbil.js, into the chunk as a function
-declaration of several MB, which V8 compiles lazily on the main thread.
-After minifying, generateBundle makes it var f=(function(...){...});
-which V8 compiles at once off the main thread and caches. It finds the
-declaration with the bundler's own parser, and leaves the chunk as it is,
-with a debug note, if the code before it can name it, also through a
-hoisted function after it.
-
-In Chromium, the doc app showed 12 to 28% sooner, with 30 to 40% less
-script on the main thread, with and without trim.
 ---
- src/gerbil/js/gerbil-loader/README.md     |  8 +++++
+ src/gerbil/js/gerbil-loader/README.md     |  8 ++++
  src/gerbil/js/gerbil-loader/src/vite.d.ts |  7 ++++
- src/gerbil/js/gerbil-loader/src/vite.js   | 44 +++++++++++++++++++++++
- src/gerbil/js/gerbil-loader/test/test.mjs | 27 ++++++++++++++
- 4 files changed, 86 insertions(+)
+ src/gerbil/js/gerbil-loader/src/vite.js   | 51 ++++++++++++++++++++---
+ src/gerbil/js/gerbil-loader/test/test.mjs | 30 +++++++++++++
+ 4 files changed, 91 insertions(+), 5 deletions(-)
 
 diff --git a/src/gerbil/js/gerbil-loader/README.md b/src/gerbil/js/gerbil-loader/README.md
-index 09d57f8ed..dcded55db 100644
+index 8911b74eb..98ef27538 100644
 --- a/src/gerbil/js/gerbil-loader/README.md
 +++ b/src/gerbil/js/gerbil-loader/README.md
-@@ -48,6 +48,14 @@ see a script. It adds `?import` to a GET of a `.ss` that has no query, unless th
+@@ -52,6 +52,14 @@ see a script. It adds `?import` to a GET of a `.ss` that has no query, unless th
  asks for a page (`Accept: text/html`, or another `Sec-Fetch-Dest`). To fetch the source as
  text, use `?raw`.
  
 +In a build, the plugin turns the runtime, a function of several MB, from
 +`function f(...) {...}` into `var f = (function (...) {...});`. V8 compiles a function in
-+parentheses at once, off the main thread, and caches its code, while it compiles a declaration
++parentheses at once, off the main thread, while it compiles a declaration
 +on the main thread when it runs. This is after minifying, and only where nothing can use it
 +before; otherwise the chunk stays as it is, and the plugin says why at the log level `debug`.
 +In Chromium, the documentation app of Gerbil showed 12 to 28% sooner. To leave the runtime as it
@@ -41,10 +31,10 @@ index 09d57f8ed..dcded55db 100644
  
  ```js
 diff --git a/src/gerbil/js/gerbil-loader/src/vite.d.ts b/src/gerbil/js/gerbil-loader/src/vite.d.ts
-index e0b2c940a..e17b3950b 100644
+index 87aaa95ea..db81967e7 100644
 --- a/src/gerbil/js/gerbil-loader/src/vite.d.ts
 +++ b/src/gerbil/js/gerbil-loader/src/vite.d.ts
-@@ -7,10 +7,17 @@ export default function gerbil(options?: {
+@@ -10,11 +10,18 @@ export default function gerbil(options?: {
     * GERBIL_LOADER_CACHE, or else node_modules/.cache/gerbil-loader.
     */
    cache?: string | false;
@@ -61,14 +51,15 @@ index e0b2c940a..e17b3950b 100644
      Promise<{ code: string; map: { mappings: '' } } | null>;
 +  /** Makes the runtime eager, see eager. */
 +  generateBundle(this: any, options: any, bundle: Record<string, any>): void;
+   [hook: string]: any;
  };
 diff --git a/src/gerbil/js/gerbil-loader/src/vite.js b/src/gerbil/js/gerbil-loader/src/vite.js
-index 51cdd8c7f..525d60fca 100644
+index ff248c7a9..967e2bb21 100644
 --- a/src/gerbil/js/gerbil-loader/src/vite.js
 +++ b/src/gerbil/js/gerbil-loader/src/vite.js
-@@ -1,6 +1,43 @@
- // The plugin for vite and rollup
- import { compile } from './compile.js';
+@@ -45,10 +45,48 @@ async function trimFor(context, dist) {
+   return { [RUNTIME]: afterFunction(code, 'gerbil.js'), [REST]: afterFunction(rest, 'gerbil-rest.js') };
+ }
  
 +// With { eager: true }, the default, a build has the runtime, the function of gerbil.js, as
 +// var f=(function(...){...}); instead of function f(...){...}: V8 compiles a function in
@@ -76,7 +67,7 @@ index 51cdd8c7f..525d60fca 100644
 +// runs, on the main thread. This is after minifying, which may undo it. As a var has no value
 +// before it runs, nothing may name it before: neither the code before it, nor the functions
 +// that can call it, which are hoisted. Otherwise the chunk stays as it is.
-+const RUNTIME = /[\\/]gerbil-scheme[\\/]dist[\\/]gerbil\.js$/;
++const RUNTIME_FILE = /[\\/]gerbil-scheme[\\/]dist[\\/]gerbil\.js$/;
 +function names(node, into = new Set()) {
 +  if (node?.type === 'Identifier') into.add(node.name);
 +  if (node && typeof node === 'object') for (const value of Object.values(node)) names(value, into);
@@ -107,47 +98,60 @@ index 51cdd8c7f..525d60fca 100644
 +    chunk.code.slice(fn.id.end, fn.end)});${chunk.code.slice(fn.end)}`;
 +}
 +
- // The Sec-Fetch-Dest of the requests that load a module
- const scriptDests = new Set(['script', 'worker', 'sharedworker', 'serviceworker']);
+ /**
+- * @param {{trim?: boolean, loadPath?: string[]}} [options] trim: in a build, leave out of
+- *   gerbil.js what the bundle's code can't call (it goes to gerbil-rest.js, loaded only if
+- *   something asks for it). loadPath: directories of packages to import from.
++ * @param {{trim?: boolean, loadPath?: string[], eager?: boolean}} [options] trim: in a build,
++ *   leave out of gerbil.js what the bundle's code can't call (it goes to gerbil-rest.js, loaded
++ *   only if something asks for it). loadPath: directories of packages to import from. eager: in
++ *   a build, the runtime as a function in parentheses (see eager), true by default.
+  */
  
-@@ -21,6 +58,7 @@ function importScripts(req, res, next) {
+ // The Sec-Fetch-Dest of the requests that load a module
+@@ -71,7 +109,7 @@ function importScripts(req, res, next) {
  }
  
  export default function gerbil(options = {}) {
-+  const { eager: eagerRuntime = true } = options;
-   return {
-     name: 'gerbil-loader',
-     configureServer(server) {
-@@ -32,6 +70,12 @@ export default function gerbil(options = {}) {
-       const { code, dependencies } = await compile(file, options);
-       for (const file of dependencies) this.addWatchFile(file);
-       return { code, map: { mappings: '' } };
-+    },
+-  const { trim = false } = options;
++  const { trim = false, eager: eagerRuntime = true } = options;
+   let building = true;                  // rollup builds; vite says which
+   let dist;                             // gerbil-scheme's, when trimming
+   let trimmed;                          // a promise, once per build
+@@ -126,8 +164,11 @@ export default function gerbil(options = {}) {
+       }
+       return { code: result, map: null };
+     },
+-    generateBundle() {
 +    generateBundle(_, bundle) {
-+      if (!eagerRuntime) return;
-+      for (const chunk of Object.values(bundle)) {
-+        if (chunk.type === 'chunk' && chunk.moduleIds.some((id) => RUNTIME.test(id))) eager(this, chunk);
+       if (dist && replaced === 0) this.warn('gerbil-loader: trim: there is no gerbil.js in this build');
++      if (eagerRuntime) for (const chunk of Object.values(bundle)) {
++        if (chunk.type === 'chunk' && chunk.moduleIds.some((id) => RUNTIME_FILE.test(id))) eager(this, chunk);
 +      }
      }
    };
  }
 diff --git a/src/gerbil/js/gerbil-loader/test/test.mjs b/src/gerbil/js/gerbil-loader/test/test.mjs
-index 3aa3397db..65feca96e 100644
+index 32e155f21..4e0a2139a 100644
 --- a/src/gerbil/js/gerbil-loader/test/test.mjs
 +++ b/src/gerbil/js/gerbil-loader/test/test.mjs
-@@ -109,6 +109,33 @@ await test('a bundle without the types', [false, 13], async () => {
-           (await import(path.join(tmp, 'bundle.out.mjs'))).n];
- });
- 
+@@ -113,6 +113,36 @@ await test('a bundle without the types', [false, 13], async () => {
+ // not in a package, with a name that a program itself could have
+ write('main.ss', '(export f) (def (f x) (* 2 x))');
+ await test('main.ss', 42, async () => (await build('main.ss')).f(21));
 +// the runtime as a function in parentheses, which V8 compiles at once, in a minified bundle
 +await test('a bundle with an eager runtime', [true, 13], async () => {
 +  const { rolldown } = await import('rolldown');
 +  write('eager.mjs', "import { fib } from './basic.ss'; console.log(await fib(7));\n");
 +  const build = await rolldown({ input: path.join(tmp, 'eager.mjs'), plugins: [plugin()],
 +                                 logLevel: 'silent' });
-+  const { output } = await build.write({ file: path.join(tmp, 'eager.out.mjs'), minify: true });
-+  const { stdout } = await promisify(execFile)(process.execPath, [path.join(tmp, 'eager.out.mjs')]);
-+  return [/^var [\w$]+=\(function\(/.test(output[0].code), JSON.parse(stdout)];
++  // in chunks: a trimmed runtime imports its rest when it needs it
++  const { output } = await build.write({ dir: path.join(tmp, 'eager'), entryFileNames: 'eager.out.mjs',
++                                         minify: true });
++  const { stdout } = await promisify(execFile)(process.execPath, [path.join(tmp, 'eager/eager.out.mjs')]);
++  const runtime = output.find((chunk) =>
++    chunk.moduleIds?.some((id) => /[\\/]gerbil-scheme[\\/]dist[\\/]gerbil\.js$/.test(id)));
++  return [/(?:^|[;}\n])var [\w$]+=\(function\(/.test(runtime?.code ?? ''), JSON.parse(stdout)];
 +});
 +// a chunk as generateBundle sees it, with what the plugin calls of the bundler
 +const eager = async (code, options) => {
@@ -165,10 +169,9 @@ index 3aa3397db..65feca96e 100644
 +           () => eager('f();function g(){}function f(){g()}'));
 +await test('eager, not without a function', ['var g=1;', 'gerbil-loader: eager: x.js as it is, no function for the runtime'],
 +           () => eager('var g=1;'));
-+
+ 
  // a package, with modules that import each other in both ways, and macros
  write('app/gerbil.pkg', '(package: my/app)\n');
- write('app/main.ss', `
 -- 
 2.56.1
 
