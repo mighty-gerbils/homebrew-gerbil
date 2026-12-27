@@ -112,7 +112,7 @@ index a38e94e68..f01847ab4 100644
  - `(execute-native-compile-job! job [run])` executes one job in its
    recorded directory. An optional runner receives the program and a
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index 911f51dec..5c6e6cb58 100644
+index 911f51dec..ae538f422 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -15,13 +15,13 @@ namespace: gxc
@@ -131,7 +131,7 @@ index 911f51dec..5c6e6cb58 100644
  
  (def default-gerbil-gsc
    (path-expand "gsc" (path-expand "bin" (path-expand "~~"))))
-@@ -181,13 +181,151 @@ namespace: gxc
+@@ -181,13 +181,154 @@ namespace: gxc
       (ModuleDependencies id imports))
      (else (error "invalid module dependencies" datum))))
  
@@ -171,7 +171,9 @@ index 911f51dec..5c6e6cb58 100644
 +  (unless (eq? target library-target)
 +    (hash-for-each
 +      (lambda (_ ctx)
-+        (when (and (module-context? ctx) (not (hash-get module-targets (expander-context-id ctx))))
++        (when (and (module-context? ctx)
++                   (not (hash-get module-targets (expander-context-id ctx)))
++                   (not (same-for-targets? ctx)))
 +          (hash-put! module-targets (expander-context-id ctx) library-target)))
 +      __module-registry)
 +    (set! library-target target)))
@@ -179,7 +181,7 @@ index 911f51dec..5c6e6cb58 100644
 +(def (check-module-target! ctx target)
 +  (when (module-context? ctx)
 +    (alet (other (hash-get module-targets (expander-context-id ctx)))
-+      (unless (or (eq? other target) (same-for-targets? ctx))
++      (unless (eq? other target)
 +        (raise-compile-error
 +         "This process has already used the module for another target; use one process per target"
 +         (expander-context-id ctx) other target)))
@@ -190,7 +192,8 @@ index 911f51dec..5c6e6cb58 100644
 +      (unless (eq? prelude-ctx ctx)
 +        (check-module-target! prelude-ctx target)))))
 +
-+;; A module of this Gerbil that isn't in lib/js, such as those of :gerbil
++;; A module of this Gerbil that isn't in lib/js, such as those of :gerbil. The compiler has these
++;; when it compiles their source for js, to make lib/js.
 +(def (same-for-targets? ctx)
 +  (let ((libdir (path-expand "lib/" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
 +        (source (module-source-path ctx)))
@@ -283,7 +286,7 @@ index 911f51dec..5c6e6cb58 100644
                    (current-portable-fixnums? (option-portable-fixnums? opts))
                    (current-expander-compiling? #t))
       (let (checked (make-hash-table-eq))
-@@ -359,6 +497,7 @@ namespace: gxc
+@@ -359,6 +500,7 @@ namespace: gxc
           (debug       (pgetq debug: opts))
           (parallel?   (pgetq parallel: opts)))
  
@@ -291,7 +294,7 @@ index 911f51dec..5c6e6cb58 100644
      (when outdir
        (with-driver-mutex (create-directory* outdir)))
      (when optimize
-@@ -382,6 +521,7 @@ namespace: gxc
+@@ -382,6 +524,7 @@ namespace: gxc
                     (current-compile-identifiers (make-bound-identifier-table))
                     (current-compile-parallel parallel?)
                     (current-compilation-target target)
@@ -299,7 +302,7 @@ index 911f51dec..5c6e6cb58 100644
                     (current-portable-fixnums? (option-portable-fixnums? opts))
                     (current-expander-compiling? #t))
        (verbose "compile " srcpath)
-@@ -401,11 +541,13 @@ namespace: gxc
+@@ -401,11 +544,13 @@ namespace: gxc
           (verbosity   (pgetq verbose: opts))
           (debug       (pgetq debug: opts))
           (parallel?   (pgetq parallel: opts)))
@@ -313,7 +316,7 @@ index 911f51dec..5c6e6cb58 100644
                     (current-portable-fixnums? (option-portable-fixnums? opts))
                     (current-compile-fixnum-bounds (target-fixnum-bounds target opts))
                     (current-compile-gsc-options gsc-options)
-@@ -430,6 +572,54 @@ namespace: gxc
+@@ -430,6 +575,54 @@ namespace: gxc
      (compile-executable-module/full-program-optimization ctx opts)
      (compile-executable-module/separate ctx opts)))
  
@@ -368,7 +371,7 @@ index 911f51dec..5c6e6cb58 100644
  (def (module-build-options (modules : List))
    ;; The first datum in a .ldd is the linker argument list. A second,
    ;; optional string holds the module's -cc-options for whole-program builds.
-@@ -544,8 +734,10 @@ namespace: gxc
+@@ -544,8 +737,10 @@ namespace: gxc
    (def (replace-extension path ext)
      (string-append (path-strip-extension path) ext))
  
@@ -380,7 +383,7 @@ index 911f51dec..5c6e6cb58 100644
  
    (def (replace-extension-with-object path)
      (replace-extension path compiler-obj-suffix))
-@@ -553,7 +745,7 @@ namespace: gxc
+@@ -553,7 +748,7 @@ namespace: gxc
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm?        (current-compile-keep-scm))
             (gerbil-home      (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
@@ -389,7 +392,7 @@ index 911f51dec..5c6e6cb58 100644
             (gerbil-staticdir (path-expand "static" gerbil-libdir))
             (modules          (resolve-link-modules ctx gerbil-libdir #t))
             (link-modules     (filter-map cdr modules))
-@@ -561,8 +753,10 @@ namespace: gxc
+@@ -561,8 +756,10 @@ namespace: gxc
             (output-scm       (path-expand output-scm))
             (output-c         (replace-extension-with-c output-scm))
             (output-o         (replace-extension-with-object output-scm))
@@ -401,7 +404,7 @@ index 911f51dec..5c6e6cb58 100644
             (gsc-link-opts    (gsc-link-options))
             (gambit-sharp     (path-expand "lib/_gambit#.scm" gerbil-home))
             (include-gambit-sharp (include-source gambit-sharp))
-@@ -572,7 +766,10 @@ namespace: gxc
+@@ -572,7 +769,10 @@ namespace: gxc
                (if (gerbil-runtime-smp?)
                  (cons* "-e" "(define-cond-expand-feature|enable-smp|)" base)
                  base)))
@@ -413,7 +416,7 @@ index 911f51dec..5c6e6cb58 100644
             (gsc-cc-opts      (gsc-cc-options static: #f))
             (gsc-static-opts  (gsc-static-include-options gerbil-staticdir))
             (output-ld-opts   (gcc-ld-options))
-@@ -613,42 +810,53 @@ namespace: gxc
+@@ -613,42 +813,53 @@ namespace: gxc
                            ["-obj" "-o" output cc ... gsc-cc-opts ... gsc-static-opts ... input]))
                        (cond
                         ;; Reuse depends on freshness, independently of who owns the ID.
@@ -483,7 +486,7 @@ index 911f51dec..5c6e6cb58 100644
                      (when (and private (file-exists? private))
                        (delete-directory* private))))))
            (if (current-compile-parallel)
-@@ -686,6 +894,9 @@ namespace: gxc
+@@ -686,6 +897,9 @@ namespace: gxc
      (let ((mod-main (find-runtime-symbol ctx 'main))
            (reset-decl (reset-declare))
            (user-decl (user-declare)))
@@ -493,7 +496,7 @@ index 911f51dec..5c6e6cb58 100644
        (for-each
          (lambda (dep)
            (write '(##namespace ("")))
-@@ -731,15 +942,16 @@ namespace: gxc
+@@ -731,15 +945,16 @@ namespace: gxc
  
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm? (current-compile-keep-scm))
@@ -513,7 +516,7 @@ index 911f51dec..5c6e6cb58 100644
             (output-o_ (string-append output-base (string-append "_" compiler-obj-suffix)))
             (gsc-link-opts (gsc-link-options))
             (gsc-cc-opts (gsc-cc-options static: #t))
-@@ -752,7 +964,9 @@ namespace: gxc
+@@ -752,7 +967,9 @@ namespace: gxc
                 "-e" include-gambit-sharp]
                ["-e" include-gambit-sharp]))
             (gsc-link-opts
@@ -524,7 +527,7 @@ index 911f51dec..5c6e6cb58 100644
             (rpath
              (gerbil-rpath gerbil-libdir)))
        (with-driver-mutex (create-directory* (path-directory output-bin)))
-@@ -763,17 +977,21 @@ namespace: gxc
+@@ -763,17 +980,21 @@ namespace: gxc
                (lambda ()
                  (invoke (gerbil-gsc)
                          ["-link" "-o" output-c_ gsc-link-opts ... output-scm])
@@ -556,7 +559,7 @@ index 911f51dec..5c6e6cb58 100644
            (if (current-compile-parallel)
              (add-compile-job! compile-it)
              (compile-it))))))
-@@ -809,7 +1027,7 @@ namespace: gxc
+@@ -809,7 +1030,7 @@ namespace: gxc
              ;; this might have changed if we programmatically set it
              ;; can happen in tests
              (if user-libpath
@@ -565,7 +568,7 @@ index 911f51dec..5c6e6cb58 100644
                  (if (member user-libpath dirs)
                    dirs
                    (cons user-libpath dirs)))
-@@ -826,7 +1044,17 @@ namespace: gxc
+@@ -826,7 +1047,17 @@ namespace: gxc
  ;; builtin IDs of empty re-exports, but omit them from the native inputs.
  (def (resolve-link-modules ctx libdir separate?)
    (def staticdir (path-expand "static" libdir))
@@ -584,7 +587,7 @@ index 911f51dec..5c6e6cb58 100644
    (def seen (make-hash-table))
    (def result [])
  
-@@ -869,7 +1097,12 @@ namespace: gxc
+@@ -869,7 +1100,12 @@ namespace: gxc
            (when (equal? (path-extension path) ".ssi")
              (let* ((owner (module-file-id (expander-context-id mod)))
                     (ssi (string-append (module-id->path-string owner) ".ssi")))
@@ -598,7 +601,7 @@ index 911f51dec..5c6e6cb58 100644
        (unless (hash-get seen id)
          (hash-put! seen id #t)
          (let* ((scm (resolve id))
-@@ -1119,7 +1352,10 @@ namespace: gxc
+@@ -1119,7 +1355,10 @@ namespace: gxc
            (extended-bindings)
            ,@(if inline? '((inlining-limit 200)) '())))
        (pretty-print code)))
@@ -610,7 +613,7 @@ index 911f51dec..5c6e6cb58 100644
      (let (job (make-native-compile-job path phi?))
        (cond
         ((current-compile-native-job-collector) => (cut <> job))
-@@ -1136,7 +1372,8 @@ namespace: gxc
+@@ -1136,7 +1375,8 @@ namespace: gxc
        ([opt . rest]
         (lp rest (cons opt opts)))
        (else
@@ -620,7 +623,7 @@ index 911f51dec..5c6e6cb58 100644
           ["-debug-source" "-track-scheme" (reverse opts) ...]
           (reverse opts))))))
  
-@@ -1278,7 +1515,9 @@ namespace: gxc
+@@ -1278,7 +1518,9 @@ namespace: gxc
    (cond
     ((pgetq output-file: opts))
     (else
@@ -673,10 +676,10 @@ index e3124080a..6e3837bbb 100644
      (cond
       ((pgetq dependencies: opts)
 diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
-index 889732d82..f87f266cf 100644
+index f39f8f3a4..161244bc7 100644
 --- a/src/gerbil/js/AGENTS.md
 +++ b/src/gerbil/js/AGENTS.md
-@@ -120,6 +120,7 @@ Give it a branch for each target:
+@@ -136,6 +136,7 @@ Give it a branch for each target:
  - The error numbers are those of Gambit's JavaScript runtime, which are like those of macOS
    (EAGAIN is 35).
  - For what JavaScript doesn't have, such as file locks on a disk, raise an error that says so.
@@ -684,7 +687,7 @@ index 889732d82..f87f266cf 100644
  
  To check a change, compile it for both targets, with the modules that it imports first, in the
  environment of `./run.sh`. That sets `GERBIL_LOADPATH` itself, so change it inside:
-@@ -206,6 +207,10 @@ the proxy does the TLS. `test/proxy.mjs` runs the same tests in node, Chromium a
+@@ -222,6 +223,10 @@ the proxy does the TLS. `test/proxy.mjs` runs the same tests in node, Chromium a
  run the proxy with a list that lets everybody connect to everything: it refuses `*:443`, so don't
  get around that.
  
@@ -695,7 +698,7 @@ index 889732d82..f87f266cf 100644
  Things to know:
  
  - `os/device.js` has the devices that aren't files, with their own numbers from 2^20.
-@@ -251,7 +256,7 @@ Each process releases its expansion state on exit. Then gsc compiles each `.scm`
+@@ -267,7 +272,7 @@ Each process releases its expansion state on exit. Then gsc compiles each `.scm`
    that has loaded the C version of a module can't compile the js one: the expander mixes them,
    with errors like `Unbound variable |std/struct/queue[:0:]#...|`. So `std.ss` imports only
    the compiler.
@@ -704,7 +707,7 @@ index 889732d82..f87f266cf 100644
    one: those after it are modules that import it.
  
  ### The REPL
-@@ -275,7 +280,7 @@ page has no `@sqlite.org/sqlite-wasm`.
+@@ -291,7 +296,7 @@ page has no `@sqlite.org/sqlite-wasm`.
  3. SQLite in bun, deno and browsers, and saving databases.
  4. Make the first import of `:std` in the REPL faster. It takes 4 to 7 seconds, the ones after it
     less than one.

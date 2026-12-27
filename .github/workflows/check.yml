@@ -9,7 +9,7 @@ defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  COMMIT: b4d82ba8f3dacf615349c609f7aeb2d7e0e3d0c9
+  COMMIT: 7c097183055c54a8f7f5f091ece4cc871c8115f8
   GERBIL_BUILD_CORES: 3
 jobs:
   gxc:
