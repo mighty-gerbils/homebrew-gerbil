@@ -8,6 +8,7 @@
 // published gerbil-loader, with its own tests.
 import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const versions = {
@@ -16,7 +17,7 @@ const versions = {
   'gerbil-scheme': '0.19.0',
   'gerbil-loader': '0.1.0'
 };
-const bundlers = { vite: '8.4.6', webpack: '5.114.4', rolldown: '^1.5.0' };
+const bundlers = { vite: '8.4.6', webpack: '5.114.4', rolldown: '^1.5.0', rollup: '^4.0.0', '@rspack/core': '^1.0.0' };
 // PACKAGES is a directory with packages that aren't published, NAME-VERSION.tgz
 const packages = process.env.PACKAGES && path.resolve(process.env.PACKAGES);
 if (packages) {
@@ -41,7 +42,10 @@ const node = (...args) =>
                                          stdio: ['ignore', 'pipe', 'pipe'] });
 
 let failures = 0;
+// ONLY is a regular expression, for some of the steps
+const only = new RegExp(process.env.ONLY ?? '');
 function step(name, run) {
+  if (!only.test(name)) return;
   const start = Date.now();
   let problem;
   try { run(); } catch (exn) {
@@ -161,6 +165,67 @@ webpack({
 `);
 step('webpack, build', () => node('webpack.mjs'));
 step('webpack, run', () => expect(node('out-webpack/index.mjs'), result));
+
+// a module on the load path that is on another drive, if there is one. It is used at runtime.
+const lib = fs.mkdtempSync(path.join(process.env.OTHER_DRIVE || os.tmpdir(), 'gerbil-lib-'));
+console.log(`the program is on ${path.parse(dir).root}, and its library on ${path.parse(lib).root}`);
+if (process.platform === 'win32' && path.parse(dir).root === path.parse(lib).root) {
+  step('two drives', () => { throw new Error('both are on the same drive'); });
+}
+fs.writeFileSync(path.join(lib, 'helper.ss'), '(export twice) (def (twice x) (* 2 x))');
+write('drives/program.ss', '(import :helper) (export f) (def (f x) (twice x))');
+write('drives/index.js', `
+import { f } from './program.ss';
+console.log(await f(21));
+process.exit();
+`);
+const options = JSON.stringify({ loadPath: [lib] });
+const modules = JSON.stringify(path.join(dir, 'node_modules'));
+write('drives/vite.config.js', `
+import gerbil from 'gerbil-loader/vite';
+export default {
+  plugins: [gerbil(${options})], ssr: { noExternal: true }, resolve: { dedupe: ['gerbil-scheme'] },
+  build: { ssr: 'drives/index.js', outDir: 'out-drives-vite', target: 'esnext', minify: false }
+};
+`);
+write('drives/rollup.mjs', `
+import { rollup } from 'rollup';
+import gerbil from 'gerbil-loader/vite';
+const bundle = await rollup({ input: 'drives/index.js', external: /^gerbil-scheme/, plugins: [gerbil(${options})] });
+await bundle.write({ dir: 'out-drives-rollup', format: 'es', entryFileNames: 'index.mjs' });
+process.exit();
+`);
+for (const [name, from] of [['webpack', 'webpack'], ['rspack', '@rspack/core']]) {
+  write(`drives/${name}.mjs`, `
+import path from 'node:path';
+import * as bundler from '${from}';
+(bundler.rspack ?? bundler.default)({
+  mode: 'production', target: 'node20', entry: './drives/index.js',
+  experiments: { outputModule: true },
+  output: { path: path.resolve('out-drives-${name}'), filename: 'index.mjs', module: true, chunkFormat: 'module' },
+  optimization: { minimize: false },
+  resolve: { modules: [${modules}] }, resolveLoader: { modules: [${modules}] },
+  module: { rules: [{ test: /\\.ss$/, use: [{ loader: 'gerbil-loader', options: ${options} }] }] }
+}, (error, stats) => {
+  if (error || stats.hasErrors()) {
+    console.error(error ?? stats.toString('errors-only'));
+    process.exit(1);
+  }
+  process.exit();
+});
+`);
+}
+step('two drives, vite', () => {
+  node('node_modules/vite/bin/vite.js', 'build', '--config', 'drives/vite.config.js');
+  expect(node('out-drives-vite/index.js'), '42');
+});
+for (const name of ['rollup', 'webpack', 'rspack']) {
+  step(`two drives, ${name}`, () => {
+    node(`drives/${name}.mjs`);
+    expect(node(`out-drives-${name}/index.mjs`), '42');
+  });
+}
+fs.rmSync(lib, { recursive: true });
 
 console.log(failures ? `${failures} FAILED` : 'all ok');
 process.exitCode = failures ? 1 : 0;

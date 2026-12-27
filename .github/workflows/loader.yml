@@ -23,7 +23,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: build-js.tgz
-          key: build-js-ceac6bd8a0488a895e86d08bcc76a6c1b1144fd4
+          key: build-js-7c097183055c54a8f7f5f091ece4cc871c8115f8
       - run: |
           sudo apt-get update
           sudo apt-get install -y libssl-dev libsqlite3-dev zlib1g-dev pkg-config
@@ -31,7 +31,7 @@ jobs:
           corepack prepare pnpm@12.4.1 --activate
           git clone -q --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git gerbil
           cd gerbil
-          git checkout -q ceac6bd8a0488a895e86d08bcc76a6c1b1144fd4
+          git checkout -q 7c097183055c54a8f7f5f091ece4cc871c8115f8
           git apply --index ../patches/loader.patch
       - if: steps.js.outputs.cache-hit != 'true'
         run: |
@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: build-js.tgz
-          key: build-js-ceac6bd8a0488a895e86d08bcc76a6c1b1144fd4
+          key: build-js-7c097183055c54a8f7f5f091ece4cc871c8115f8
       - run: |
           cd gerbil
           rm -rf build-js && tar -xzf ../build-js.tgz
@@ -91,4 +91,10 @@ jobs:
           corepack prepare pnpm@12.4.1 --activate
       - run: |
           $env:PACKAGES = "out"
+          # some machines only have C:
+          if ($IsWindows -and (Split-Path -Qualifier $env:RUNNER_TEMP) -eq (Split-Path -Qualifier $env:TEMP)) {
+              New-Item -ItemType Directory C:\other-drive
+              subst Q: C:\other-drive
+              $env:OTHER_DRIVE = "Q:\"
+          }
           node npm-check.mjs "$env:RUNNER_TEMP/a directory" out/loader
