@@ -70,7 +70,7 @@ static void more (void)
   check (gerbil_flock (a, LOCK_UN), 0); check (gerbil_flock (a, LOCK_SH | LOCK_NB), 0); check (gerbil_flock (b, LOCK_SH | LOCK_NB), 0); check (gerbil_flock (b, LOCK_SH | LOCK_NB), 0); check (gerbil_flock (c, LOCK_EX | LOCK_NB), -EAGAIN);
   check (gerbil_flock (a, LOCK_EX | LOCK_NB), -EAGAIN); check (gerbil_flock (b, LOCK_UN), 0); check (gerbil_flock (a, LOCK_EX | LOCK_NB), 0); check (gerbil_flock (a, LOCK_EX | LOCK_NB), 0); check (gerbil_flock (b, LOCK_SH | LOCK_NB), -EAGAIN);
   check (gerbil_write (c, "free", 4), 4); check (rd (b), 4); check (gerbil_flock (a, LOCK_SH | LOCK_NB), 0); check (gerbil_flock (b, LOCK_SH | LOCK_NB), 0); gerbil_flock (b, LOCK_UN); gerbil_close (a); check (gerbil_flock (c, LOCK_EX | LOCK_NB), 0);
-  check (___TRAP_ERRNO (_chsize (c, 0)), 0); i = ___TRAP_ERRNO (_chsize (b, 0)); check (i < 0, 1); printf ("truncating a file open for reading: %d\n", i); check (gerbil_flock (1234, LOCK_EX), -EBADF);
+  i = ___TRAP_ERRNO (_chsize (b, 0)); check (___TRAP_ERRNO (_chsize (c, 0)), 0); check (i < 0, 1); printf ("truncating a file open for reading: %d\n", i); check (gerbil_flock (1234, LOCK_EX), -EBADF);
   gerbil_close (b); gerbil_close (c);
 }
 int main (void)

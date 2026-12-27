@@ -75,9 +75,12 @@ static int gerbil_open (const char *path, int flags, int mode)
   if (wide == NULL)
     return -errno;
 
-  /* without the right to write data, everything is appended, also with other writers */
+  /* Without the right to write data, everything is appended, also with other writers.
+     A lock needs the right to read or to write data. */
   if (writable)
-    access |= ((flags & O_APPEND) && !(flags & O_TRUNC)) ? FILE_GENERIC_WRITE & ~FILE_WRITE_DATA : GENERIC_WRITE;
+    access |= ((flags & O_APPEND) && !(flags & O_TRUNC))
+              ? (FILE_GENERIC_WRITE & ~FILE_WRITE_DATA) | FILE_READ_DATA
+              : GENERIC_WRITE;
 
   /* fsync needs the right to write, also for a directory */
   h = gerbil_create_file (wide, flags, mode, (flags & O_DIRECTORY) ? access | GENERIC_WRITE : access, follow);
@@ -100,7 +103,11 @@ static int gerbil_open (const char *path, int flags, int mode)
 
 static ___S64 gerbil_lseek (int fd, ___S64 offset, int whence)
 {
-  ___S64 result = _lseeki64 (fd, offset, whence);
+  ___S64 result;
+  HANDLE h = gerbil_fd_handle (fd);
+  if (h != INVALID_HANDLE_VALUE && GetFileType (h) != FILE_TYPE_DISK)
+    return -ESPIPE; /* _lseeki64 returns 0 for a pipe */
+  result = _lseeki64 (fd, offset, whence);
   return result < 0 ? -errno : result;
 }
 
