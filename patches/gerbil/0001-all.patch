@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 12:44:01 -0700
+Date: Sun, 27 Dec 2026 12:52:57 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -58,14 +58,16 @@ Subject: [PATCH] The changes for Windows
  src/std/net/ssl/authority.ss                  |  97 ++-
  src/std/net/ssl/error.md                      |   3 +-
  src/std/net/ssl/error.ss                      |  12 +-
- src/std/net/ssl/libssl.ss                     |  44 +-
+ src/std/net/ssl/libssl.ss                     |  57 +-
  src/std/net/ssl/mutual-tls-test.ss            |  18 +-
+ src/std/net/ssl/socket-test.ss                |  43 +-
  src/std/os.md                                 |   2 +
  src/std/os/device.md                          |   3 +
  src/std/os/device.ss                          | 139 ++++
  src/std/os/error.md                           |   3 +
  src/std/os/error.ss                           | 130 ++++
  src/std/os/exec-test.ss                       |   4 +-
+ src/std/os/exec.md                            |   3 +
  src/std/os/exec.ss                            |   9 +
  src/std/os/fcntl.md                           |   4 +
  src/std/os/fcntl.ss                           | 118 +++-
@@ -78,24 +80,30 @@ Subject: [PATCH] The changes for Windows
  src/std/os/link-test.ss                       |  84 +++
  src/std/os/link.md                            |  69 ++
  src/std/os/link.ss                            | 299 +++++++++
+ src/std/os/pid.md                             |   2 +
  src/std/os/pid.ss                             |  25 +-
  src/std/os/pipe.md                            |   2 +
  src/std/os/pipe.ss                            |  13 +-
  src/std/os/private-test.ss                    | 129 ++++
  src/std/os/private.md                         |  81 +++
  src/std/os/private.ss                         | 324 ++++++++++
+ src/std/os/process-native.md                  |   3 +
  src/std/os/process-signal-test.ss             |  49 ++
  src/std/os/process-test.ss                    |   4 +-
- src/std/os/process-windows-test.ss            | 315 +++++++++
+ src/std/os/process-windows-test.ss            | 316 +++++++++
  src/std/os/process-windows.h                  | 600 ++++++++++++++++++
  src/std/os/process-windows.ss                 | 117 ++++
+ src/std/os/process.md                         |  27 +
  src/std/os/process.ss                         | 151 ++++-
  src/std/os/pty-native.h                       |  63 ++
  src/std/os/pty-test.ss                        |   4 +-
+ src/std/os/pty.md                             |   4 +
  src/std/os/pty.ss                             |  14 +-
  src/std/os/shared-memory.md                   |   7 +-
  src/std/os/shared-memory.ss                   |  75 ++-
+ src/std/os/signal-handler.md                  |   7 +
  src/std/os/signal-handler.ss                  | 130 ++++
+ src/std/os/signal.md                          |   7 +
  src/std/os/signal.ss                          | 108 ++++
  src/std/os/sockaddr.ss                        |  25 +-
  src/std/os/socket.md                          |   6 +
@@ -105,6 +113,7 @@ Subject: [PATCH] The changes for Windows
  src/std/os/winsock.h                          | 353 +++++++++++
  src/std/shell-test.ss                         |   4 +-
  src/std/shell-windows-test.ss                 |  64 ++
+ src/std/shell.md                              |   5 +
  src/std/shell.ss                              |  63 +-
  src/std/string/path.md                        |   2 +-
  src/std/string/path.ss                        |  14 +-
@@ -120,7 +129,7 @@ Subject: [PATCH] The changes for Windows
  src/tools/gxtags-test.ss                      |   6 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 116 files changed, 5443 insertions(+), 472 deletions(-)
+ 125 files changed, 5556 insertions(+), 474 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
@@ -3152,7 +3161,7 @@ index e85c92a2c..5aa40677b 100644
  
  (defrule (raise-ssl-error where result)
 diff --git a/src/std/net/ssl/libssl.ss b/src/std/net/ssl/libssl.ss
-index 72b338092..8bee5d857 100644
+index 72b338092..e8115b0b5 100644
 --- a/src/std/net/ssl/libssl.ss
 +++ b/src/std/net/ssl/libssl.ss
 @@ -65,7 +65,17 @@
@@ -3191,7 +3200,25 @@ index 72b338092..8bee5d857 100644
   switch (err) {
    case SSL_ERROR_WANT_READ:
     return ___CHR(114);
-@@ -215,7 +233,20 @@ static ___SCMOBJ ffi_ssl_set_host(SSL *ssl, char* hostname, ___SCMOBJ detail)
+@@ -168,6 +186,17 @@ static ___SCMOBJ ffi_ssl_read(SSL *ssl, ___SCMOBJ buf, int start, int end, ___SC
+  return ffi_ssl_error(ssl, r, detail);
+ }
+ 
++/* The collector can move the buffer of a write while the write waits for the socket.
++   By default OpenSSL refuses to go on with another address. */
++static SSL *ffi_ssl_new(SSL_CTX *ctx)
++{
++ SSL *ssl = SSL_new(ctx);
++ if (ssl) {
++  SSL_set_mode(ssl, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
++ }
++ return ssl;
++}
++
+ static ___SCMOBJ ffi_ssl_write(SSL *ssl, ___SCMOBJ buf, int start, int end, ___SCMOBJ detail)
+ {
+  ERR_clear_error();
+@@ -215,7 +244,20 @@ static ___SCMOBJ ffi_ssl_set_host(SSL *ssl, char* hostname, ___SCMOBJ detail)
  
  static ___SCMOBJ ffi_ssl_set_fd(SSL *ssl, int fd, ___SCMOBJ detail)
  {
@@ -3212,7 +3239,7 @@ index 72b338092..8bee5d857 100644
   if (r > 0) {
    return ___FIX(r);
   }
-@@ -756,6 +787,11 @@ END-C
+@@ -756,12 +798,17 @@ END-C
    TLS1_2_VERSION
    TLS1_3_VERSION)
  
@@ -3224,7 +3251,14 @@ index 72b338092..8bee5d857 100644
  (def-C-type/pointer SSL_METHOD)
  (def-C-type/pointer SSL_CTX release: "ffi_release_SSL_CTX")
  (def-C-type/pointer SSL     release: "ffi_release_SSL")
-@@ -795,7 +831,7 @@ END-C
+ (def-C-type/pointer X509    release: "ffi_release_X509")
+ 
+-(def-C-lambda SSL_new (SSL_CTX*) SSL*)
++(def-C-lambda SSL_new (SSL_CTX*) SSL* "ffi_ssl_new")
+ 
+ (def (make-ssl-diagnostic-buffer)
+   => :s64vector
+@@ -795,7 +842,7 @@ END-C
  
  (def-C-lambda make-client-ssl-context/v (int) SSL_CTX* "ffi_client_ssl_ctx")
  (def-C-lambda make-insecure-client-ssl-context () SSL_CTX* "ffi_insecure_ssl_ctx")
@@ -3233,7 +3267,7 @@ index 72b338092..8bee5d857 100644
  (def-C-lambda ssl-context-add-server-name/c (SSL_CTX* char-string SSL_CTX*) int "ffi_ssl_ctx_add_server_name")
  (def-C-lambda ssl-context-dns-name-count/c (SSL_CTX*) int "ffi_ssl_ctx_dns_name_count")
  (def-C-lambda ssl-context-dns-name/c (SSL_CTX* int) UTF-8-string "ffi_ssl_ctx_dns_name")
-@@ -803,7 +839,7 @@ END-C
+@@ -803,7 +850,7 @@ END-C
  
  ;; Mutual TLS for clients and servers. Trust the root in caroot and the
  ;; authorities in ca-file and ca-path. Both peers must present certificates.
@@ -3242,7 +3276,7 @@ index 72b338092..8bee5d857 100644
  
  ;; aliased from libcrypto
  (def-C-type/pointer EVP_PKEY release: "ffi_release_EVP_PKEY")
-@@ -813,7 +849,7 @@ END-C
+@@ -813,7 +860,7 @@ END-C
  (def-C-lambda X509_get_pubkey (X509*) EVP_PKEY*)
  (def-C-lambda X509_get_common_name (X509*) UTF-8-string "ffi_X509_get_common_name")
  (def-C-lambda X509_get_san_uris (X509*) char-string "ffi_X509_get_san_uris")
@@ -3306,6 +3340,72 @@ index 1671972df..cf1923ff1 100644
             (server-outcome (thread-join! thread 5 'timeout)))
        (listener.close)
        [client-outcome server-outcome])))
+diff --git a/src/std/net/ssl/socket-test.ss b/src/std/net/ssl/socket-test.ss
+index d0309f3fa..b76cd125c 100644
+--- a/src/std/net/ssl/socket-test.ss
++++ b/src/std/net/ssl/socket-test.ss
+@@ -16,12 +16,14 @@
+                  SSL_connect
+                  SSL_read
+                  SSL_write
+-                 SSL_ERROR_WANT_READ)
++                 SSL_ERROR_WANT_READ
++                 SSL_ERROR_WANT_WRITE)
+         (only-in :std/net/ssl/socket ssl-socket)
+         :std/test
+         :std/time/timeout
+         (only-in "../../io/socket/stream-test.ss" check-stream-reader-minimum))
+ (export ssl-reader-test
++        ssl-moved-buffer-test
+         ssl-error-test)
+ 
+ ;; The native factory requires and verifies a certificate on both TLS peers.
+@@ -56,6 +58,45 @@
+                             host: "reader-server.test"))
+              chunks need eof?)))))))
+ 
++(def ssl-moved-buffer-test
++  (test-suite "TLS writes that wait"
++    (test-case "a write goes on with a buffer that has moved"
++      (call-with-reader-tls-context "reader-server.test"
++        (lambda (server-ctx)
++          (call-with-reader-tls-context "reader-client.test"
++            (lambda (client-ctx)
++              (using (listener (ssl-listen (string->address "inet4:127.0.0.1:0") server-ctx)
++                               :- ServerSocket)
++                (let ((client #f) (server #f) (worker #f))
++                  (unwind-protect
++                    (begin
++                      (listener.set-input-timeout! (timeout->deadline 5))
++                      (set! worker
++                        (spawn-thread (lambda () (set! server (listener.accept))) 'ssl-moved-peer))
++                      (set! client
++                        (ssl-connect (listener.address)
++                                     timeout: (timeout->deadline 5)
++                                     context: client-ctx
++                                     host: "reader-server.test"))
++                      (thread-join! worker 10)
++                      (let ((srv (interface-instance-object server) : ssl-socket)
++                            (data (make-u8vector 1000 7)))
++                        ;; The client reads nothing, so this fills the buffers of the system.
++                        (let loop ()
++                          (let (result (SSL_write srv.ssl data 0 1000 srv.diagnostic))
++                            (if (eqv? result 1000)
++                              (loop)
++                              (check result => SSL_ERROR_WANT_WRITE))))
++                        ;; A copy has another address, as after a collection.
++                        (check (SSL_write srv.ssl (u8vector-copy data) 0 1000 srv.diagnostic)
++                               => SSL_ERROR_WANT_WRITE)))
++                    (when client (Closer-close client))
++                    (listener.close)
++                    (when worker
++                      (unwind-protect
++                        (thread-join! worker 10)
++                        (when server (Closer-close server))))))))))))))
++
+ (def ssl-reader-test
+   (test-suite "mutual TLS socket Reader minimum input"
+     (test-case "tls short EOF"
 diff --git a/src/std/os.md b/src/std/os.md
 index 79893f84f..62f5a39e2 100644
 --- a/src/std/os.md
@@ -3660,6 +3760,20 @@ index f202c7928..d61ace8b8 100644
  
  (def (exec-child (body : :t))
    => :string
+diff --git a/src/std/os/exec.md b/src/std/os/exec.md
+index 0a6174472..1d532a305 100644
+--- a/src/std/os/exec.md
++++ b/src/std/os/exec.md
+@@ -14,6 +14,9 @@ know the executable path. To resume the caller after the command finishes,
+ (import :std/os/exec)
+ ```
+ 
++Windows can't replace the program of a process, so there `execv`, `execve` and `execvp` raise
++`OSError` with `ENOSYS`. Start a child, wait for it and exit with its code instead. `dup2` works.
++
+ ### Ownership
+ 
+ These are raw process operations. The caller must finish application cleanup
 diff --git a/src/std/os/exec.ss b/src/std/os/exec.ss
 index 8fc6cf108..32f1eaa5c 100644
 --- a/src/std/os/exec.ss
@@ -4777,6 +4891,16 @@ index 000000000..23b2e3f25
 +       (delete-directory path))
 +      (else (delete-file path)))
 +     (void))))
+diff --git a/src/std/os/pid.md b/src/std/os/pid.md
+index 9a67df977..f35483724 100644
+--- a/src/std/os/pid.md
++++ b/src/std/os/pid.md
+@@ -50,3 +50,5 @@ process see the same ID. The call cannot fail.
+ 
+ Return the parent process ID from the C `getppid` call. It can change if the
+ original parent exits and the process is reparented. The call cannot fail.
++On Windows it stays the number of the original parent, which another process can have by then,
++and it is 0 if Windows can't list the processes.
 diff --git a/src/std/os/pid.ss b/src/std/os/pid.ss
 index ab85cc059..b405717fd 100644
 --- a/src/std/os/pid.ss
@@ -5420,6 +5544,20 @@ index 000000000..83732274d
 +     => :t
 +     (let (info (file-info path #f))
 +       [(file-info-device info) (file-info-inode info)]))))
+diff --git a/src/std/os/process-native.md b/src/std/os/process-native.md
+index 575e764bd..ba08c3865 100644
+--- a/src/std/os/process-native.md
++++ b/src/std/os/process-native.md
+@@ -11,6 +11,9 @@ input.
+ (import :std/os/process-native)
+ ```
+ 
++Windows has `:std/os/process-windows` in its place, with most of the same functions. It starts
++the child with `CreateProcessW`, and a thread of Windows writes the exit code to the events pipe.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/process-signal-test.ss b/src/std/os/process-signal-test.ss
 new file mode 100644
 index 000000000..0fb5f47c8
@@ -5492,10 +5630,10 @@ index 08b977d9c..3fb422c87 100644
    => :string
 diff --git a/src/std/os/process-windows-test.ss b/src/std/os/process-windows-test.ss
 new file mode 100644
-index 000000000..50e2aa19b
+index 000000000..b5cdcdd88
 --- /dev/null
 +++ b/src/std/os/process-windows-test.ss
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,316 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; ./process on Windows. The children are Gerbil programs, as there is no /bin/sh.
@@ -5658,7 +5796,8 @@ index 000000000..50e2aa19b
 +       [0 17 143 -5]))
 +
 +    (test-case "getppid is this process"
-+      (with-child (child (start-process! gxi
++      ;; not gxi.exe: that is a small program that starts this one
++      (with-child (child (start-process! (path-expand "~~bin/gerbil.exe")
 +                           (program '(import :std/os/pid) '(write [(getpid) (getppid)]))))
 +        (check (call-with-input-string (process-output (child.stdout)) read)
 +               => [(child.pid) (getpid)])))
@@ -6540,6 +6679,44 @@ index 000000000..2e0a40881
 +                                   (columns : int))
 +  => int
 +  "___return (gerbil_process_resize (___arg1, ___arg2, ___arg3));")
+diff --git a/src/std/os/process.md b/src/std/os/process.md
+index cc986c0a8..020bf0264 100644
+--- a/src/std/os/process.md
++++ b/src/std/os/process.md
+@@ -38,6 +38,33 @@ absolute `executions/` directory for nested jobs. Other launches return
+ `#f` from this method. The outer monitor owns removal of the entire scope
+ on exit, including directories left behind by terminated nested monitors.
+ 
++### On Windows
++
++`start-process!` has the same interface there, with these differences:
++
++- `gxexec: #t` needs no helper and ignores `helper:`. The child gets a job object: all
++  processes in it end when the leader ends, when the job is signaled, or when the owner ends
++  in any way. In direct mode the descendants of the child go on, as elsewhere.
++- `path` finds `x.exe` for `x`. The directories of `PATH` aren't searched.
++- `SIGTERM` and `SIGKILL` both end the process at once, so there is no grace period and the
++  child can't clean up. Its exit code is 128 plus the signal number. `ProcessExit` has the
++  signal when it was sent through the `Process`, and otherwise the code. Exit codes have 32 bits.
++- `SIGINT` and `SIGBREAK` are a Ctrl-Break for a child with `gxexec: #t` that shares the
++  console of its parent. A Gerbil child gets it with a [handler](signal-handler.md) for
++  `SIGBREAK`. Other signals raise `OSError` with `EINVAL`.
++- The arguments are quoted by the rules of the C library. A program with other rules can read
++  them differently. A `.bat` or `.cmd` file runs in `cmd.exe`, and an argument for it with a
++  double quote, `%` or a line end is refused, as `cmd.exe` could run it as a command.
++- `gxi.exe`, `gxc.exe` and the other tools are small programs that start `gerbil.exe` and end
++  with it. The `pid` of such a child isn't what `getpid` gives in it.
++- The child inherits its three standard handles and no other. `SystemRoot` is added to
++  `environment:`, as many programs don't work without it.
++- `terminal: #t` needs Windows 10 1809. The output contains the sequences of Windows for the
++  state of the screen, which can come in the middle of the program's text.
++- `call-with-process-port` copies the data in a thread. The port accepts all that is written
++  to it, also when the child doesn't read, so a lot of data takes memory.
++- `cgroup:`, `delegate:` and `podman-create:` aren't there.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/process.ss b/src/std/os/process.ss
 index 6d3ac740d..9992a4fd3 100644
 --- a/src/std/os/process.ss
@@ -6883,6 +7060,21 @@ index cbd766005..65049c209 100644
  
  (def pty-test
    (test-suite "POSIX terminals"
+diff --git a/src/std/os/pty.md b/src/std/os/pty.md
+index f93eb1c99..1c484d364 100644
+--- a/src/std/os/pty.md
++++ b/src/std/os/pty.md
+@@ -12,6 +12,10 @@ what you see through a pipe.
+ (import :std/os/pty)
+ ```
+ 
++On Windows `terminal-size` and `call-with-terminal-raw-mode` work for the console. `open-pty`
++and `terminal-resize!` raise `OSError` with `ENOSYS`: start a child with `terminal: #t` and use
++the `resize` method of its [Process](process.md).
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/pty.ss b/src/std/os/pty.ss
 index 1317b36ef..4c7e44dde 100644
 --- a/src/std/os/pty.ss
@@ -7065,6 +7257,24 @@ index d9000a7b7..22f23631a 100644
  }
  
  static int64_t gerbil_shm_ref (int h, int64_t i)
+diff --git a/src/std/os/signal-handler.md b/src/std/os/signal-handler.md
+index 1306cad6b..f582003be 100644
+--- a/src/std/os/signal-handler.md
++++ b/src/std/os/signal-handler.md
+@@ -24,6 +24,13 @@ process leaves just one handler.
+ 
+ Use this pattern when the application owns the signal. Removing the handler does not reinstall a previously registered Gerbil thunk.
+ 
++### On Windows
++
++The events of the console stand for signals: Ctrl-C for `SIGINT`, Ctrl-Break for `SIGBREAK`
++(21), closing the console for `SIGHUP`, and a logoff or shutdown for `SIGTERM`. Other signal
++numbers raise an error. After the last two events Windows ends the program within some
++seconds, whatever the handler does.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/signal-handler.ss b/src/std/os/signal-handler.ss
 index 84a00b8ac..711aefe27 100644
 --- a/src/std/os/signal-handler.ss
@@ -7213,6 +7423,24 @@ index 84a00b8ac..711aefe27 100644
    (else
     (def (make-signal-handler)
       => :t
+diff --git a/src/std/os/signal.md b/src/std/os/signal.md
+index 284ffdf71..78afa4ca6 100644
+--- a/src/std/os/signal.md
++++ b/src/std/os/signal.md
+@@ -21,6 +21,13 @@ intended thread can collect the events.
+ (sigismember signals SIGTERM)   ; => 1
+ ```
+ 
++### On Windows
++
++`kill` can end a process with `SIGTERM` or `SIGKILL`, at once and with exit code 128 plus the
++signal number. Signal 0 only tests whether the process is there. `SIGINT` and `SIGBREAK` are a
++Ctrl-Break for a process group of the same console. Process groups (a pid of 0 or less) and
++`sigprocmask` raise `OSError` with `ENOSYS`, and other signals raise it with `EINVAL`.
++
+ ## Exports
+ 
+ | Binding | Purpose |
 diff --git a/src/std/os/signal.ss b/src/std/os/signal.ss
 index ee37da334..1abe3a9de 100644
 --- a/src/std/os/signal.ss
@@ -7926,7 +8154,7 @@ index 1fac2dcf0..38476c436 100644
  (implement Stringer shell-label
 diff --git a/src/std/shell-windows-test.ss b/src/std/shell-windows-test.ss
 new file mode 100644
-index 000000000..e2c5be578
+index 000000000..1a0737ba3
 --- /dev/null
 +++ b/src/std/shell-windows-test.ss
 @@ -0,0 +1,64 @@
@@ -7978,14 +8206,14 @@ index 000000000..e2c5be578
 +        (check (get-output-string err) => "err")))
 +
 +    (test-case "PATH has ; between its entries, and names get an extension"
-+      (check ($ cmd /d /c "echo hello" :> read-line) => "hello\r")
-+      (check ($ cmd.exe /d /c "echo hello" :> read-line) => "hello\r")
++      (check ($ cmd /d /c "echo hello" :> read-line) => "hello")
++      (check ($ cmd.exe /d /c "echo hello" :> read-line) => "hello")
 +      (call-with-temporary-directory "shell path-"
 +        (lambda (dir)
 +          (write-file-string (path-expand "a script.cmd" dir) "@echo [%1]\r\n@exit /b 3\r\n")
 +          (call-with-path (string-append "C:\\no such directory;;" dir)
 +            (lambda ()
-+              (check ($! "a script" "x y" :> (lambda (port) (check (read-line port) => "[\"x y\"]\r"))) => 3)
++              (check ($! "a script" "x y" :> (lambda (port) (check (read-line port) => "[\"x y\"]"))) => 3)
 +              ;; an empty entry isn't the working directory
 +              (parameterize ((current-directory dir))
 +                (call-with-path ";C:\\no such directory;"
@@ -7994,6 +8222,22 @@ index 000000000..e2c5be578
 +                                     (lambda (e) (and (os-error? e) (eqv? (OSError-errno e) ENOENT)))))))))))
 +      (check-exception ($! no-such-gerbil-program) os-error?)
 +      (check-exception ($! "C:\\no\\such\\program") os-error?))))
+diff --git a/src/std/shell.md b/src/std/shell.md
+index a8ff0b864..e1ba4213b 100644
+--- a/src/std/shell.md
++++ b/src/std/shell.md
+@@ -72,6 +72,11 @@ can display a prompt before reading input. Bare executable names use
+ the caller's `PATH`. An empty component, including a trailing one, denotes the
+ working directory.
+ 
++On Windows the entries of `PATH` are separated by `;` and an empty one is ignored. A name
++without the extension `.com`, `.exe`, `.bat` or `.cmd` gets each of them in turn, and a name
++with `\`, `/` or `:` is a path. There is no SIGPIPE: a stage that fails because the next one
++has closed its input has the exit code it chooses, which counts as a failure.
++
+ Both forms are synchronous. When a handler raises, the pipeline requests
+ shutdown of its children and closes the pipe ends used for forwarding and
+ connecting stages. A descendant holding a pipe open cannot keep a forwarder
 diff --git a/src/std/shell.ss b/src/std/shell.ss
 index c479b0cdf..b2b918107 100644
 --- a/src/std/shell.ss

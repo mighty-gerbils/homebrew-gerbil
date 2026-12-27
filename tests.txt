@@ -5,3 +5,6 @@ tools/gxpkg/lock-test
 tools/gxrun-test
 tools/gxtags-test
 tools/gxtest-test
+std/net/ssl/socket-test
+std/net/ssl/ssl-test
+std/net/ssl/authority-test
