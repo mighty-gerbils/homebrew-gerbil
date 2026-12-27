@@ -1,4 +1,4 @@
-From 06f4003f9f381b6694eab8d1bfc5e5fb5050ac32 Mon Sep 17 00:00:00 2001
+From ac4905ea58d043845b8bd26a2f613ad8ce3b561b Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 15:34:12 -0700
 Subject: [PATCH] httpd: ETag, Last-Modified and 304 for static files;
@@ -15,11 +15,11 @@ it by path with --cache-control, so hashed assets can be immutable.
  src/std/net/http/server.md                    |  21 +-
  src/std/net/http/server/encoding.md           |  24 ++
  src/std/net/http/server/encoding.ss           |  13 +-
- src/std/net/http/server/file-test.ss          | 200 +++++++++++-
+ src/std/net/http/server/file-test.ss          | 200 ++++++++++-
  src/std/net/http/server/handlers/directory.md |   4 +-
  src/std/net/http/server/handlers/directory.ss |  12 +-
  src/std/net/http/server/handlers/file.md      |  65 +++-
- src/std/net/http/server/handlers/file.ss      | 297 ++++++++++++++----
+ src/std/net/http/server/handlers/file.ss      | 311 ++++++++++++++----
  src/std/net/http/server/mux/dynamic-test.ss   |  43 ++-
  src/std/net/http/server/mux/dynamic.md        |  15 +
  src/std/net/http/server/mux/dynamic.ss        |  44 ++-
@@ -27,7 +27,7 @@ it by path with --cache-control, so hashed assets can be immutable.
  src/tools/gxhttpd.md                          |  19 ++
  src/tools/gxhttpd/config.ss                   |   1 +
  src/tools/gxhttpd/opt.ss                      |   2 +
- 15 files changed, 676 insertions(+), 91 deletions(-)
+ 15 files changed, 691 insertions(+), 90 deletions(-)
 
 diff --git a/src/std/net/http/server.md b/src/std/net/http/server.md
 index ce3fe9481..816d84ada 100644
@@ -546,7 +546,7 @@ index cde3c9b9a..071533b9f 100644
 +`cache-control:` is the [`Cache-Control`](#cache-control) of the responses, or
 +`#f` for none. See [`new-file-handler`](../../server.md#new-file-handler) in the HTTP request handlers reference.
 diff --git a/src/std/net/http/server/handlers/file.ss b/src/std/net/http/server/handlers/file.ss
-index ed8017100..2203f7372 100644
+index ed8017100..4b44b742e 100644
 --- a/src/std/net/http/server/handlers/file.ss
 +++ b/src/std/net/http/server/handlers/file.ss
 @@ -6,6 +6,7 @@
@@ -629,7 +629,7 @@ index ed8017100..2203f7372 100644
  
  ;; A deployment can replace a file with an older one, even across devices
  ;; when a symlink points at a different release.
-@@ -149,24 +177,199 @@
+@@ -149,24 +177,211 @@
            (writer.close))))
      (res.write! OK headers (read-file-u8vector path))))
  
@@ -733,7 +733,7 @@ index ed8017100..2203f7372 100644
 +(def (not-modified? (req           : Request)
 +                    (etag          : :string)
 +                    (last-modified : :string)
-+                    (mtime         : :real))
++                    info)
 +  => :boolean
 +  (let (method req.method)
 +    (and (or (string=? method "GET") (string=? method "HEAD"))
@@ -751,7 +751,7 @@ index ed8017100..2203f7372 100644
 +                   since
 +                   (or (string=? since last-modified)
 +                       (let (time (parse-http-date since))
-+                         (and time (<= (floor mtime) time)))))))))))
++                         (and time (<= (floor (file-info-mtime info)) time)))))))))))
 +
 +;; The validator fields of a response, and Vary when it varies with
 +;; Accept-Encoding, before the fields in rest.
@@ -766,27 +766,32 @@ index ed8017100..2203f7372 100644
 +           (cons (cons "Vary" "Accept-Encoding") rest)
 +           rest)))
 +
++;; Answer a 304 Not Modified, with the validators and Cache-Control.
++(def (send-not-modified! (self          : file-handler)
++                         (res           : ResponseHandler)
++                         (etag          : :string)
++                         (last-modified : :string)
++                         (vary?         : :boolean))
++  => :void
++  (res.write! Not-Modified
++              (validator-headers etag last-modified vary? self.cache-headers)
++              #u8()))
++
 +;; Answer a request for the file that info describes, which has the fresh
-+;; precompressed copies in copies and the validators given when it is sent
-+;; as it is: with the copy that the request accepts, else with the file
-+;; itself, which send-original! sends given the headers; or with 304 Not
-+;; Modified when the request has that representation already. The server
-+;; may compress the file itself as it sends it, so the tag of the file has
-+;; the coding the server uses. The response varies with Accept-Encoding when
-+;; its coding could have been another, a 304 response too.
-+(def (serve-file! (self           : file-handler)
-+                  (req            : Request)
-+                  (res            : ResponseHandler)
++;; precompressed copies in copies, and the validators given when it is sent
++;; as it is: with the copy that the request accepts, or with 304 Not Modified
++;; when the request has the representation already, and return #f; else
++;; return the headers to send the file itself with. The server may compress
++;; the file itself as it sends it, so its tag has the coding the server
++;; uses. The response varies with Accept-Encoding when its coding could have
++;; been another, a 304 response too.
++(def (serve-file! (self       : file-handler)
++                  (req        : Request)
++                  (res        : ResponseHandler)
 +                  info
-+                  (copies         : (List :list))
-+                  (validators     : file-validators)
-+                  (send-original! : :procedure))
-+  (def (respond! etag last-modified mtime vary? headers send!)
-+    (if (not-modified? req etag last-modified mtime)
-+      (res.write! Not-Modified
-+                  (validator-headers etag last-modified vary? self.cache-headers)
-+                  #u8())
-+      (send! (validator-headers etag last-modified vary? headers))))
++                  (copies     : (List :list))
++                  (validators : file-validators))
++  => (Maybe (AList :string :string))
    (let ((values copy coding copy-info any?) (precompressed-variant copies req))
 -    (cond
 -     (copy
@@ -800,23 +805,30 @@ index ed8017100..2203f7372 100644
 -     (else
 -      (values #f headers)))))
 +    (if copy
-+      (let (mtime (file-info-mtime copy-info))
-+        (respond! (file-etag copy-info coding) (http-date mtime) mtime #t
-+                  (cons (cons "Content-Encoding" coding) self.headers)
-+                  (lambda (headers) (send-file! res copy copy-info headers))))
++      (let* ((etag (file-etag copy-info coding))
++             (last-modified (http-date (file-info-mtime copy-info))))
++        (if (not-modified? req etag last-modified copy-info)
++          (send-not-modified! self res etag last-modified #t)
++          (send-file! res copy copy-info
++                      (validator-headers etag last-modified #t
++                                         (cons (cons "Content-Encoding" coding)
++                                               self.headers))))
++        #f)
 +      (let* ((compressible? (> (file-info-size info) compress-threshold))
++             (vary? (or any? compressible?))
 +             (coding (and compressible?
 +                          (negotiate-content-coding
 +                           (request-accept-encoding req.headers)
-+                           compress-codings))))
-+        (respond! (if coding
-+                    (file-etag info coding)
-+                    (file-validators-etag validators))
-+                  (file-validators-last-modified validators)
-+                  (file-info-mtime info)
-+                  (or any? compressible?)
-+                  self.headers
-+                  send-original!)))))
++                           compress-codings)))
++             (etag (if coding
++                     (file-etag info coding)
++                     (file-validators-etag validators)))
++             (last-modified (file-validators-last-modified validators)))
++        (if (not-modified? req etag last-modified info)
++          (begin
++            (send-not-modified! self res etag last-modified vary?)
++            #f)
++          (validator-headers etag last-modified vary? self.headers))))))
 +
 +;; Send the file itself, from the cache when it is small, reading it again
 +;; when the cache does not have it as info describes it.
@@ -846,7 +858,7 @@ index ed8017100..2203f7372 100644
  
  ;; TODO handle ranges
  (implement RequestHandler
-@@ -182,13 +385,10 @@
+@@ -182,12 +397,11 @@
            (using (handler Forbidden-handler : RequestHandler)
              (handler.handle-request! req res)))
           (else
@@ -856,15 +868,15 @@ index ed8017100..2203f7372 100644
 -                 (fresh-copies (present-copies self.path precompressed-codings) info)
 -                 self.headers))
 -            (unless sent?
--              (send-file! res self.path info headers)))))))))
-+          (serve-file! self req res info
-+                       (fresh-copies (present-copies self.path precompressed-codings) info)
-+                       (make-validators info)
-+                       (lambda (headers) (send-file! res self.path info headers)))))))))
++          (let (headers
++                (serve-file! self req res info
++                             (fresh-copies (present-copies self.path precompressed-codings) info)
++                             (make-validators info)))
++            (when headers
+               (send-file! res self.path info headers)))))))))
    (caching-file-handler
     (handle-request!
-     (lambda (self req res)
-@@ -201,26 +401,7 @@
+@@ -201,26 +415,9 @@
            (using (handler Forbidden-handler : RequestHandler)
              (handler.handle-request! req res)))
           (else
@@ -891,10 +903,12 @@ index ed8017100..2203f7372 100644
 -                           (same-file-version? info after)
 -                           (cached-contents content info)))
 -                    (res.write! OK headers content))))))))))))))
-+          (serve-file! self req res info
-+                       (cached-fresh-copies self info)
-+                       (cached-validators self info)
-+                       (lambda (headers) (send-cached! self res info headers))))))))))
++          (let (headers
++                (serve-file! self req res info
++                             (cached-fresh-copies self info)
++                             (cached-validators self info)))
++            (when headers
++              (send-cached! self res info headers))))))))))
 diff --git a/src/std/net/http/server/mux/dynamic-test.ss b/src/std/net/http/server/mux/dynamic-test.ss
 index e0b2e6bde..da0aef212 100644
 --- a/src/std/net/http/server/mux/dynamic-test.ss

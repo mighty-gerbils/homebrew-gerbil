@@ -25,10 +25,16 @@ echo "=== /base-fields"; curl -sS -D - -o /dev/null http://127.0.0.1:8090/base-f
 echo "requests/s, 2 threads, 16 connections, 8 s each, alternating"
 echo "/base: staging; /base-fields: staging with constant fields as long as /new's;"
 echo "/new: the patched handler; /new-ncc: without Cache-Control; /new 304: with If-None-Match"
-for round in 1 2 3 4 5; do
-  echo "round $round: /base $(rate http://127.0.0.1:8090/base)," \
-       "/base-fields $(rate http://127.0.0.1:8090/base-fields)," \
-       "/new $(rate http://127.0.0.1:8090/new)," \
-       "/new-ncc $(rate http://127.0.0.1:8090/new-without-cache-control)," \
-       "/new 304 $(rate -H "$inm" http://127.0.0.1:8090/new)"
+paths=(base base-fields new new-without-cache-control new-304)
+url () { echo http://127.0.0.1:8090/${1%-304}; }
+for round in 1 2 3 4 5 6; do
+  # forward in odd rounds, backward in even ones, so that order does not favor one
+  if [ $((round % 2)) = 1 ]; then order=(0 1 2 3 4); else order=(4 3 2 1 0); fi
+  declare -A got=()
+  for i in "${order[@]}"; do
+    p=${paths[$i]}
+    if [ $p = new-304 ]; then got[$p]=$(rate -H "$inm" $(url $p)); else got[$p]=$(rate $(url $p)); fi
+  done
+  echo "round $round: /base ${got[base]}, /base-fields ${got[base-fields]}, /new ${got[new]}," \
+       "/new-ncc ${got[new-without-cache-control]}, /new 304 ${got[new-304]}"
 done
