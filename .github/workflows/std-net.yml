@@ -14,7 +14,7 @@ defaults:
   run:
     shell: msys2 {0}
 env:
-  BASE_RUN: 52057640514
+  BASE_RUN: 52070326107
 jobs:
   net:
     runs-on: windows-2025
@@ -31,25 +31,10 @@ jobs:
       - run: mkdir -p logs && ./fetch.sh > logs/fetch.log 2>&1 || { tail -50 logs/fetch.log; exit 1; }
       - uses: actions/download-artifact@v7
         with:
-          name: core
+          name: net
           run-id: ${{ env.BASE_RUN }}
           github-token: ${{ github.token }}
-      - run: tar -C gerbil -xzf core.tgz && rm core.tgz
-      - run: ./net-build.sh 2>&1 | tee logs/build.log
-        timeout-minutes: 70
-      - run: ./net-tests.sh 2>&1 | tee logs/net-tests.log
-        timeout-minutes: 30
-      - run: ./console.sh 2>&1 | tee logs/console.log
-        timeout-minutes: 3
-      - run: ./demo.sh 2>&1 | tee logs/demo.log
-        timeout-minutes: 15
-      - run: tar -C gerbil -czf net.tgz build build-env.sh src/gerbil/runtime/version.ss
-      - uses: actions/upload-artifact@v6
-        with:
-          name: net
-          path: net.tgz
-          retention-days: 5
-          compression-level: 0
+      - run: tar -C gerbil -xzf net.tgz && rm net.tgz
       - run: ./gxhttpd.sh 2>&1 | tee logs/gxhttpd.log
         timeout-minutes: 15
       - if: always()

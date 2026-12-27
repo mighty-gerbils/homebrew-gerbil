@@ -15,8 +15,9 @@ echo "config exit $?"; cat h/config
 gxhttpd.exe -G $here/h server -c $here/h/config > h/out.txt 2> h/err.txt &
 p=$!
 for i in $(seq 40); do $curl -s -o /dev/null http://127.0.0.1:18081/ && break; sleep 1; done
-for u in / /index.html /handler /servlet.ss /servlet.SS /servlet.ss. '/servlet.ss::$DATA' /none; do
-  echo "== $u"; $curl -sS -i --max-time 30 "http://127.0.0.1:18081$u" | tr -d '\r'; echo
+for u in / /handler /files/hello.txt /servlets/hello.ss /servlets/hello.SS /servlets/hello.ss. "/servlets/hello.ss::\$DATA" "/servlets/hello.ss%20" "/servlets\\hello.ss" "/servlets/../servlets/hello.ss" /none; do
+  echo "== $u"; $curl -sS -i --path-as-is --max-time 30 "http://127.0.0.1:18081$u" | tr -d '\r'; echo
 done
+sleep 12; find h/logs -type f -exec tail -5 {} +
 kill $p; wait $p
 cat h/out.txt; head -c 3000 h/err.txt; find h/logs -type f -exec tail -5 {} +
