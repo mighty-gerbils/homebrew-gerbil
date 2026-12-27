@@ -1,22 +1,22 @@
 #!/bin/bash
 # Build Gambit and run the test of raw devices.
-#   run.sh fork|upstream changed|base [configure arguments]
+#   run.sh fork|upstream base|first|all [configure arguments]
 set -uxo pipefail
 where=$1 tree=$2; shift 2
 here=$(cd "$(dirname "$0")" && pwd)
 logs=$here/logs; mkdir -p "$logs"
 git config --global core.autocrlf false
 case $where in
-  fork) url=https://git.cons.io/mighty-gerbils/gambit.git base=1bd0121505ad5c014f42ac9d0e1e4f0cb94144c6 ;;
+  fork) url=https://git.cons.io/mighty-gerbils/gambit.git base=500b4a4e583511cb72654cb02bad2f0d645012fd ;;
   upstream) url=https://github.com/gambit/gambit.git base=4daa37ef747e4b5baed976a4d29f3bf96aa7c185 ;;
 esac
 mkdir gambit && cd gambit && git init -q && git remote add origin $url || exit 1
 for try in 1 2 3; do git fetch -q --depth 1 --no-tags origin $base && break; sleep 10; done
 git checkout -q FETCH_HEAD || exit 1
-if [ $tree = changed ]; then
-  git apply -v "$here/raw.patch" || exit 1
+if [ $tree = base ]; then # only the tests
+  git apply -v --include='tests/*' "$here/$where-all.patch" || exit 1
 else
-  git apply -v --include='tests/*' "$here/raw.patch" || exit 1
+  git apply -v "$here/$where-$tree.patch" || exit 1
 fi
 m="make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu) RC=:"
 build() { # NAME COMMAND...
@@ -33,6 +33,7 @@ build core $m core
 grep -i -A6 'os_io\.[ch].*\(warning\|error\)' "$logs"/*.log | head -150
 # Without the change there are no raw devices on Windows.
 if [ $tree = base ] && command -v taskkill > /dev/null; then exit 0; fi
+if [ $tree = first ]; then exit 0; fi
 failed=0
 # A native Windows program doesn't end with the timeout command, and it keeps a pipe open.
 for i in 1 2 3 4 5; do

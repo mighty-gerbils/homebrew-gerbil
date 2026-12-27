@@ -1,0 +1,1817 @@
+diff --git a/include/gambit.h.in b/include/gambit.h.in
+index 30cc465a..bb3c6db8 100644
+--- a/include/gambit.h.in
++++ b/include/gambit.h.in
+@@ -12391,4 +12391,5 @@ typedef struct ___pstate_os_struct {
+ #ifdef ___OS_WIN32
+   HANDLE select_abort; /* WIN32 event */
++  HANDLE raw_socket_event; /* WIN32 event for the sockets of raw devices */
+ #else
+   ___half_duplex_pipe select_abort; /* POSIX self-pipe */
+diff --git a/lib/os_io.c b/lib/os_io.c
+index 9fab1955..978be943 100644
+--- a/lib/os_io.c
++++ b/lib/os_io.c
+@@ -917,5 +917,7 @@ HANDLE wait_obj;)
+   DWORD j = state->nb_wait_objs;
+ 
+-  if (j < MAXIMUM_WAIT_OBJECTS)
++  /* MsgWaitForMultipleObjects accepts one less than MAXIMUM_WAIT_OBJECTS */
++
++  if (j < MAXIMUM_WAIT_OBJECTS-1)
+     {
+       state->wait_objs_buffer[j] = wait_obj;
+@@ -1013,4 +1015,6 @@ ___time timeout;)
+   state.message_queue_dev_pos = -1;
+ 
++  state.raw_socket_event_used = 0;
++
+   state.nb_wait_objs = 0;
+ 
+@@ -1433,7 +1437,20 @@ ___time timeout;)
+              */
+ 
+-            ResetEvent (___PSTATE->os.select_abort); /* ignore error */
++            ___processor_state ___ps = ___PSTATE;
++
++            ResetEvent (___ps->os.select_abort); /* ignore error */
++
++            /*
++             * Heartbeats occur in real time.  When there is no other
++             * reason to abort, a heartbeat only ends this wait, without
++             * reporting an interrupt, because that would wake up a
++             * thread that is waiting for a device or a timeout at each
++             * heartbeat.
++             */
+ 
+-            aborted = 1;
++            if (!___INTERRUPT_REQ(___ps->intr_flag[___INTR_HEARTBEAT]) ||
++                ___INTERRUPT_REQ(___INTERRUPT_FLAGS() &
++                                 ~(___FIX(1)<<___INTR_HEARTBEAT)))
++              aborted = 1;
+           }
+ #endif
+@@ -3591,4 +3608,12 @@ ___device_process *dev;)
+       DWORD status;
+ 
++      /*
++       * STILL_ACTIVE is also a valid exit code, so the handle tells if
++       * the process has ended.
++       */
++
++      if (WaitForSingleObject (dev->pi.hProcess, 0) == WAIT_TIMEOUT)
++        return ___FIX(___NO_ERR);
++
+       if (!GetExitCodeProcess (dev->pi.hProcess, &status))
+         return err_code_from_GetLastError ();
+@@ -3596,10 +3621,9 @@ ___device_process *dev;)
+       /* a signal gives the same status as waitpid */
+ 
+-      if (status != STILL_ACTIVE)
+-        ___device_process_status_set /* ignore error */
+-          (dev,
+-           (dev->signo != 0 && status == WIN32_SIGNAL_EXIT_CODE(dev->signo))
+-           ? dev->signo
+-           : status << 8);
++      ___device_process_status_set /* ignore error */
++        (dev,
++         (dev->signo != 0 && status == WIN32_SIGNAL_EXIT_CODE(dev->signo))
++         ? dev->signo
++         : status << 8);
+ 
+ #endif
+@@ -3652,4 +3676,12 @@ ___device_select_state *state;)
+     return ___device_pipe_select_raw_virt (self, for_op, i, pass, state);
+ 
++#ifdef USE_WIN32
++
++  /* nothing else updates the status of the process */
++
++  ___device_process_status_poll (d); /* ignore error */
++
++#endif
++
+   if (pass == ___SELECT_PASS_1)
+     {
+@@ -3665,4 +3697,8 @@ ___device_select_state *state;)
+           d->event_check_interval_nsecs = interval;
+           ___device_select_add_relative_timeout (state, i, interval * 1e-9);
++
++#ifdef USE_WIN32
++          ___device_select_add_wait_obj (state, i, d->pi.hProcess);
++#endif
+         }
+       return ___FIX(___SELECT_SETUP_DONE);
+@@ -10020,5 +10056,12 @@ typedef struct ___device_raw_struct
+ 
+ #ifdef USE_WIN32
+-    HANDLE h;
++    int fd;               /* C runtime file descriptor */
++    HANDLE h;             /* handle or socket associated with fd */
++    int type;             /* ___RAW_READY ... ___RAW_CONSOLE */
++    long io_events;       /* used by ___device_raw_select_raw_virt */
++    int poll_interval_nsecs[2]; /* interval between checks of a pipe or
++                                   console, for reading and writing */
++    ___BOOL seems_full;   /* is the pipe reported as full? */
++    DWORD full_since;     /* when that was first seen */
+ #endif
+ 
+@@ -10031,4 +10074,564 @@ typedef struct ___device_raw_vtbl_struct
+ 
+ 
++#ifdef USE_WIN32
++
++/*
++ * On Windows the file descriptor of a raw device is a file descriptor
++ * of the C runtime library, as returned by _open and _pipe.  A handle
++ * or a socket gets one with _open_osfhandle.  The type of the
++ * underlying object determines how to wait for it:
++ *
++ *   ___RAW_READY    a disk file, the output side of a console and other
++ *                   character devices: always ready, as on POSIX.
++ *
++ *   ___RAW_SOCKET   the network events of all the sockets signal the
++ *                   raw_socket_event of the processor, so that the
++ *                   number of sockets is not limited by the number of
++ *                   objects that can be waited for.  These events are
++ *                   not used to tell which operations are possible,
++ *                   because reading and writing share them and FD_WRITE
++ *                   is only signaled after a failed send.  That is
++ *                   determined by calling select with a null timeout.
++ *
++ *   ___RAW_PIPE     anonymous pipes can't be waited for, so they are
++ *                   checked at increasing intervals.
++ *
++ *   ___RAW_CONSOLE  the input side of a console: ready when a read
++ *                   would not block.
++ */
++
++#define ___RAW_READY   0
++#define ___RAW_SOCKET  1
++#define ___RAW_PIPE    2
++#define ___RAW_CONSOLE 3
++
++#define ___RAW_POLL_MIN_NSECS   1000000   /* 0.001 secs */
++#define ___RAW_POLL_MAX_NSECS   200000000 /* 0.2 secs */
++#define ___RAW_POLL_WRITE_NSECS 50000000  /* 0.05 secs */
++#define ___RAW_FULL_MSECS       100
++
++#ifndef SO_CONNECT_TIME
++#define SO_CONNECT_TIME 0x700C /* from mswsock.h */
++#endif
++
++/*
++ * The C runtime library calls the "invalid parameter handler", which
++ * terminates the process by default, when it is given a file
++ * descriptor that is not open.  An error code is preferable.
++ */
++
++#ifdef _MSC_VER
++#if _MSC_VER >= 1900
++#define ___SET_INVALID_PARAMETER_HANDLER _set_thread_local_invalid_parameter_handler
++#else
++#if _MSC_VER >= 1400
++#define ___SET_INVALID_PARAMETER_HANDLER _set_invalid_parameter_handler
++#endif
++#endif
++#else
++#ifdef __MINGW64_VERSION_MAJOR
++#define ___SET_INVALID_PARAMETER_HANDLER _set_invalid_parameter_handler
++#endif
++#endif
++
++#ifdef ___SET_INVALID_PARAMETER_HANDLER
++
++___HIDDEN void __cdecl ___ignore_invalid_parameter
++   ___P((const wchar_t *expression,
++         const wchar_t *function,
++         const wchar_t *file,
++         unsigned int line,
++         uintptr_t reserved),
++        (expression,
++         function,
++         file,
++         line,
++         reserved)
++const wchar_t *expression;
++const wchar_t *function;
++const wchar_t *file;
++unsigned int line;
++uintptr_t reserved;)
++{
++}
++
++#endif
++
++___HIDDEN HANDLE ___handle_from_fd
++   ___P((int fd),
++        (fd)
++int fd;)
++{
++  HANDLE h;
++
++#ifdef ___SET_INVALID_PARAMETER_HANDLER
++  _invalid_parameter_handler handler =
++    ___SET_INVALID_PARAMETER_HANDLER (___ignore_invalid_parameter);
++#endif
++
++  h = ___CAST(HANDLE,_get_osfhandle (fd));
++
++#ifdef ___SET_INVALID_PARAMETER_HANDLER
++  ___SET_INVALID_PARAMETER_HANDLER (handler);
++#endif
++
++  /* -2 is returned for a standard stream that has no handle */
++
++  if (h == ___CAST(HANDLE,___CAST(___WORD,-2)))
++    h = INVALID_HANDLE_VALUE;
++
++  return h;
++}
++
++___HIDDEN int ___device_raw_type_from_handle
++   ___P((HANDLE h),
++        (h)
++HANDLE h;)
++{
++  DWORD n;
++
++  switch (GetFileType (h) & ~FILE_TYPE_REMOTE)
++    {
++    case FILE_TYPE_PIPE: /* a pipe or a socket */
++      {
++        int type;
++        int len = sizeof (type);
++
++        if (getsockopt (___CAST(SOCKET,h),
++                        SOL_SOCKET,
++                        SO_TYPE,
++                        ___CAST(char*,&type),
++                        &len)
++            == 0)
++          return ___RAW_SOCKET;
++
++        return ___RAW_PIPE;
++      }
++
++    case FILE_TYPE_CHAR:
++      if (GetNumberOfConsoleInputEvents (h, &n))
++        return ___RAW_CONSOLE;
++    }
++
++  return ___RAW_READY;
++}
++
++___HIDDEN ___SCMOBJ ___device_raw_close_fd
++   ___P((___device_raw *d),
++        (d)
++___device_raw *d;)
++{
++  if (d->type == ___RAW_SOCKET)
++    {
++      /*
++       * _close frees the file descriptor and closes its handle with
++       * CloseHandle, but a socket must be closed with closesocket.
++       * The handle is protected, so that _close only frees the file
++       * descriptor.  Calling closesocket first would let _close close
++       * a handle that another thread could have gotten in between.
++       */
++
++      if (SetHandleInformation (d->h,
++                                HANDLE_FLAG_PROTECT_FROM_CLOSE,
++                                HANDLE_FLAG_PROTECT_FROM_CLOSE))
++        {
++          _close (d->fd); /* ignore error, which is expected */
++          SetHandleInformation (d->h, HANDLE_FLAG_PROTECT_FROM_CLOSE, 0);
++          if (closesocket (___CAST(SOCKET,d->h)) != 0)
++            return err_code_from_WSAGetLastError ();
++        }
++      else
++        {
++          /* not a kernel handle, so CloseHandle has no effect on it */
++
++          int result = closesocket (___CAST(SOCKET,d->h));
++          ___SCMOBJ e = ___FIX(___NO_ERR);
++          if (result != 0)
++            e = err_code_from_WSAGetLastError ();
++          _close (d->fd); /* ignore error */
++          return e;
++        }
++    }
++  else if (_close (d->fd) < 0)
++    return err_code_from_errno ();
++
++  return ___FIX(___NO_ERR);
++}
++
++___HIDDEN int ___raw_socket_connected
++   ___P((SOCKET s),
++        (s)
++SOCKET s;)
++{
++  /*
++   * getpeername is not used, because it also succeeds while the
++   * connection is still being made.
++   */
++
++  DWORD secs;
++  int len = sizeof (secs);
++
++  return getsockopt (s,
++                     SOL_SOCKET,
++                     SO_CONNECT_TIME,
++                     ___CAST(char*,&secs),
++                     &len)
++         == 0 &&
++         secs != 0xffffffff;
++}
++
++___HIDDEN int ___raw_socket_ready
++   ___P((SOCKET s,
++         int for_op),
++        (s,
++         for_op)
++SOCKET s;
++int for_op;)
++{
++  fd_set fds;
++  fd_set errfds;
++  struct timeval tv;
++  int n;
++
++  FD_ZERO(&fds);
++  FD_ZERO(&errfds);
++  FD_SET(s, &fds);
++  FD_SET(s, &errfds);
++
++  tv.tv_sec = 0;
++  tv.tv_usec = 0;
++
++  if (for_op == FOR_READING)
++    n = select (0, &fds, NULL, NULL, &tv);
++  else
++    n = select (0, NULL, &fds, &errfds, &tv);
++
++  if (n < 0)
++    return 1; /* the operation will report the error */
++
++  if (n == 0)
++    return 0;
++
++  if (for_op == FOR_READING || FD_ISSET(s, &fds))
++    return 1;
++
++  /*
++   * An exceptional condition is either a failed connection, which
++   * POSIX reports as ready for writing, or out-of-band data.
++   */
++
++  return !___raw_socket_connected (s);
++}
++
++/*
++ * The space left in a pipe is only available from the native API.
++ * These are the documented definitions of IO_STATUS_BLOCK,
++ * FILE_PIPE_LOCAL_INFORMATION and FilePipeLocalInformation, which are
++ * in the headers of the driver kit.
++ */
++
++typedef struct ___nt_io_status_struct
++  {
++    void *status;
++    ULONG_PTR information;
++  } ___nt_io_status;
++
++typedef struct ___nt_pipe_info_struct
++  {
++    ULONG named_pipe_type;
++    ULONG named_pipe_configuration;
++    ULONG maximum_instances;
++    ULONG current_instances;
++    ULONG inbound_quota;
++    ULONG read_data_available;
++    ULONG outbound_quota;
++    ULONG write_quota_available;
++    ULONG named_pipe_state;
++    ULONG named_pipe_end;
++  } ___nt_pipe_info;
++
++#define ___NT_FILE_PIPE_LOCAL_INFORMATION 24
++#define ___NT_FILE_PIPE_CONNECTED_STATE 3
++
++typedef LONG (NTAPI *___nt_query_information_file)
++   ___P((HANDLE h,
++         ___nt_io_status *io_status,
++         void *info,
++         ULONG len,
++         int info_class),
++        ());
++
++___HIDDEN int ___raw_pipe_ready
++   ___P((___device_raw *d,
++         int for_op),
++        (d,
++         for_op)
++___device_raw *d;
++int for_op;)
++{
++  if (for_op == FOR_READING)
++    {
++      DWORD n;
++
++      /* an error is reported by the read, as is the end-of-file */
++
++      return !PeekNamedPipe (d->h, NULL, 0, NULL, &n, NULL) || n > 0;
++    }
++  else
++    {
++      ___nt_query_information_file query;
++      ___nt_io_status io_status;
++      ___nt_pipe_info info;
++
++      query = ___CAST(___nt_query_information_file,
++                      ___CAST(void*,
++                              GetProcAddress (GetModuleHandleA ("ntdll.dll"),
++                                              "NtQueryInformationFile")));
++
++      if (query != NULL &&
++          query (d->h,
++                 &io_status,
++                 &info,
++                 sizeof (info),
++                 ___NT_FILE_PIPE_LOCAL_INFORMATION) >= 0 &&
++          (info.write_quota_available > 0 ||
++           info.named_pipe_state != ___NT_FILE_PIPE_CONNECTED_STATE))
++        {
++          d->seems_full = 0;
++          return 1;
++        }
++
++      /*
++       * The size of a pending read is subtracted from the available
++       * space, so an empty pipe whose reader is waiting can also be
++       * reported as full.  To avoid a deadlock, the pipe is considered
++       * ready from time to time, so that the write is attempted.
++       */
++
++      if (!d->seems_full)
++        {
++          d->seems_full = 1;
++          d->full_since = GetTickCount ();
++        }
++
++      return GetTickCount () - d->full_since >= ___RAW_FULL_MSECS;
++    }
++}
++
++___HIDDEN int ___raw_console_ready
++   ___P((HANDLE h),
++        (h)
++HANDLE h;)
++{
++  /*
++   * The console also has events for the mouse, the focus, the release
++   * of keys, etc.  A read blocks until there is a character, or until
++   * there is a complete line when the console is in line mode.
++   */
++
++  int ready = 0;
++  DWORD mode;
++  DWORD n;
++  DWORD i;
++  INPUT_RECORD *events;
++
++  if (!GetConsoleMode (h, &mode) || !GetNumberOfConsoleInputEvents (h, &n))
++    return 1; /* the read will report the error */
++
++  if (n == 0)
++    return 0;
++
++  events = ___CAST(INPUT_RECORD*,___ALLOC_MEM(n * sizeof (INPUT_RECORD)));
++
++  if (events == NULL)
++    return 0;
++
++  if (!PeekConsoleInputW (h, events, n, &n))
++    ready = 1;
++  else
++    for (i=0; i<n && !ready; i++)
++      if (events[i].EventType == KEY_EVENT &&
++          events[i].Event.KeyEvent.bKeyDown &&
++          events[i].Event.KeyEvent.uChar.UnicodeChar != 0 &&
++          (!(mode & ENABLE_LINE_INPUT) ||
++           events[i].Event.KeyEvent.uChar.UnicodeChar == '\r'))
++        ready = 1;
++
++  ___FREE_MEM(events);
++
++  return ready;
++}
++
++___HIDDEN int ___device_raw_ready
++   ___P((___device_raw *d,
++         int for_op),
++        (d,
++         for_op)
++___device_raw *d;
++int for_op;)
++{
++  int ready = 1;
++
++  if (d->type == ___RAW_SOCKET)
++    ready = ___raw_socket_ready (___CAST(SOCKET,d->h), for_op);
++  else if (d->type == ___RAW_PIPE)
++    ready = ___raw_pipe_ready (d, for_op);
++  else if (d->type == ___RAW_CONSOLE && for_op == FOR_READING)
++    ready = ___raw_console_ready (d->h);
++
++  return ready;
++}
++
++___HIDDEN void ___device_raw_add_wait_obj
++   ___P((___device_select_state *state,
++         int i,
++         HANDLE wait_obj),
++        (state,
++         i,
++         wait_obj)
++___device_select_state *state;
++int i;
++HANDLE wait_obj;)
++{
++  DWORD n = state->nb_wait_objs;
++  DWORD j;
++
++  for (j=0; j<n; j++)
++    if (state->wait_objs_buffer[j] == wait_obj)
++      return; /* the same handle can't be waited for twice */
++
++  ___device_select_add_wait_obj (state, i, wait_obj);
++
++  if (state->nb_wait_objs == n) /* no room? */
++    ___device_select_add_relative_timeout
++      (state,
++       i,
++       ___RAW_POLL_WRITE_NSECS * 1e-9);
++}
++
++___HIDDEN void ___device_raw_add_poll
++   ___P((___device_raw *d,
++         ___device_select_state *state,
++         int for_op,
++         int i),
++        (d,
++         state,
++         for_op,
++         i)
++___device_raw *d;
++___device_select_state *state;
++int for_op;
++int i;)
++{
++  int max = (for_op == FOR_READING
++             ? ___RAW_POLL_MAX_NSECS
++             : ___RAW_POLL_WRITE_NSECS);
++  int interval = d->poll_interval_nsecs[for_op] * 6 / 5;
++
++  if (interval < ___RAW_POLL_MIN_NSECS)
++    interval = ___RAW_POLL_MIN_NSECS;
++  else if (interval > max)
++    interval = max;
++
++  d->poll_interval_nsecs[for_op] = interval;
++  ___device_select_add_relative_timeout (state, i, interval * 1e-9);
++}
++
++___HIDDEN ___SCMOBJ ___device_raw_select_setup
++   ___P((___device_raw *d,
++         int for_op,
++         int i,
++         int pass,
++         ___device_select_state *state),
++        (d,
++         for_op,
++         i,
++         pass,
++         state)
++___device_raw *d;
++int for_op;
++int i;
++int pass;
++___device_select_state *state;)
++{
++  HANDLE event = ___PSTATE->os.raw_socket_event;
++
++  if (d->type == ___RAW_SOCKET && pass == ___SELECT_PASS_1)
++    {
++      if (!state->raw_socket_event_used)
++        {
++          state->raw_socket_event_used = 1;
++          ResetEvent (event); /* ignore error */
++          ___device_raw_add_wait_obj (state, i, event);
++        }
++
++      /*
++       * FD_CLOSE and FD_CONNECT are only requested when they are
++       * relevant.  WSAEventSelect signals an event that has already
++       * happened, which would wake up the wait over and over.
++       */
++
++      if (for_op == FOR_READING)
++        d->io_events |= (FD_READ | FD_ACCEPT | FD_CLOSE);
++      else
++        {
++          d->io_events |= FD_WRITE;
++
++          if (!___raw_socket_connected (___CAST(SOCKET,d->h)))
++            d->io_events |= FD_CONNECT;
++        }
++
++      return ___FIX(___NO_ERR);
++    }
++
++  if (d->type == ___RAW_SOCKET && d->io_events != 0)
++    {
++      /* The events for reading and writing must be selected together. */
++
++      if (WSAEventSelect (___CAST(SOCKET,d->h), event, d->io_events) != 0)
++        ___device_raw_add_poll (d, state, for_op, i);
++
++      d->io_events = 0;
++    }
++
++  if (___device_raw_ready (d, for_op))
++    state->timeout = ___time_mod.time_neg_infinity;
++  else if (d->type == ___RAW_SOCKET)
++    {
++      int poll = (for_op == FOR_WRITING); /* FD_WRITE may not be signaled */
++
++#ifndef ___SINGLE_THREADED_VMS
++
++      /* another processor may have replaced the events of this socket */
++
++      if (___VMSTATE_FROM_PSTATE(___PSTATE)->processor_count > 1)
++        poll = 1;
++
++#endif
++
++      if (poll)
++        ___device_select_add_relative_timeout
++          (state,
++           i,
++           ___RAW_POLL_MAX_NSECS * 1e-9);
++    }
++  else
++    {
++      DWORD n;
++
++      if (d->type == ___RAW_CONSOLE &&
++          GetNumberOfConsoleInputEvents (d->h, &n) &&
++          n == 0)
++        ___device_raw_add_wait_obj (state, i, d->h);
++      else
++        ___device_raw_add_poll (d, state, for_op, i);
++    }
++
++  return ___FIX(___SELECT_SETUP_DONE);
++}
++
++#endif
++
++
+ ___HIDDEN int ___device_raw_kind
+    ___P((___device *self),
+@@ -10070,6 +10673,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
+ 
+ #ifdef USE_WIN32
+-      if (!CloseHandle (d->h))
+-        return err_code_from_GetLastError ();
++      return ___device_raw_close_fd (d);
+ #endif
+ 
+@@ -10105,5 +10707,5 @@ ___device_select_state *state;)
+                : d->base.write_stage);
+ 
+-  if (pass == ___SELECT_PASS_1)
++  if (pass != ___SELECT_PASS_CHECK)
+     {
+       if (stage != ___STAGE_OPEN)
+@@ -10122,4 +10724,8 @@ ___device_select_state *state;)
+           ___device_select_add_fd (state, d->fd, for_op);
+ #endif
++
++#ifdef USE_WIN32
++          return ___device_raw_select_setup (d, for_op, i, pass, state);
++#endif
+         }
+       return ___FIX(___SELECT_SETUP_DONE);
+@@ -10151,6 +10757,12 @@ ___device_select_state *state;)
+ #ifdef USE_WIN32
+ 
+-      if (state->devs_next[i] != -1)
+-        state->devs[i] = NULL;
++      if (___device_raw_ready (d, for_op))
++        {
++          if (for_op == FOR_READING || !d->seems_full)
++            d->poll_interval_nsecs[for_op] = 0;
++          if (for_op == FOR_WRITING)
++            d->seems_full = 0;
++          state->devs[i] = NULL;
++        }
+ 
+ #endif
+@@ -10190,5 +10802,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
+ };
+ 
+-#ifdef USE_POSIX
++#ifndef USE_POSIX
++#ifdef USE_WIN32
++#define ___RAW_DEVICE_SUPPORTED
++#endif
++#else
++#define ___RAW_DEVICE_SUPPORTED
++#endif
++
++#ifdef ___RAW_DEVICE_SUPPORTED
+ 
+ ___SCMOBJ ___device_raw_setup_from_fd
+@@ -10208,4 +10828,13 @@ int direction;)
+   ___device_raw *d;
+ 
++#ifdef USE_WIN32
++
++  HANDLE h = ___handle_from_fd (fd);
++
++  if (h == INVALID_HANDLE_VALUE)
++    return ___FIX(___ERRNO_ERR(EBADF));
++
++#endif
++
+ #ifdef USE_FDSET_RESIZING
+ 
+@@ -10239,4 +10868,16 @@ int direction;)
+   d->fd = fd;
+ 
++#ifdef USE_WIN32
++
++  d->h = h;
++  d->type = ___device_raw_type_from_handle (h);
++  d->io_events = 0;
++  d->poll_interval_nsecs[FOR_READING] = 0;
++  d->poll_interval_nsecs[FOR_WRITING] = 0;
++  d->seems_full = 0;
++  d->full_since = 0;
++
++#endif
++
+   device_transfer_close_responsibility (___CAST(___device*,d));
+ 
+@@ -10258,5 +10899,5 @@ ___SCMOBJ flags;)
+ {
+ 
+-#ifdef USE_POSIX
++#ifdef ___RAW_DEVICE_SUPPORTED
+   ___SCMOBJ e;
+   ___device_raw *dev;
+@@ -10264,11 +10905,32 @@ ___SCMOBJ flags;)
+ 
+   int ifd;
+-  int fl;
+   int direction;
+ 
++#ifdef USE_POSIX
++
++  int fl;
++
+   device_translate_flags (___INT(flags),
+                           &fl,
+                           &direction);
+ 
++#endif
++
++#ifdef USE_WIN32
++
++  DWORD access_mode;
++  DWORD share_mode;
++  DWORD creation_mode;
++  DWORD attributes;
++
++  device_translate_flags (___INT(flags),
++                          &access_mode,
++                          &share_mode,
++                          &creation_mode,
++                          &attributes,
++                          &direction);
++
++#endif
++
+   ifd = ___INT(fd);
+ 
+@@ -11918,4 +12580,18 @@ ___processor_state ___ps;)
+   if (___ps->os.select_abort == NULL)
+     e = err_code_from_GetLastError ();
++  else
++    {
++      ___ps->os.raw_socket_event =
++        CreateEvent (NULL,  /* can't inherit */
++                     TRUE,  /* manual reset */
++                     FALSE, /* not signaled */
++                     NULL); /* no name */
++
++      if (___ps->os.raw_socket_event == NULL)
++        {
++          e = err_code_from_GetLastError ();
++          CloseHandle (___ps->os.select_abort); /* ignore error */
++        }
++    }
+ 
+ #endif
+@@ -11942,4 +12618,5 @@ ___processor_state ___ps;)
+ #ifdef USE_WIN32
+ 
++  CloseHandle (___ps->os.raw_socket_event); /* ignore error */
+   CloseHandle (___ps->os.select_abort); /* ignore error */
+ 
+diff --git a/lib/os_io.h b/lib/os_io.h
+index ab23d259..7a905b12 100644
+--- a/lib/os_io.h
++++ b/lib/os_io.h
+@@ -146,4 +146,5 @@ typedef struct ___device_select_state_struct
+     DWORD message_queue_mask;
+     int message_queue_dev_pos;
++    ___BOOL raw_socket_event_used; /* is the event of raw sockets waited for? */
+     DWORD nb_wait_objs;
+     HANDLE wait_objs_buffer[MAXIMUM_WAIT_OBJECTS];
+diff --git a/tests/makefile.in b/tests/makefile.in
+index f9631ee8..29855365 100644
+--- a/tests/makefile.in
++++ b/tests/makefile.in
+@@ -71,5 +71,5 @@ mandir = @mandir@
+ .SUFFIXES:
+ 
+-RCFILES = makefile.in \
++RCFILES = makefile.in raw-devices.scm \
+ debug.scm error.scm r4rstest.scm mix.scm mem.scm client.c server.scm server.h \
+ test1.ok test2.ok test3.ok test4.ok test5.ok test6.ok test7.ok \
+@@ -189,4 +189,11 @@ test11:
+ 	$(MAKE) ut
+ 
++check: test-raw-devices
++
++test-raw-devices:
++	@echo "------------ TEST (raw devices)"
++	@SETDLPATH@ $(rootfromhere)/gsc/gsc@exe@ -:~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(GAMBITDIR_LIB),~~include=$(GAMBITDIR_INCLUDE) -f -exe -o raw-devices@exe@ $(srcdirpfx)raw-devices.scm
++	@SETDLPATH@ ./raw-devices@exe@ -:dq && rm -f raw-devices@exe@
++
+ ut-coverage:
+ 	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
+diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
+new file mode 100644
+index 00000000..9b41e382
+--- /dev/null
++++ b/tests/raw-devices.scm
+@@ -0,0 +1,851 @@
++;;; Waiting for input and output on raw devices, which are opened from
++;;; a file descriptor.  The program does the I/O itself.
++
++(##include "~~lib/_gambit#.scm")
++
++(c-declare #<<c-declare-end
++
++#include <stdio.h>
++#include <string.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <sys/types.h>
++#include <sys/stat.h>
++
++#define AGAIN  -1
++#define ERROR_CODE -2
++
++#ifdef ___OS_WIN32
++
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#include <windows.h>
++#include <mswsock.h>
++#include <io.h>
++#include <stdlib.h>
++#ifdef _MSC_VER
++#pragma comment(lib, "ws2_32.lib")
++#endif
++
++/* On Windows the file descriptors are those of the C runtime library. */
++
++#define SOCK SOCKET
++#define SOCK_FROM_FD(fd) ((SOCKET)_get_osfhandle (fd))
++#define FD_FROM_SOCK(s) \
++((s) == INVALID_SOCKET ? -1 : _open_osfhandle ((intptr_t)(s), _O_BINARY))
++#define CLOSE_SOCK(s) closesocket (s)
++#define SOCK_LEN int
++
++static void nonblocking (SOCK s)
++{
++  u_long param = 1;
++  ioctlsocket (s, FIONBIO, &param);
++}
++
++static int new_pipe (int *fds)
++{
++  DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
++  if (_pipe (fds, 65536, _O_BINARY | _O_NOINHERIT) != 0)
++    return 0;
++  return SetNamedPipeHandleState ((HANDLE)_get_osfhandle (fds[0]), &mode, NULL, NULL) &&
++         SetNamedPipeHandleState ((HANDLE)_get_osfhandle (fds[1]), &mode, NULL, NULL);
++}
++
++static int is_socket (int fd)
++{
++  int type;
++  int len = sizeof (type);
++  return getsockopt (SOCK_FROM_FD(fd), SOL_SOCKET, SO_TYPE, (char*)&type, &len) == 0;
++}
++
++static int raw_read (int fd, char *buf, int len)
++{
++  int n;
++  if (is_socket (fd))
++    {
++      n = recv (SOCK_FROM_FD(fd), buf, len, 0);
++      if (n < 0)
++        return WSAGetLastError () == WSAEWOULDBLOCK ? AGAIN : ERROR_CODE;
++    }
++  else
++    {
++      HANDLE h = (HANDLE)_get_osfhandle (fd);
++      DWORD m;
++      if (GetFileType (h) == FILE_TYPE_PIPE)
++        {
++          if (ReadFile (h, buf, len, &m, NULL))
++            return m;
++          n = GetLastError ();
++          return n == ERROR_NO_DATA ? AGAIN : n == ERROR_BROKEN_PIPE ? 0 : ERROR_CODE;
++        }
++      n = _read (fd, buf, len);
++      if (n < 0)
++        return ERROR_CODE;
++    }
++  return n;
++}
++
++static int raw_write (int fd, char *buf, int len)
++{
++  int n;
++  if (is_socket (fd))
++    {
++      n = send (SOCK_FROM_FD(fd), buf, len, 0);
++      if (n < 0)
++        return WSAGetLastError () == WSAEWOULDBLOCK ? AGAIN : ERROR_CODE;
++    }
++  else
++    {
++      HANDLE h = (HANDLE)_get_osfhandle (fd);
++      DWORD m;
++      if (GetFileType (h) == FILE_TYPE_PIPE)
++        {
++          /* Nothing is written when there isn't room for all of it. */
++          do
++            {
++              if (!WriteFile (h, buf, len, &m, NULL))
++                return ERROR_CODE;
++              if (m > 0 || len == 0)
++                return m;
++              len /= 2;
++            }
++          while (len > 0);
++          return AGAIN;
++        }
++      n = _write (fd, buf, len);
++      if (n < 0)
++        return ERROR_CODE;
++    }
++  return n;
++}
++
++static int new_pair (int *fds)
++{
++  return 0; /* there is no socketpair */
++}
++
++static void ignore_invalid_parameter (const wchar_t *expression,
++                                      const wchar_t *function,
++                                      const wchar_t *file,
++                                      unsigned int line,
++                                      uintptr_t reserved)
++{
++}
++
++static int is_open (int fd)
++{
++  int result;
++  _invalid_parameter_handler handler =
++    _set_invalid_parameter_handler (ignore_invalid_parameter);
++  result = _get_osfhandle (fd) != -1;
++  _set_invalid_parameter_handler (handler);
++  return result;
++}
++
++static int open_file (char *path)
++{
++  return _open (path, _O_RDWR | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
++}
++
++static void rewind_file (int fd)
++{
++  _lseek (fd, 0, SEEK_SET);
++}
++
++static int open_console ()
++{
++  AllocConsole (); /* fails if there is already a console */
++  return _open ("CONIN$", _O_RDWR | _O_BINARY);
++}
++
++static void type_key (int fd, int key, int down)
++{
++  INPUT_RECORD event;
++  DWORD n;
++  memset (&event, 0, sizeof (event));
++  event.EventType = KEY_EVENT;
++  event.Event.KeyEvent.bKeyDown = down;
++  event.Event.KeyEvent.wRepeatCount = 1;
++  event.Event.KeyEvent.wVirtualKeyCode = (WORD)(key == '\r' ? VK_RETURN : key);
++  event.Event.KeyEvent.uChar.UnicodeChar = (WCHAR)key;
++  WriteConsoleInputW ((HANDLE)_get_osfhandle (fd), &event, 1, &n);
++}
++
++static void setup ()
++{
++}
++
++#else
++
++#include <unistd.h>
++#include <signal.h>
++#include <sys/socket.h>
++#include <netinet/in.h>
++
++#define SOCK int
++#define SOCK_FROM_FD(fd) (fd)
++#define FD_FROM_SOCK(s) (s)
++#define CLOSE_SOCK(s) close (s)
++#define SOCK_LEN socklen_t
++
++static void nonblocking (int fd)
++{
++  fcntl (fd, F_SETFL, fcntl (fd, F_GETFL) | O_NONBLOCK);
++}
++
++static int new_pipe (int *fds)
++{
++  if (pipe (fds) != 0)
++    return 0;
++  nonblocking (fds[0]);
++  nonblocking (fds[1]);
++  return 1;
++}
++
++static int new_pair (int *fds)
++{
++  if (socketpair (AF_UNIX, SOCK_STREAM, 0, fds) != 0)
++    return 0;
++  nonblocking (fds[0]);
++  nonblocking (fds[1]);
++  return 1;
++}
++
++static int raw_result (int n)
++{
++  return n >= 0 ? n
++                : errno == EAGAIN || errno == EWOULDBLOCK ? AGAIN : ERROR_CODE;
++}
++
++static int raw_read (int fd, char *buf, int len)
++{
++  return raw_result (read (fd, buf, len));
++}
++
++static int raw_write (int fd, char *buf, int len)
++{
++  return raw_result (write (fd, buf, len));
++}
++
++static int is_open (int fd)
++{
++  return fcntl (fd, F_GETFD) >= 0;
++}
++
++static int open_file (char *path)
++{
++  return open (path, O_RDWR | O_CREAT | O_TRUNC, 0600);
++}
++
++static void rewind_file (int fd)
++{
++  lseek (fd, 0, SEEK_SET);
++}
++
++static int open_console ()
++{
++  return -1;
++}
++
++static void type_key (int fd, int key, int down)
++{
++}
++
++static void setup ()
++{
++  signal (SIGPIPE, SIG_IGN);
++}
++
++#endif
++
++static int fds[2];
++
++static void local_address (struct sockaddr_in *addr, int port)
++{
++  memset (addr, 0, sizeof (*addr));
++  addr->sin_family = AF_INET;
++  addr->sin_addr.s_addr = htonl (INADDR_LOOPBACK);
++  addr->sin_port = htons ((unsigned short)port);
++}
++
++static int new_socket ()
++{
++  SOCK s = socket (AF_INET, SOCK_STREAM, 0);
++  int fd = FD_FROM_SOCK(s);
++  if (fd >= 0)
++    {
++      /* With a fixed size, a full buffer doesn't get larger later. */
++      int size = 65536;
++      setsockopt (s, SOL_SOCKET, SO_SNDBUF, (char*)&size, sizeof (size));
++      setsockopt (s, SOL_SOCKET, SO_RCVBUF, (char*)&size, sizeof (size));
++      nonblocking (s);
++    }
++  return fd;
++}
++
++static int listen_socket ()
++{
++  struct sockaddr_in addr;
++  int fd = new_socket ();
++  local_address (&addr, 0);
++  if (fd < 0 ||
++      bind (SOCK_FROM_FD(fd), (struct sockaddr*)&addr, sizeof (addr)) != 0 ||
++      listen (SOCK_FROM_FD(fd), 128) != 0)
++    return -1;
++  return fd;
++}
++
++static int socket_port (int fd)
++{
++  struct sockaddr_in addr;
++  SOCK_LEN len = sizeof (addr);
++  getsockname (SOCK_FROM_FD(fd), (struct sockaddr*)&addr, &len);
++  return ntohs (addr.sin_port);
++}
++
++static void connect_socket (int fd, int port)
++{
++  struct sockaddr_in addr;
++  local_address (&addr, port);
++  connect (SOCK_FROM_FD(fd), (struct sockaddr*)&addr, sizeof (addr));
++}
++
++static int socket_error (int fd)
++{
++  int err = -1;
++  SOCK_LEN len = sizeof (err);
++  getsockopt (SOCK_FROM_FD(fd), SOL_SOCKET, SO_ERROR, (char*)&err, &len);
++  return err;
++}
++
++static int accept_socket (int fd)
++{
++  SOCK s = accept (SOCK_FROM_FD(fd), NULL, NULL);
++  int result = FD_FROM_SOCK(s);
++  if (result >= 0)
++    nonblocking (s);
++  return result;
++}
++
++static int is_connected (int fd)
++{
++#ifdef ___OS_WIN32
++  /* getpeername also succeeds while the connection is being made */
++  DWORD secs;
++  int len = sizeof (secs);
++  return getsockopt (SOCK_FROM_FD(fd), SOL_SOCKET, SO_CONNECT_TIME, (char*)&secs, &len) == 0 &&
++         secs != 0xffffffff;
++#else
++  struct sockaddr_in addr;
++  SOCK_LEN len = sizeof (addr);
++  return getpeername (fd, (struct sockaddr*)&addr, &len) == 0;
++#endif
++}
++
++static void shutdown_output (int fd)
++{
++  shutdown (SOCK_FROM_FD(fd), 1);
++}
++
++c-declare-end
++)
++
++((c-lambda () void "setup"))
++
++(define new-pipe      (c-lambda () bool "___result = new_pipe (fds);"))
++(define new-pair      (c-lambda () bool "___result = new_pair (fds);"))
++(define fd-ref        (c-lambda (int) int "___result = fds[___arg1];"))
++(define fd-open?      (c-lambda (int) bool "is_open"))
++(define open-file     (c-lambda (char-string) int "open_file"))
++(define rewind-file   (c-lambda (int) void "rewind_file"))
++(define open-console  (c-lambda () int "open_console"))
++(define type-key      (c-lambda (int int bool) void "type_key"))
++(define new-socket    (c-lambda () int "new_socket"))
++(define listen-socket (c-lambda () int "listen_socket"))
++(define accept-socket (c-lambda (int) int "accept_socket"))
++(define socket-port   (c-lambda (int) int "socket_port"))
++(define connect-socket (c-lambda (int int) void "connect_socket"))
++(define socket-error  (c-lambda (int) int "socket_error"))
++(define connected?    (c-lambda (int) bool "is_connected"))
++(define shutdown-output (c-lambda (int) void "shutdown_output"))
++
++(define raw-read
++  (c-lambda (int scheme-object int) int
++    "___result = raw_read (___arg1, ___CAST(char*,___BODY(___arg2)), ___arg3);"))
++
++(define raw-write
++  (c-lambda (int scheme-object int) int
++    "___result = raw_write (___arg1, ___CAST(char*,___BODY(___arg2)), ___arg3);"))
++
++(define windows?
++  ((c-lambda () bool
++     "
++#ifdef ___OS_WIN32
++___result = 1;
++#else
++___result = 0;
++#endif
++")))
++
++;;;----------------------------------------------------------------------------
++
++(define failures 0)
++
++(define (check name ok?)
++  (if (not ok?)
++      (begin
++        (set! failures (+ failures 1))
++        (println "FAILED: " name)
++        (force-output))))
++
++(define in 1)
++(define out 2)
++(define inout 3)
++
++(define (open-device fd direction)
++  (##os-device-open-raw-from-fd
++   fd
++   (##make-psettings
++    direction
++    '()
++    '()
++    (lambda () (error "invalid settings"))
++    (lambda (psettings) (##psettings->device-flags psettings)))))
++
++(define (open-raw fd direction)
++  (let ((device (open-device fd direction)))
++    (if (fixnum? device)
++        (error "can't open the raw device" fd (err-code->string device))
++        (##make-raw-device-port direction device 'test fd #f))))
++
++(define (fd-of port)
++  (macro-raw-device-port-id port))
++
++(define (absolute timeout)
++  (and timeout
++       (if (eq? timeout #t)
++           #t
++           (fl+ (exact->inexact timeout) (time->seconds (current-time))))))
++
++;; These return #f when the timeout is reached.  As an interrupt can end
++;; a wait early, the operation must be tried again after a wait.
++
++(define (wait-input port timeout)
++  (##wait-for-io! (macro-raw-device-port-rdevice-condvar port)
++                  (absolute timeout)))
++
++(define (wait-output port timeout)
++  (##wait-for-io! (macro-raw-device-port-wdevice-condvar port)
++                  (absolute timeout)))
++
++(define (not-ready? wait port timeout) ;; an interrupt can end some waits
++  (let loop ((n 0))
++    (and (< n 5)
++         (or (not (wait port timeout))
++             (loop (+ n 1))))))
++
++(define again -1)
++
++(define (read-some port n)
++  (let* ((buf (make-u8vector n))
++         (r (raw-read (fd-of port) buf n)))
++    (if (< r 0) r (subu8vector buf 0 r))))
++
++(define (write-some port vect)
++  (raw-write (fd-of port) vect (u8vector-length vect)))
++
++(define (read-waiting port n) ;; => #f when nothing comes
++  (let ((r (read-some port n)))
++    (if (eqv? r again)
++        (and (wait-input port 10)
++             (read-waiting port n))
++        r)))
++
++(define (write-waiting port vect)
++  (let ((r (write-some port vect)))
++    (if (eqv? r again)
++        (and (wait-output port 10)
++             (write-waiting port vect))
++        r)))
++
++(define (no-input? port seconds) ;; there is nothing to read for a while
++  (let ((end (absolute seconds)))
++    (let loop ((early 0))
++      (if (wait-input port (- end (absolute 0)))
++          (and (eqv? again (read-some port 1))
++               (< early 5)
++               (loop (+ early 1)))
++          #t))))
++
++(define (no-room? port seconds) ;; there is no room to write for a while
++  (let ((end (absolute seconds)))
++    (let loop ()
++      (if (wait-output port (- end (absolute 0)))
++          (and (eqv? again (write-some port (u8vector 1)))
++               (loop))
++          #t))))
++
++(define (accept-waiting port)
++  (let ((fd (accept-socket (fd-of port))))
++    (if (and (< fd 0) (wait-input port 10))
++        (accept-waiting port)
++        fd)))
++
++(define (connect-waiting port) ;; => 0 or the error, or #f
++  (and (wait-output port 20)
++       (let ((err (socket-error (fd-of port))))
++         (if (and (= err 0) (not (connected? (fd-of port))))
++             (connect-waiting port)
++             err))))
++
++(define (write-all port vect)
++  (let loop ((start 0))
++    (if (< start (u8vector-length vect))
++        (let ((n (write-some port (subu8vector vect start (u8vector-length vect)))))
++          (cond ((>= n 0) (loop (+ start n)))
++                ((not (= n again)) (error "write failed"))
++                ((wait-output port 10) (loop start))
++                (else (error "no room to write")))))))
++
++(define (fill port) ;; => number of bytes written
++  (let loop ((total 0) (size 1000) (tries 0))
++    (let ((n (write-some port (make-u8vector size 1))))
++      (cond ((>= n 0) (loop (+ total n) size 0))
++            ((> size 1) ;; there can be room for less
++             (loop total 1 tries))
++            ((< tries 5) ;; a socket can still move data to its peer
++             (thread-sleep! 0.02)
++             (loop total 1000 (+ tries 1)))
++            (else total)))))
++
++(define (drain port total)
++  (let loop ((total total))
++    (if (> total 0)
++        (let ((r (read-waiting port (min total 65536))))
++          (if (u8vector? r)
++              (loop (- total (u8vector-length r)))
++              (error "read failed" r))))))
++
++(define-macro (later seconds . body)
++  `(thread-start!
++    (make-thread (lambda () (thread-sleep! ,seconds) ,@body))))
++
++(define-macro (background . body)
++  `(thread-start! (make-thread (lambda () ,@body))))
++
++(define (elapsed thunk)
++  (let ((start (time->seconds (current-time))))
++    (thunk)
++    (- (time->seconds (current-time)) start)))
++
++(define (cpu-time)
++  (let ((times (process-times)))
++    (+ (f64vector-ref times 0) (f64vector-ref times 1))))
++
++(define (call-with-pipe proc)
++  (if (not (new-pipe)) (error "can't make a pipe"))
++  (let* ((rfd (fd-ref 0))
++         (wfd (fd-ref 1)))
++    (proc (open-raw rfd in) (open-raw wfd out))))
++
++(define (call-with-connection proc)
++  (let* ((lfd (listen-socket))
++         (l (open-raw lfd in))
++         (fd1 (new-socket))
++         (s1 (open-raw fd1 inout)))
++    (connect-socket fd1 (socket-port lfd))
++    (let ((fd2 (accept-waiting l)))
++      (check "accept a connection" (>= fd2 0))
++      (check "connect" (eqv? 0 (connect-waiting s1)))
++      (close-port l)
++      (proc s1 (open-raw fd2 inout)))))
++
++;; Local sockets are preferred, because the space for the output of a TCP
++;; connection can change at any time.
++
++(define (call-with-sockets proc)
++  (if (new-pair)
++      (let* ((fd1 (fd-ref 0))
++             (fd2 (fd-ref 1)))
++        (proc (open-raw fd1 inout) (open-raw fd2 inout)))
++      (call-with-connection proc)))
++
++;; Watch for a wait that blocks the whole program.
++
++(later 120 (println "FAILED: the tests take too long") (exit 2))
++
++;;;----------------------------------------------------------------------------
++
++;; These hold for both a pipe and a pair of sockets.
++
++(define (test-stream name r w)
++
++  (define (is what ok?)
++    (check (string-append name ": " what) ok?))
++
++  ;; nothing to read
++
++  (let* ((count 0)
++         (stop #f)
++         (other (background
++                 (let loop ()
++                   (if (not stop)
++                       (begin
++                         (set! count (+ count 1))
++                         (thread-sleep! 0.01)
++                         (loop))))))
++         (ok? #f)
++         (cpu (cpu-time))
++         (time (elapsed (lambda () (set! ok? (no-input? r 0.5))))))
++    (set! cpu (- (cpu-time) cpu))
++    (set! stop #t)
++    (is "timeout for input" ok?)
++    (is "duration of the timeout" (and (> time 0.45) (< time 5)))
++    (is "other threads run during a wait" (> count 5))
++    (is "no busy waiting for input" (< cpu 0.25))
++    (thread-join! other))
++
++  (is "expired timeout" (not-ready? wait-input r 0))
++
++  ;; later there is
++
++  (later 0.1 (write-some w (u8vector 1 2 3)))
++  (is "input that comes later" (equal? (read-waiting r 10) (u8vector 1 2 3)))
++  (is "no more input" (no-input? r 0.1))
++  (write-some w (u8vector 4 5))
++  (thread-sleep! 0.05)
++  (is "input that is there" (wait-input r 10))
++  (is "still ready" (wait-input r 10))
++  (is "the data" (equal? (read-some r 10) (u8vector 4 5)))
++
++  ;; output
++
++  (is "room for output" (wait-output w 10))
++
++  (let ((total (fill w))
++        (cpu (cpu-time)))
++    (is "some room" (> total 0))
++    (is "timeout for output" (no-room? w 0.5))
++    (is "no busy waiting for output" (< (- (cpu-time) cpu) 0.25))
++    (let ((drained (later 0.1 (drain r total))))
++      (is "output later" (eqv? 1 (write-waiting w (u8vector 9))))
++      (thread-join! drained)
++      (is "the last byte" (equal? (read-waiting r 1) (u8vector 9)))))
++
++  ;; more than there is room for
++
++  (let* ((size 2000000)
++         (data (make-u8vector size))
++         (writer #f))
++    (let loop ((i 0))
++      (if (< i size)
++          (begin
++            (u8vector-set! data i (modulo (quotient i 7) 251))
++            (loop (+ i 1)))))
++    (set! writer (background (write-all w data)))
++    (let loop ((i 0) (chunks '()))
++      (if (< i size)
++          (let ((r (read-waiting r 50000)))
++            (if (and (u8vector? r) (> (u8vector-length r) 0))
++                (loop (+ i (u8vector-length r)) (cons r chunks))
++                (begin
++                  (is "a long transfer" #f)
++                  (exit 1))))
++          (is "the data of a long transfer"
++              (equal? data (apply u8vector-append (reverse chunks))))))
++    (thread-join! writer)))
++
++;;;----------------------------------------------------------------------------
++
++(println "pipe")
++
++(call-with-pipe
++ (lambda (r w)
++   (test-stream "pipe" r w)
++
++   ;; end of file
++
++   (later 0.1 (close-port w))
++   (check "pipe: end of file" (equal? (read-waiting r 10) (u8vector)))
++   (check "pipe: closed for output" (not (fd-open? (fd-of w))))
++   (check "pipe: open for input" (fd-open? (fd-of r)))
++   (close-port r)
++   (check "pipe: closed for input" (not (fd-open? (fd-of r))))
++   (close-port r)))
++
++(call-with-pipe
++ (lambda (r w)
++   (fill w)
++   (later 0.1 (close-port r))
++   (check "pipe: no reader" (eqv? -2 (write-waiting w (u8vector 1))))
++   (close-port w)))
++
++(println "socket")
++
++(call-with-sockets
++ (lambda (s1 s2)
++   (test-stream "socket" s1 s2)
++   (test-stream "socket, other way" s2 s1)
++
++   ;; wait on the same socket for input and output
++
++   ;; A full TCP connection can accept a few more bytes at any time, so
++   ;; it is tried again when the output was possible after all.
++
++   (let try ((n 1))
++     (let* ((total (fill s1))
++            (input-result #f)
++            (output-result #f)
++            (input (background (set! input-result (read-waiting s1 10))))
++            (output (background (set! output-result (write-waiting s1 (u8vector 8))))))
++       (thread-sleep! 0.1)
++       (check "socket: no input" (not input-result))
++       (write-some s2 (u8vector 5))
++       (thread-join! input)
++       (check "socket: input only" (equal? input-result (u8vector 5)))
++       (thread-sleep! 0.1)
++       (let ((early? output-result))
++         (drain s2 total)
++         (thread-join! output)
++         (check "socket: output" (eqv? output-result 1))
++         (check "socket: the last byte" (equal? (read-waiting s2 10) (u8vector 8)))
++         (if early?
++             (if (< n 10)
++                 (try (+ n 1))
++                 (check "socket: no output while it is full" #f))))))
++
++   ;; The socket stays open until both directions are closed.
++
++   (close-input-port s1)
++   (check "socket: open for output" (fd-open? (fd-of s1)))
++   (write-some s1 (u8vector 6))
++   (check "socket: output after closing the input"
++          (equal? (read-waiting s2 10) (u8vector 6)))
++   (close-output-port s1)
++   (check "socket: closed" (not (fd-open? (fd-of s1))))
++   (check "socket: end of file" (equal? (read-waiting s2 10) (u8vector)))
++   (close-port s2)
++   (check "socket: the other end is closed" (not (fd-open? (fd-of s2))))))
++
++;; The peer closes its output, and this end has no room to write.
++
++(call-with-sockets
++ (lambda (s1 s2)
++   (fill s1)
++   (shutdown-output (fd-of s2))
++   (check "socket: end of file with a full output"
++          (equal? (read-waiting s1 10) (u8vector)))
++   (let ((cpu (cpu-time)))
++     (check "socket: full output after an end of file" (no-room? s1 0.5))
++     (check "socket: no busy waiting after an end of file"
++            (< (- (cpu-time) cpu) 0.25)))
++   (close-port s1)
++   (close-port s2)))
++
++(println "connection")
++
++(call-with-connection
++ (lambda (s1 s2)
++   (later 0.1 (write-some s1 (u8vector 1 2 3)))
++   (check "connection: input" (equal? (read-waiting s2 10) (u8vector 1 2 3)))
++   (later 0.1 (close-port s2))
++   (check "connection: end of file" (equal? (read-waiting s1 10) (u8vector)))
++   (close-port s1)))
++
++(println "refused connection")
++
++;; Nothing listens on the port anymore.  The socket must be closed, because
++;; macOS doesn't answer for a port that is only bound.
++
++(let* ((lfd (listen-socket))
++       (port (socket-port lfd))
++       (fd (new-socket))
++       (s (open-raw fd inout)))
++  (close-port (open-raw lfd in))
++  (connect-socket fd port)
++  (let ((err (connect-waiting s)))
++    (check (string-append "refused connection: " (object->string err))
++           (and err (not (= err 0)))))
++  (close-port s))
++
++(println "many sockets")
++
++;; more than a Windows thread can wait for
++
++(let loop ((i 0) (pairs '()))
++  (if (< i 70)
++      (call-with-sockets
++       (lambda (s1 s2) (loop (+ i 1) (cons (cons s1 s2) pairs))))
++      (let ((threads
++             (map (lambda (pair)
++                    (background (equal? (read-waiting (car pair) 1) (u8vector 7))))
++                  pairs)))
++        (thread-sleep! 0.1)
++        (for-each (lambda (pair) (write-some (cdr pair) (u8vector 7))) pairs)
++        (check "input on many sockets"
++               (equal? (map thread-join! threads) (map (lambda (p) #t) pairs)))
++        (for-each (lambda (pair)
++                    (close-port (car pair))
++                    (close-port (cdr pair)))
++                  pairs))))
++
++(println "closing many sockets")
++
++;; more than the number of file descriptors of the C library on Windows
++
++(let loop ((i 0))
++  (if (< i 10000)
++      (let ((fd (new-socket)))
++        (if (< fd 0)
++            (check "file descriptors are freed" #f)
++            (begin
++              (close-port (open-raw fd inout))
++              (loop (+ i 1)))))))
++
++(println "file")
++
++(let* ((path "raw-devices.tmp")
++       (fd (open-file path))
++       (f (open-raw fd inout)))
++  (check "file: wait for output" (wait-output f 10))
++  (check "file: write" (= 3 (write-some f (u8vector 1 2 3))))
++  (rewind-file fd)
++  (check "file: wait for input" (wait-input f 10))
++  (check "file: read" (equal? (read-some f 10) (u8vector 1 2 3)))
++  (check "file: wait at the end" (wait-input f 10))
++  (check "file: end of file" (equal? (read-some f 10) (u8vector)))
++  (close-output-port f)
++  (check "file: open for input" (fd-open? fd))
++  (close-input-port f)
++  (check "file: closed" (not (fd-open? fd)))
++  (delete-file path))
++
++(if windows?
++    (begin
++
++      (println "invalid file descriptor")
++
++      (check "invalid file descriptor" (fixnum? (open-device 1234 in)))
++      (check "negative file descriptor" (fixnum? (open-device -1 in)))
++
++      (println "console")
++
++      (let ((fd (open-console)))
++        (if (< fd 0)
++            (println "there is no console")
++            (let ((c (open-raw fd in)))
++              (check "console: timeout" (not-ready? wait-input c 0.1))
++              (type-key fd 65 #t)
++              (type-key fd 65 #f)
++              (check "console: no complete line" (not-ready? wait-input c 0.2))
++              (later 0.1 (type-key fd 13 #t) (type-key fd 13 #f))
++              (check "console: a line" (wait-input c 10))
++              (check "console: read" (equal? (read-some c 10) (u8vector 65 13 10)))
++              (close-port c)
++              (check "console: closed" (not (fd-open? fd))))))))
++
++(if (= failures 0)
++    (println "all raw device tests passed")
++    (println failures " failures"))
++
++(exit (if (= failures 0) 0 1))
+diff --git a/tests/unit-tests/12-os/process_signal.scm b/tests/unit-tests/12-os/process_signal.scm
+index 8908d3ae..b5ce7313 100644
+--- a/tests/unit-tests/12-os/process_signal.scm
++++ b/tests/unit-tests/12-os/process_signal.scm
+@@ -55,4 +55,19 @@
+      (close-port port))
+ 
++   ;; a thread that waits for the process notices at once that another
++   ;; thread ended it
++
++   (let ((port (start 60))
++         (sent #f))
++     (thread-start!
++      (make-thread
++       (lambda ()
++         (thread-sleep! 1)
++         (set! sent (time->seconds (current-time)))
++         (signal port 9))))
++     (test-equal 9 (process-status port 30 'running))
++     (test-assert (< (- (time->seconds (current-time)) sent) 2))
++     (close-port port))
++
+    ;; the exit code of a process that ends by itself
+ 
+diff --git a/tests/unit-tests/12-os/process_wait.scm b/tests/unit-tests/12-os/process_wait.scm
+new file mode 100644
+index 00000000..c6bdb606
+--- /dev/null
++++ b/tests/unit-tests/12-os/process_wait.scm
+@@ -0,0 +1,63 @@
++;;; Waiting for the end of a process.
++
++(include "#.scm")
++
++(cond-expand
++  ((compilation-target js python ruby php java)) ;; no processes there
++
++  (else
++
++   (##include "~~lib/_gambit#.scm")
++
++   (define script "_procwait.scm")
++
++   (define (start)
++     (let ((port (open-process (list path: "../gsi/gsi"
++                                     arguments: (list "-f" script)))))
++       (test-equal 'ready (read port))
++       port))
++
++   (define (now) (time->seconds (current-time)))
++
++   (define (wakeups condvar seconds) ;; how often a wait ends early
++     (let ((end (+ (now) seconds)))
++       (let loop ((n 0))
++         (if (##wait-for-io! condvar end)
++             (loop (+ n 1))
++             n))))
++
++   ;; the process ends when there is nothing more to read
++
++   (write-file-string
++    script
++    "#! gsi
++     (write 'ready) (newline) (force-output)
++     (read-line) (exit 3)")
++
++   (let ((port (start)))
++
++     ;; the heartbeat doesn't end a wait
++
++     (test-assert (< (wakeups (macro-device-port-event-condvar port) 1.) 20))
++     (test-equal 'running (process-status port 0 'running))
++
++     ;; the end of the process does, also when another thread caused it
++
++     (thread-start!
++      (make-thread (lambda () (thread-sleep! .5) (close-output-port port))))
++     (let ((start (now)))
++       (test-equal 768 (process-status port 30 'running))
++       (test-assert (< (- (now) start) 10)))
++     (test-equal 768 (process-status port))
++     (close-port port))
++
++   (delete-file script)
++
++   ;; 259 is the exit code that Windows gives for a process that is running
++
++   (let ((shell (getenv "COMSPEC" #f)))
++     (if shell
++         (let ((port (open-process (list path: shell
++                                         arguments: '("/c" "exit 259")))))
++           (test-equal (* 259 256) (process-status port 30 'running))
++           (close-port port))))))

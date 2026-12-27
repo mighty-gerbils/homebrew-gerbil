@@ -1,0 +1,146 @@
+diff --git a/lib/os_io.c b/lib/os_io.c
+index 8c5eed68..25a2bad7 100644
+--- a/lib/os_io.c
++++ b/lib/os_io.c
+@@ -917,5 +917,7 @@ HANDLE wait_obj;)
+   DWORD j = state->nb_wait_objs;
+ 
+-  if (j < MAXIMUM_WAIT_OBJECTS)
++  /* MsgWaitForMultipleObjects accepts one less than MAXIMUM_WAIT_OBJECTS */
++
++  if (j < MAXIMUM_WAIT_OBJECTS-1)
+     {
+       state->wait_objs_buffer[j] = wait_obj;
+@@ -1433,7 +1435,20 @@ ___time timeout;)
+              */
+ 
+-            ResetEvent (___PSTATE->os.select_abort); /* ignore error */
++            ___processor_state ___ps = ___PSTATE;
++
++            ResetEvent (___ps->os.select_abort); /* ignore error */
++
++            /*
++             * Heartbeats occur in real time.  When there is no other
++             * reason to abort, a heartbeat only ends this wait, without
++             * reporting an interrupt, because that would wake up a
++             * thread that is waiting for a device or a timeout at each
++             * heartbeat.
++             */
+ 
+-            aborted = 1;
++            if (!___INTERRUPT_REQ(___ps->intr_flag[___INTR_HEARTBEAT]) ||
++                ___INTERRUPT_REQ(___INTERRUPT_FLAGS() &
++                                 ~(___FIX(1)<<___INTR_HEARTBEAT)))
++              aborted = 1;
+           }
+ #endif
+@@ -3582,9 +3597,16 @@ ___device_process *dev;)
+       DWORD status;
+ 
++      /*
++       * STILL_ACTIVE is also a valid exit code, so the handle tells if
++       * the process has ended.
++       */
++
++      if (WaitForSingleObject (dev->pi.hProcess, 0) == WAIT_TIMEOUT)
++        return ___FIX(___NO_ERR);
++
+       if (!GetExitCodeProcess (dev->pi.hProcess, &status))
+         return err_code_from_GetLastError ();
+ 
+-      if (status != STILL_ACTIVE)
+-        ___device_process_status_set (dev, status << 8); /* ignore error */
++      ___device_process_status_set (dev, status << 8); /* ignore error */
+ 
+ #endif
+@@ -3637,4 +3659,12 @@ ___device_select_state *state;)
+     return ___device_pipe_select_raw_virt (self, for_op, i, pass, state);
+ 
++#ifdef USE_WIN32
++
++  /* nothing else updates the status of the process */
++
++  ___device_process_status_poll (d); /* ignore error */
++
++#endif
++
+   if (pass == ___SELECT_PASS_1)
+     {
+@@ -3650,4 +3680,8 @@ ___device_select_state *state;)
+           d->event_check_interval_nsecs = interval;
+           ___device_select_add_relative_timeout (state, i, interval * 1e-9);
++
++#ifdef USE_WIN32
++          ___device_select_add_wait_obj (state, i, d->pi.hProcess);
++#endif
+         }
+       return ___FIX(___SELECT_SETUP_DONE);
+diff --git a/tests/unit-tests/12-os/process_wait.scm b/tests/unit-tests/12-os/process_wait.scm
+new file mode 100644
+index 00000000..c6bdb606
+--- /dev/null
++++ b/tests/unit-tests/12-os/process_wait.scm
+@@ -0,0 +1,63 @@
++;;; Waiting for the end of a process.
++
++(include "#.scm")
++
++(cond-expand
++  ((compilation-target js python ruby php java)) ;; no processes there
++
++  (else
++
++   (##include "~~lib/_gambit#.scm")
++
++   (define script "_procwait.scm")
++
++   (define (start)
++     (let ((port (open-process (list path: "../gsi/gsi"
++                                     arguments: (list "-f" script)))))
++       (test-equal 'ready (read port))
++       port))
++
++   (define (now) (time->seconds (current-time)))
++
++   (define (wakeups condvar seconds) ;; how often a wait ends early
++     (let ((end (+ (now) seconds)))
++       (let loop ((n 0))
++         (if (##wait-for-io! condvar end)
++             (loop (+ n 1))
++             n))))
++
++   ;; the process ends when there is nothing more to read
++
++   (write-file-string
++    script
++    "#! gsi
++     (write 'ready) (newline) (force-output)
++     (read-line) (exit 3)")
++
++   (let ((port (start)))
++
++     ;; the heartbeat doesn't end a wait
++
++     (test-assert (< (wakeups (macro-device-port-event-condvar port) 1.) 20))
++     (test-equal 'running (process-status port 0 'running))
++
++     ;; the end of the process does, also when another thread caused it
++
++     (thread-start!
++      (make-thread (lambda () (thread-sleep! .5) (close-output-port port))))
++     (let ((start (now)))
++       (test-equal 768 (process-status port 30 'running))
++       (test-assert (< (- (now) start) 10)))
++     (test-equal 768 (process-status port))
++     (close-port port))
++
++   (delete-file script)
++
++   ;; 259 is the exit code that Windows gives for a process that is running
++
++   (let ((shell (getenv "COMSPEC" #f)))
++     (if shell
++         (let ((port (open-process (list path: shell
++                                         arguments: '("/c" "exit 259")))))
++           (test-equal (* 259 256) (process-status port 30 'running))
++           (close-port port))))))

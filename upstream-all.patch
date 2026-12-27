@@ -1,15 +1,15 @@
 diff --git a/include/gambit.h.in b/include/gambit.h.in
-index 30cc465a..bb3c6db8 100644
+index 51ef7efc..0ba0de07 100644
 --- a/include/gambit.h.in
 +++ b/include/gambit.h.in
-@@ -12391,4 +12391,5 @@ typedef struct ___pstate_os_struct {
+@@ -12174,4 +12174,5 @@ typedef struct ___pstate_os_struct {
  #ifdef ___OS_WIN32
    HANDLE select_abort; /* WIN32 event */
 +  HANDLE raw_socket_event; /* WIN32 event for the sockets of raw devices */
  #else
    ___half_duplex_pipe select_abort; /* POSIX self-pipe */
 diff --git a/lib/os_io.c b/lib/os_io.c
-index 09fbd383..80804fc9 100644
+index 8c5eed68..5834bd52 100644
 --- a/lib/os_io.c
 +++ b/lib/os_io.c
 @@ -917,5 +917,7 @@ HANDLE wait_obj;)
@@ -51,17 +51,26 @@ index 09fbd383..80804fc9 100644
 +              aborted = 1;
            }
  #endif
-@@ -3585,5 +3602,8 @@ ___device_process *dev;)
+@@ -3582,9 +3599,16 @@ ___device_process *dev;)
+       DWORD status;
+ 
++      /*
++       * STILL_ACTIVE is also a valid exit code, so the handle tells if
++       * the process has ended.
++       */
++
++      if (WaitForSingleObject (dev->pi.hProcess, 0) == WAIT_TIMEOUT)
++        return ___FIX(___NO_ERR);
++
+       if (!GetExitCodeProcess (dev->pi.hProcess, &status))
          return err_code_from_GetLastError ();
  
 -      if (status != STILL_ACTIVE)
-+      /* a process can also exit with a status equal to STILL_ACTIVE */
-+
-+      if (status != STILL_ACTIVE ||
-+          WaitForSingleObject (dev->pi.hProcess, 0) == WAIT_OBJECT_0)
-         ___device_process_status_set (dev, status << 8); /* ignore error */
+-        ___device_process_status_set (dev, status << 8); /* ignore error */
++      ___device_process_status_set (dev, status << 8); /* ignore error */
  
-@@ -3637,4 +3657,12 @@ ___device_select_state *state;)
+ #endif
+@@ -3637,4 +3661,12 @@ ___device_select_state *state;)
      return ___device_pipe_select_raw_virt (self, for_op, i, pass, state);
  
 +#ifdef USE_WIN32
@@ -74,7 +83,7 @@ index 09fbd383..80804fc9 100644
 +
    if (pass == ___SELECT_PASS_1)
      {
-@@ -3650,4 +3678,8 @@ ___device_select_state *state;)
+@@ -3650,4 +3682,8 @@ ___device_select_state *state;)
            d->event_check_interval_nsecs = interval;
            ___device_select_add_relative_timeout (state, i, interval * 1e-9);
 +
@@ -83,7 +92,7 @@ index 09fbd383..80804fc9 100644
 +#endif
          }
        return ___FIX(___SELECT_SETUP_DONE);
-@@ -9974,5 +10006,12 @@ typedef struct ___device_raw_struct
+@@ -9899,5 +9935,12 @@ typedef struct ___device_raw_struct
  
  #ifdef USE_WIN32
 -    HANDLE h;
@@ -97,7 +106,7 @@ index 09fbd383..80804fc9 100644
 +    DWORD full_since;     /* when that was first seen */
  #endif
  
-@@ -9985,4 +10024,564 @@ typedef struct ___device_raw_vtbl_struct
+@@ -9910,4 +9953,564 @@ typedef struct ___device_raw_vtbl_struct
  
  
 +#ifdef USE_WIN32
@@ -662,7 +671,7 @@ index 09fbd383..80804fc9 100644
 +
  ___HIDDEN int ___device_raw_kind
     ___P((___device *self),
-@@ -10024,6 +10623,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
+@@ -9949,6 +10552,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
  
  #ifdef USE_WIN32
 -      if (!CloseHandle (d->h))
@@ -670,14 +679,14 @@ index 09fbd383..80804fc9 100644
 +      return ___device_raw_close_fd (d);
  #endif
  
-@@ -10059,5 +10657,5 @@ ___device_select_state *state;)
+@@ -9984,5 +10586,5 @@ ___device_select_state *state;)
                 : d->base.write_stage);
  
 -  if (pass == ___SELECT_PASS_1)
 +  if (pass != ___SELECT_PASS_CHECK)
      {
        if (stage != ___STAGE_OPEN)
-@@ -10076,4 +10674,8 @@ ___device_select_state *state;)
+@@ -10001,4 +10603,8 @@ ___device_select_state *state;)
            ___device_select_add_fd (state, d->fd, for_op);
  #endif
 +
@@ -686,7 +695,7 @@ index 09fbd383..80804fc9 100644
 +#endif
          }
        return ___FIX(___SELECT_SETUP_DONE);
-@@ -10105,6 +10707,12 @@ ___device_select_state *state;)
+@@ -10030,6 +10636,12 @@ ___device_select_state *state;)
  #ifdef USE_WIN32
  
 -      if (state->devs_next[i] != -1)
@@ -701,7 +710,7 @@ index 09fbd383..80804fc9 100644
 +        }
  
  #endif
-@@ -10144,5 +10752,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
+@@ -10069,5 +10681,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
  };
  
 -#ifdef USE_POSIX
@@ -716,7 +725,7 @@ index 09fbd383..80804fc9 100644
 +#ifdef ___RAW_DEVICE_SUPPORTED
  
  ___SCMOBJ ___device_raw_setup_from_fd
-@@ -10162,4 +10778,13 @@ int direction;)
+@@ -10087,4 +10707,13 @@ int direction;)
    ___device_raw *d;
  
 +#ifdef USE_WIN32
@@ -730,7 +739,7 @@ index 09fbd383..80804fc9 100644
 +
  #ifdef USE_FDSET_RESIZING
  
-@@ -10193,4 +10818,16 @@ int direction;)
+@@ -10118,4 +10747,16 @@ int direction;)
    d->fd = fd;
  
 +#ifdef USE_WIN32
@@ -747,14 +756,14 @@ index 09fbd383..80804fc9 100644
 +
    device_transfer_close_responsibility (___CAST(___device*,d));
  
-@@ -10212,5 +10849,5 @@ ___SCMOBJ flags;)
+@@ -10137,5 +10778,5 @@ ___SCMOBJ flags;)
  {
  
 -#ifdef USE_POSIX
 +#ifdef ___RAW_DEVICE_SUPPORTED
    ___SCMOBJ e;
    ___device_raw *dev;
-@@ -10218,11 +10855,32 @@ ___SCMOBJ flags;)
+@@ -10143,11 +10784,32 @@ ___SCMOBJ flags;)
  
    int ifd;
 -  int fl;
@@ -788,7 +797,7 @@ index 09fbd383..80804fc9 100644
 +
    ifd = ___INT(fd);
  
-@@ -11872,4 +12530,18 @@ ___processor_state ___ps;)
+@@ -11797,4 +12459,18 @@ ___processor_state ___ps;)
    if (___ps->os.select_abort == NULL)
      e = err_code_from_GetLastError ();
 +  else
@@ -807,14 +816,14 @@ index 09fbd383..80804fc9 100644
 +    }
  
  #endif
-@@ -11896,4 +12568,5 @@ ___processor_state ___ps;)
+@@ -11821,4 +12497,5 @@ ___processor_state ___ps;)
  #ifdef USE_WIN32
  
 +  CloseHandle (___ps->os.raw_socket_event); /* ignore error */
    CloseHandle (___ps->os.select_abort); /* ignore error */
  
 diff --git a/lib/os_io.h b/lib/os_io.h
-index ab23d259..7a905b12 100644
+index ba728c9d..7e2304dd 100644
 --- a/lib/os_io.h
 +++ b/lib/os_io.h
 @@ -146,4 +146,5 @@ typedef struct ___device_select_state_struct
@@ -824,7 +833,7 @@ index ab23d259..7a905b12 100644
      DWORD nb_wait_objs;
      HANDLE wait_objs_buffer[MAXIMUM_WAIT_OBJECTS];
 diff --git a/tests/makefile.in b/tests/makefile.in
-index f9631ee8..29855365 100644
+index 66b548a0..464703f7 100644
 --- a/tests/makefile.in
 +++ b/tests/makefile.in
 @@ -71,5 +71,5 @@ mandir = @mandir@
@@ -834,7 +843,7 @@ index f9631ee8..29855365 100644
 +RCFILES = makefile.in raw-devices.scm \
  debug.scm error.scm r4rstest.scm mix.scm mem.scm client.c server.scm server.h \
  test1.ok test2.ok test3.ok test4.ok test5.ok test6.ok test7.ok \
-@@ -189,4 +189,11 @@ test11:
+@@ -184,4 +184,11 @@ test11:
  	$(MAKE) ut
  
 +check: test-raw-devices
@@ -1703,3 +1712,72 @@ index 00000000..9b41e382
 +    (println failures " failures"))
 +
 +(exit (if (= failures 0) 0 1))
+diff --git a/tests/unit-tests/12-os/process_wait.scm b/tests/unit-tests/12-os/process_wait.scm
+new file mode 100644
+index 00000000..c6bdb606
+--- /dev/null
++++ b/tests/unit-tests/12-os/process_wait.scm
+@@ -0,0 +1,63 @@
++;;; Waiting for the end of a process.
++
++(include "#.scm")
++
++(cond-expand
++  ((compilation-target js python ruby php java)) ;; no processes there
++
++  (else
++
++   (##include "~~lib/_gambit#.scm")
++
++   (define script "_procwait.scm")
++
++   (define (start)
++     (let ((port (open-process (list path: "../gsi/gsi"
++                                     arguments: (list "-f" script)))))
++       (test-equal 'ready (read port))
++       port))
++
++   (define (now) (time->seconds (current-time)))
++
++   (define (wakeups condvar seconds) ;; how often a wait ends early
++     (let ((end (+ (now) seconds)))
++       (let loop ((n 0))
++         (if (##wait-for-io! condvar end)
++             (loop (+ n 1))
++             n))))
++
++   ;; the process ends when there is nothing more to read
++
++   (write-file-string
++    script
++    "#! gsi
++     (write 'ready) (newline) (force-output)
++     (read-line) (exit 3)")
++
++   (let ((port (start)))
++
++     ;; the heartbeat doesn't end a wait
++
++     (test-assert (< (wakeups (macro-device-port-event-condvar port) 1.) 20))
++     (test-equal 'running (process-status port 0 'running))
++
++     ;; the end of the process does, also when another thread caused it
++
++     (thread-start!
++      (make-thread (lambda () (thread-sleep! .5) (close-output-port port))))
++     (let ((start (now)))
++       (test-equal 768 (process-status port 30 'running))
++       (test-assert (< (- (now) start) 10)))
++     (test-equal 768 (process-status port))
++     (close-port port))
++
++   (delete-file script)
++
++   ;; 259 is the exit code that Windows gives for a process that is running
++
++   (let ((shell (getenv "COMSPEC" #f)))
++     (if shell
++         (let ((port (open-process (list path: shell
++                                         arguments: '("/c" "exit 259")))))
++           (test-equal (* 259 256) (process-status port 30 'running))
++           (close-port port))))))

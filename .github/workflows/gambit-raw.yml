@@ -23,11 +23,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "UCRT64, fork", system: UCRT64, where: fork, opts: ci }
           - { name: "UCRT64, fork, base", system: UCRT64, where: fork, opts: ci, tree: base }
-          - { name: "UCRT64, fork, as Gerbil", system: UCRT64, where: fork, opts: gerbil }
-          - { name: "UCRT64, upstream", system: UCRT64, where: upstream, opts: ci }
-          - { name: "MINGW64 (msvcrt), upstream", system: MINGW64, where: upstream, opts: ci }
+          - { name: "UCRT64, fork, first", system: UCRT64, where: fork, opts: ci, tree: first }
+          - { name: "UCRT64, fork, all", system: UCRT64, where: fork, opts: ci, tree: all }
+          - { name: "UCRT64, fork, as Gerbil, first", system: UCRT64, where: fork, opts: gerbil, tree: first }
+          - { name: "UCRT64, fork, as Gerbil, all", system: UCRT64, where: fork, opts: gerbil, tree: all }
+          - { name: "UCRT64, upstream, first", system: UCRT64, where: upstream, opts: ci, tree: first }
+          - { name: "UCRT64, upstream, all", system: UCRT64, where: upstream, opts: ci, tree: all }
+          - { name: "MINGW64 (msvcrt), upstream, first", system: MINGW64, where: upstream, opts: ci, tree: first }
+          - { name: "MINGW64 (msvcrt), upstream, all", system: MINGW64, where: upstream, opts: ci, tree: all }
     defaults:
       run:
         shell: msys2 {0}
@@ -44,26 +48,26 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
       - if: matrix.opts == 'ci'
-        run: UNDEF_CLOCK=1 ./run.sh ${{ matrix.where }} ${{ matrix.tree || 'changed' }} $CI_OPTS
+        run: UNDEF_CLOCK=1 ./run.sh ${{ matrix.where }} ${{ matrix.tree }} $CI_OPTS
         timeout-minutes: 12
       - if: matrix.opts == 'gerbil'
         timeout-minutes: 40
         run: |
           export LIBS=-l:libwinpthread.a CFLAGS="-foptimize-sibling-calls -D___PASS_HOT_PS_IN_HOST_PROC_PARAMS"
           echo BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 >> "$(cygpath -u "$GITHUB_ENV")"
-          BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 ./run.sh ${{ matrix.where }} changed $GERBIL_OPTS
+          BOOT=DEFS_OBJ=-D___HOST_PROC_PARAMS_IN_REGS=1 ./run.sh ${{ matrix.where }} ${{ matrix.tree }} $GERBIL_OPTS
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: logs-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}${{ matrix.tree }}
+          name: logs-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}-${{ matrix.tree }}
           path: logs
           retention-days: 14
       - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
-        run: ./others.sh
+        run: ./others.sh ${{ matrix.tree }}
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: others-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}${{ matrix.tree }}
+          name: others-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}-${{ matrix.tree }}
           path: logs
           retention-days: 14
 
@@ -75,7 +79,7 @@ jobs:
       fail-fast: false
       matrix:
         where: [fork, upstream]
-        tree: [changed]
+        tree: [first, all]
         include:
           - { where: fork, tree: base }
     defaults:
@@ -100,7 +104,7 @@ jobs:
           path: logs
           retention-days: 14
       - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
-        run: ./others.sh
+        run: ./others.sh ${{ matrix.tree }}
       - if: always()
         uses: actions/upload-artifact@v6
         with:
@@ -116,7 +120,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-        tree: [changed, base]
+        tree: [base, first, all]
     steps:
       - uses: actions/checkout@v6
       - run: ./run.sh fork ${{ matrix.tree }} $CI_OPTS
@@ -128,7 +132,7 @@ jobs:
           path: logs
           retention-days: 14
       - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
-        run: ./others.sh
+        run: ./others.sh ${{ matrix.tree }}
       - if: always()
         uses: actions/upload-artifact@v6
         with:

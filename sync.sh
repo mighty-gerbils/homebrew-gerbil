@@ -1,3 +1,9 @@
 #!/bin/sh
-# Copy the change without gambit-patches/ from a checkout of its branch.
-git -C "$1" diff -U2 1bd0121505ad5c014f42ac9d0e1e4f0cb94144c6 HEAD -- . ':!gambit-patches' > "$(dirname "$0")/raw.patch"
+# Make the patches from the branches: the first commit, and both, for the fork and for upstream.
+cd "$(dirname "$0")" && rm -f raw.patch
+F=500b4a4e U=4daa37ef747e4b5baed976a4d29f3bf96aa7c185
+T=${1:-../gambit-win-raw}
+git -C $T diff -U2 $F windows-raw-devices~2 > fork-first.patch
+git -C $T diff -U2 $F windows-raw-devices~1 > fork-all.patch
+git -C $T diff -U2 $U windows-raw-devices-upstream~1 > upstream-first.patch
+git -C $T diff -U2 $U windows-raw-devices-upstream > upstream-all.patch
