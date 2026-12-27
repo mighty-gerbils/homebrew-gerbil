@@ -39,6 +39,8 @@ jobs:
         timeout-minutes: 70
       - run: ./net-tests.sh 2>&1 | tee logs/net-tests.log
         timeout-minutes: 30
+      - run: ./demo.sh 2>&1 | tee logs/demo.log
+        timeout-minutes: 15
       - if: always()
         uses: actions/upload-artifact@v6
         with:

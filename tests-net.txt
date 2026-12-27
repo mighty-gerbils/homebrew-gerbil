@@ -19,3 +19,15 @@ std/net/http/server/rate-limit-test.ss
 std/net/http/server/relay-test.ss
 std/net/http/server/server-test.ss
 std/net/http/server/mux/dynamic-test.ss
+std/net/websocket/socket-test.ss
+std/net/websocket/websocket-test.ss
+std/net/socks/socks-test.ss
+std/net/smtp/client-test.ss
+std/net/json-rpc-test.ss
+std/net/repl-test.ss
+std/net/s3/client-test.ss
+std/net/http/server/tls-test.ss
+std/net/http/server/proxy-tls-test.ss
+std/net/http/server/waf-test.ss
+std/log/rotate-test.ss
+std/log/system-test.ss

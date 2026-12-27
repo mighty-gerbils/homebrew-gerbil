@@ -1,10 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 21:54:32 -0700
+Date: Sat, 26 Dec 2026 21:58:38 -0700
 Subject: [PATCH] The std on Windows: files, sockets, SSL
 
 ---
- src/std/build-spec.ss                         |  24 +-
+ src/build.sh                                  |   2 +-
+ src/std/build-spec.ss                         |  32 +-
  src/std/build-windows.ss                      |  42 ++-
  src/std/crypto/kdf.md                         |   6 +-
  src/std/crypto/kdf.ss                         |  39 ++-
@@ -46,30 +47,66 @@ Subject: [PATCH] The std on Windows: files, sockets, SSL
  src/std/os/sockopt.md                         |   6 +
  src/std/os/sockopt.ss                         |  33 +-
  src/std/os/winsock.h                          | 322 ++++++++++++++++++
- 42 files changed, 1705 insertions(+), 179 deletions(-)
+ src/tools/build-spec.ss                       |   5 +-
+ 44 files changed, 1713 insertions(+), 186 deletions(-)
  create mode 100644 src/std/net/http/common/filename.ss
  create mode 100644 src/std/os/winsock.h
 
+diff --git a/src/build.sh b/src/build.sh
+index b9d002aa0..df865541c 100755
+--- a/src/build.sh
++++ b/src/build.sh
+@@ -433,7 +433,7 @@ build_tools () {
+   feedback_low "Building gerbil tools"
+   (cd tools && gxi ./build.ss) || die
+   if [ "${windows}" = t ]; then
+-    for tool in gxrun gxdoc gxprof; do
++    for tool in gxrun gxdoc gxprof gxhttpd; do
+       link_tool "${GERBIL_BUILD_PREFIX}/bin" "${tool}"
+     done
+     return
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
-index 5282147d4..823232b4f 100644
+index 5282147d4..a157b46bd 100644
 --- a/src/std/build-spec.ss
 +++ b/src/std/build-spec.ss
-@@ -68,9 +68,15 @@
+@@ -3,6 +3,12 @@
+ ;; gerbil stdlib build spec
+ (def (gerbil-libdir) (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
+ 
++;; for the modules that have (C-windows-devices); a DLL can't be linked with symbols missing
++(def winsock-options
++  (cond-expand
++    (windows '("-ld-options" "-lws2_32"))
++    (else '())))
++
+ (def (build-spec . _)
+   `(;; v0.19 stdlib
+     (gxc: "build-config" (extra-inputs: ("build-features.ss")))
+@@ -57,10 +63,10 @@
+     "ffi"
+     "ffi-test-support"
+     "os/error"
+-    (gxc: "os/device" ,@(include-gambit-sharp))
+-    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE")
+-    "os/fcntl"
+-    "os/flock"
++    (gxc: "os/device" ,@winsock-options ,@(include-gambit-sharp))
++    (gxc: "os/file" "-cc-options" "-D_LARGEFILE64_SOURCE" ,@winsock-options)
++    (gxc: "os/fcntl" ,@winsock-options)
++    (gxc: "os/flock" ,@winsock-options)
+     "os/shared-memory"
+     (gxc: "os/pipe" "-cc-options" "-D _GNU_SOURCE")
+     ,@(cond-expand
+@@ -68,9 +74,9 @@
          (else '()))
      "os/time"
      "os/sockaddr"
 -    (gxc: "os/socket" "-cc-options" "-D _GNU_SOURCE")
 -    "os/sockopt"
 -    "os/hostname"
-+    ,@(cond-expand
-+        (windows
-+         '((gxc: "os/socket" (extra-inputs: ("os/winsock.h")) "-ld-options" "-lws2_32")
-+           (gxc: "os/sockopt" (extra-inputs: ("os/winsock.h")) "-ld-options" "-lws2_32")
-+           (gxc: "os/hostname" (extra-inputs: ("os/winsock.h")) "-ld-options" "-lws2_32")))
-+        (else
-+         '((gxc: "os/socket" "-cc-options" "-D _GNU_SOURCE")
-+           "os/sockopt"
-+           "os/hostname")))
++    (gxc: "os/socket" (extra-inputs: ("os/winsock.h")) "-cc-options" "-D _GNU_SOURCE" ,@winsock-options)
++    (gxc: "os/sockopt" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
++    (gxc: "os/hostname" (extra-inputs: ("os/winsock.h")) ,@winsock-options)
      (gxc: "os/memory-native" (extra-inputs: ("os/memory-native.h")))
      "os/memory"
      "os/pid"
@@ -2815,3 +2852,17 @@ index 000000000..aa8108e5b
 +#define setsockopt(fd, level, name, value, len) gerbil_setsockopt (fd, level, name, value, len)
 +
 +#endif
+diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
+index ae532dfa9..11dff3f5e 100644
+--- a/src/tools/build-spec.ss
++++ b/src/tools/build-spec.ss
+@@ -29,6 +29,7 @@
+ 
+ (def tool-modules
+   (cond-expand
+-    ;; the others need the sockets, processes and raw files of :std
+-    (windows '("env" "gxrun" "gxdoc" "gxprof"))
++    ;; the others need the processes of :std
++    (windows '("env" "gxrun" "gxdoc" "gxprof"
++               "gxhttpd/opt" "gxhttpd/config" "gxhttpd/server" "gxhttpd"))
+     (else all-tool-modules)))
