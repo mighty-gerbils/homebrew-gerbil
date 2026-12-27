@@ -1,5 +1,9 @@
+build.sh
+gerbil/test/compiler-test.ss
+gerbil/test/gxc-test.ss
 std/build-spec.ss
 std/build-windows.ss
+std/cli/getopt-test.ss
 std/ensemble/agent/proto.ss
 std/ensemble/agent/server.ss
 std/ensemble/agent/stores.ss
@@ -20,6 +24,8 @@ std/ensemble/svc/sys/fs/service.ss
 std/ensemble/svc/sys/loader/files.ss
 std/ensemble/svc/sys/logger/files.ss
 std/io/filename.ss
+std/io/tempfile.ss
+std/make-test.ss
 std/make.ss
 std/net/http/server/handlers/directory.ss
 std/net/http/server/mux/dynamic-test.ss
@@ -28,6 +34,9 @@ std/net/ssl/authority.ss
 std/os.md
 std/os/file.md
 std/os/file.ss
+std/os/link-test.ss
+std/os/link.md
+std/os/link.ss
 std/os/private-test.ss
 std/os/private.md
 std/os/private.ss
@@ -48,3 +57,11 @@ std/text/markup/md.ss
 std/text/markup/md/defs-test.ss
 std/text/markup/md/defs.md
 std/text/markup/md/defs.ss
+tools/build-spec.ss
+tools/gxpkg-test.ss
+tools/gxpkg.md
+tools/gxpkg.ss
+tools/gxpkg/install-test.ss
+tools/gxpkg/resolve-test.ss
+tools/gxtest-test.ss
+tools/gxtest.ss
