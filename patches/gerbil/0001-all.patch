@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 11:43:43 -0700
+Date: Sun, 27 Dec 2026 11:52:59 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -19,7 +19,7 @@ Subject: [PATCH] The changes for Windows
  src/gerbil/runtime/init.ss                    |   8 +-
  src/gerbil/runtime/util.ss                    |   8 +-
  src/gerbil/test/compiler-test.ss              |  76 ++-
- src/gerbil/test/gxc-test.ss                   |  34 +-
+ src/gerbil/test/gxc-test.ss                   |  48 +-
  src/std/build-spec.ss                         |  48 +-
  src/std/build-std.ss                          |   7 +-
  src/std/build-windows.ss                      | 109 ++++
@@ -29,7 +29,7 @@ Subject: [PATCH] The changes for Windows
  src/std/crypto/libcrypto.ss                   | 179 ++++--
  src/std/encoding/protobuf/protobuf-test.ss    |   3 +-
  src/std/ensemble/keystore.md                  |   3 +-
- src/std/ensemble/keystore/persistent-test.ss  |  39 +-
+ src/std/ensemble/keystore/persistent-test.ss  |  42 +-
  src/std/ensemble/keystore/persistent.ss       |  43 +-
  src/std/interactive-test.ss                   |   4 +-
  src/std/io.md                                 |   4 +-
@@ -114,7 +114,7 @@ Subject: [PATCH] The changes for Windows
  src/tools/gxpkg/resolve-test.ss               |   9 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 110 files changed, 5324 insertions(+), 457 deletions(-)
+ 110 files changed, 5336 insertions(+), 462 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
@@ -903,10 +903,23 @@ index 69d012298..363b39a03 100644
            (for-each
              (lambda (name)
 diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
-index bb137d6a4..b2093e1b8 100644
+index bb137d6a4..f73339bde 100644
 --- a/src/gerbil/test/gxc-test.ss
 +++ b/src/gerbil/test/gxc-test.ss
-@@ -61,6 +61,31 @@
+@@ -35,6 +35,12 @@
+         (error "compilation failed"))
+       status)))
+ 
++;; Windows doesn't run a file for its #! line.
++(def (invoke-script path args)
++  (cond-expand
++    (windows (invoke "gxi" [path args ...]))
++    (else (invoke path args))))
++
+ (def (compile-module source . opts)
+   (displayln "compile " source)
+   (invoke "gxc" ["-O" opts ... source]))
+@@ -61,6 +67,31 @@
  (def module-source-file
    (path-expand "test-lib.ss" this-directory))
  
@@ -938,7 +951,7 @@ index bb137d6a4..b2093e1b8 100644
  (def (call-with-test-compiler name test)
    (call-with-temporary-directory name
      (lambda (dir)
-@@ -70,10 +95,7 @@
+@@ -70,10 +101,7 @@
              (display "package: test\n" port)
              (for-each (lambda (form) (write form port) (newline port)) forms))))
        (def (compile! name status . flags)
@@ -950,7 +963,7 @@ index bb137d6a4..b2093e1b8 100644
                 (out (read-line child #f)))
            (unwind-protect
              (check (zero? (process-status child)) => status)
-@@ -602,8 +624,8 @@
+@@ -602,8 +630,8 @@
                 (lambda (flags)
                   (let (out (apply compile! "use.ss" #f "-S" "-exe" flags))
                     (check (string-contains out "cannot replace an installed :std module") ? integer?)
@@ -961,6 +974,41 @@ index bb137d6a4..b2093e1b8 100644
                 [[] ["-full-program-optimization"]])
                (delete-file override)))
            (write-source! "use.ss" '((import :std/struct/queue) (export main) (def (main) (void))))
+@@ -944,7 +972,7 @@
+       (when (file-exists? gerbil-path)
+         (delete-file-or-directory gerbil-path #t))
+       (create-directory* gerbil-path)
+-      (check (invoke (path-expand "test-build-exe.ss" this-directory) []) => 0)
++      (check (invoke-script (path-expand "test-build-exe.ss" this-directory) []) => 0)
+       (check (execute (path-expand "bin/test-program" gerbil-path))
+              => (string-append "hello " (gerbil-system-version-string))))
+ 
+@@ -953,7 +981,7 @@
+         (when (file-exists? gerbil-path)
+           (delete-file-or-directory gerbil-path #t))
+         (create-directory* gerbil-path)
+-        (check (invoke (path-expand "test-build-static-exe.ss" this-directory) []) => 0)
++        (check (invoke-script (path-expand "test-build-static-exe.ss" this-directory) []) => 0)
+         (check (execute (path-expand "bin/test-program" gerbil-path))
+                => (string-append "hello " (gerbil-system-version-string)))))
+ 
+@@ -961,7 +989,7 @@
+       (when (file-exists? gerbil-path)
+         (delete-file-or-directory gerbil-path #t))
+       (create-directory* gerbil-path)
+-      (check (invoke (path-expand "test-build-optimized-exe.ss" this-directory) []) => 0)
++      (check (invoke-script (path-expand "test-build-optimized-exe.ss" this-directory) []) => 0)
+       (check (execute (path-expand "bin/test-program" gerbil-path))
+              => (string-append "hello " (gerbil-system-version-string))))
+ 
+@@ -970,6 +998,6 @@
+         (when (file-exists? gerbil-path)
+           (delete-file-or-directory gerbil-path #t))
+         (create-directory* gerbil-path)
+-        (check (invoke (path-expand "test-build-optimized-static-exe.ss" this-directory) []) => 0)
++        (check (invoke-script (path-expand "test-build-optimized-static-exe.ss" this-directory) []) => 0)
+         (check (execute (path-expand "bin/test-program" gerbil-path))
+                => (string-append "hello " (gerbil-system-version-string)))))))
 diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
 index 732ca45d6..e3ba1564c 100644
 --- a/src/std/build-spec.ss
@@ -1596,10 +1644,18 @@ index 1aa7adcea..51cb012fc 100644
  Readers acquire a shared lock; insertion and generation acquire an exclusive
  lock. Each operation reads its selected snapshot or credential record while locked,
 diff --git a/src/std/ensemble/keystore/persistent-test.ss b/src/std/ensemble/keystore/persistent-test.ss
-index 2e1b62a9a..c1a23436a 100644
+index 2e1b62a9a..fb0afe760 100644
 --- a/src/std/ensemble/keystore/persistent-test.ss
 +++ b/src/std/ensemble/keystore/persistent-test.ss
-@@ -16,6 +16,9 @@
+@@ -7,6 +7,7 @@
+         :std/io/interface
+         :std/io/tempfile
+         :std/os/device
++        (only-in :std/os/error os-error?)
+         :std/os/file
+         :std/os/fcntl
+         :std/os/flock
+@@ -16,6 +17,9 @@
          :std/ensemble/ucan/did
          :std/ensemble/keystore
          ./crypto)
@@ -1609,7 +1665,7 @@ index 2e1b62a9a..c1a23436a 100644
  (export persistent-test)
  
  ;; Read a test-owned snapshot verbatim to detect unintended on-disk changes.
-@@ -30,10 +33,34 @@
+@@ -30,17 +34,41 @@
  
  ;; Use argv, not a shell, and never repair modes in the implementation under test.
  (def (test-chmod (path : :string) (mode : :string)) => :string
@@ -1646,7 +1702,15 @@ index 2e1b62a9a..c1a23436a 100644
  
  ;; Recognize expected storage failures, unwrapping Gambit runtime exceptions
  ;; without treating unrelated programming errors as successful rejection tests.
-@@ -255,24 +282,24 @@
+ (def (test-storage-error? (e : :t)) => :boolean
+   (if (RuntimeException? e)
+     (test-storage-error? (@ e exception))
+-    (or (IOError? e) (ContractViolation? e) (os-exception? e)
++    (or (IOError? e) (ContractViolation? e) (os-error? e) (os-exception? e)
+         (file-exists-exception? e) (no-such-file-or-directory-exception? e))))
+ 
+ ;; Close even an unexpectedly successful open before reporting a failed assertion.
+@@ -255,24 +283,24 @@
                       [lock-path "0644" "0600"]])
                    (unwind-protect
                      (begin
