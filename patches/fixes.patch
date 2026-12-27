@@ -676,10 +676,21 @@ index e3124080a..6e3837bbb 100644
      (cond
       ((pgetq dependencies: opts)
 diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
-index f39f8f3a4..161244bc7 100644
+index f39f8f3a4..c5c1156bc 100644
 --- a/src/gerbil/js/AGENTS.md
 +++ b/src/gerbil/js/AGENTS.md
-@@ -136,6 +136,7 @@ Give it a branch for each target:
+@@ -25,7 +25,9 @@ Don't reopen these without asking.
+ - Small, separate PRs. Pushing, opening a PR and publishing to npm each need an explicit yes,
+   and so do commits.
+ - `:std/ffi` is for C and stays that way. To make a module of `:std` work in JavaScript,
+-  change the module that uses it, not `src/std/ffi.ss`.
++  change the module that uses it, not `src/std/ffi.ss`. `:std/ffi/pointer` has both sides. In
++  JavaScript it calls C libraries through koffi, so only in Node, Bun and Deno: a module of
++  `:std` that should work in a browser needs a side without it.
+ - gerbil-scheme has its own interpreter. It shares gsc and the helpers with gambit-scheme, but
+   doesn't load itself into the runtime of gambit-scheme.
+ - Nothing in `gambit/` may depend on Gerbil.
+@@ -136,6 +138,7 @@ Give it a branch for each target:
  - The error numbers are those of Gambit's JavaScript runtime, which are like those of macOS
    (EAGAIN is 35).
  - For what JavaScript doesn't have, such as file locks on a disk, raise an error that says so.
@@ -687,7 +698,7 @@ index f39f8f3a4..161244bc7 100644
  
  To check a change, compile it for both targets, with the modules that it imports first, in the
  environment of `./run.sh`. That sets `GERBIL_LOADPATH` itself, so change it inside:
-@@ -222,6 +223,10 @@ the proxy does the TLS. `test/proxy.mjs` runs the same tests in node, Chromium a
+@@ -222,6 +225,10 @@ the proxy does the TLS. `test/proxy.mjs` runs the same tests in node, Chromium a
  run the proxy with a list that lets everybody connect to everything: it refuses `*:443`, so don't
  get around that.
  
@@ -698,16 +709,16 @@ index f39f8f3a4..161244bc7 100644
  Things to know:
  
  - `os/device.js` has the devices that aren't files, with their own numbers from 2^20.
-@@ -267,7 +272,7 @@ Each process releases its expansion state on exit. Then gsc compiles each `.scm`
+@@ -267,7 +274,7 @@ Each process releases its expansion state on exit. Then gsc compiles each `.scm`
    that has loaded the C version of a module can't compile the js one: the expander mixes them,
    with errors like `Unbound variable |std/struct/queue[:0:]#...|`. So `std.ss` imports only
    the compiler.
 -- `ffi` fails, as it stays C only. Any other failure stops the build. The first one is the real
-+- `ffi` and `os/kqueue` fail, as they stay C only. Any other failure stops the build. The first one is the real
++- `ffi`, `ffi/pointer-test-support` and `os/kqueue` fail, as they stay C only. Any other failure stops the build. The first one is the real
    one: those after it are modules that import it.
  
  ### The REPL
-@@ -291,7 +296,7 @@ page has no `@sqlite.org/sqlite-wasm`.
+@@ -291,7 +298,7 @@ page has no `@sqlite.org/sqlite-wasm`.
  3. SQLite in bun, deno and browsers, and saving databases.
  4. Make the first import of `:std` in the REPL faster. It takes 4 to 7 seconds, the ones after it
     less than one.
@@ -866,7 +877,7 @@ index 000000000..488d14b02
 +    echo "${package}"
 +}
 diff --git a/src/gerbil/js/std.ss b/src/gerbil/js/std.ss
-index 157658f14..76852098d 100644
+index 157658f14..1b5ecd4aa 100644
 --- a/src/gerbil/js/std.ss
 +++ b/src/gerbil/js/std.ss
 @@ -13,8 +13,8 @@
@@ -876,7 +887,7 @@ index 157658f14..76852098d 100644
 -;; The modules that stay C only.
 -(def c-only '("ffi"))
 +;; The modules that stay C only. os/kqueue is only in the spec of macOS and the BSDs.
-+(def c-only '("ffi" "os/kqueue"))
++(def c-only '("ffi" "ffi/pointer-test-support" "os/kqueue"))
  
  (def (module-file name) (string-append "std/" name ".ss"))
  
@@ -1302,6 +1313,2155 @@ index bb137d6a4..677d90c8d 100644
        (test-case "build optimized static executable"
          (when (file-exists? gerbil-path)
            (delete-file-or-directory gerbil-path #t))
+diff --git a/src/guide/ffi.md b/src/guide/ffi.md
+index b5fd22793..6b159ac31 100644
+--- a/src/guide/ffi.md
++++ b/src/guide/ffi.md
+@@ -1,8 +1,26 @@
+ # Calling C from Gerbil
+ 
+-Use `:std/ffi` in a module compiled for the C target. There are two
+-particularly useful ways to cross the boundary.
++If the library has a header, import that. Gerbil reads the declarations
++and makes the bindings.
+ 
++```scheme
++(import :c/import)
++(import (c "zlib.h" link: "-lz"))
++
++(displayln (crc32 0 (string->utf8 "hello") 5))
++```
++
++This prints `907060870`. It works in the REPL as well as in a compiled
++module. [A library from its header](#a-library-from-its-header) shows
++how to go on from there.
++
++Write bindings by hand for C code of your own, for a header that can't
++be imported, or to choose the conversions yourself. Use `:std/ffi` in a
++module compiled for the C target.
++
++* `def-C-function`, from `:std/ffi/pointer`, binds a C function and checks
++  its arguments. Use it for functions that take strings, buffers or
++  pointers from any caller. The import of a header uses it too.
+ * `def-C-lambda` binds a C function using Gambit's foreign types. Use it
+   when you have a C prototype and want the usual argument and result
+   conversions.
+@@ -10,7 +28,7 @@ particularly useful ways to cross the boundary.
+   want the Gerbil argument contracts, direct access to a byte buffer,
+   or a few lines of C to mediate between representations.
+ 
+-Both generate C. Build the module before importing it into an
++These generate C. Build the module before importing it into an
+ interpreted client.
+ 
+ [The C Interface](../gambit-doc/c-interface.md) documents the calling
+@@ -19,6 +37,78 @@ conventions of the Gambit version shipped with Gerbil. Consult the
+ when translating a C prototype. If C calls back into Gerbil, also read
+ [Continuations and threads](../gambit-doc/c-interface.md#continuations-the-c-interface-and-threads).
+ 
++## A library from its header
++
++Save this as `query.ss`. It needs SQLite and its header.
++
++```scheme
++(import :c/import :std/ffi/pointer)
++(import (c "sqlite3.h" link: "-lsqlite3"))
++(export main)
++
++(def (check-sqlite db code)
++  (unless (memv code [SQLITE_OK SQLITE_ROW SQLITE_DONE])
++    (error (sqlite3_errmsg db))))
++
++(def (main . args)
++  (let (cell (make-cell 'sqlite3*))
++    (sqlite3_open ":memory:" cell)
++    (let (db (cell-ref cell))
++      (unwind-protect
++        (let (statement (make-cell 'sqlite3_stmt*))
++          (check-sqlite db (sqlite3_prepare_v2 db "select 'hello', 6 * 7" -1 statement #f))
++          (let (row (cell-ref statement))
++            (check-sqlite db (sqlite3_step row))
++            (displayln (pointer->string (sqlite3_column_text row 0)) " " (sqlite3_column_int row 1))
++            (sqlite3_finalize row)))
++        (sqlite3_close db)))))
++```
++
++```sh
++gxc -exe -o query query.ss
++./query
++```
++
++This prints `hello 42`. A string can be an argument where C has a
++`const char *`. An enum constant or a macro with a value is a Gerbil
++value. A pointer has the name of its C type, so giving the `sqlite3*` to
++`sqlite3_step` is an error and not a crash. A cell is room for a value
++that C returns through a pointer.
++
++The header doesn't say who owns memory, whether `NULL` is allowed or how
++large a buffer has to be. Read the documentation of the library for
++that, and call its functions to free what it allocated, as
++`sqlite3_close` here.
++
++The first import of a header takes from a few seconds to minutes for a
++very large one. After that it comes from a cache. Use `only:` to compile
++just the names you need. The [reference](../lang/c/import.md) has the
++options, the conversions, and what can't be imported.
++
++### Members of a struct
++
++The import also makes procedures for each struct.
++
++```scheme
++(import :c/import)
++(import (c "time.h"))
++
++(def (weekday year month day)
++  (let (t (make-tm))
++    (tm-tm_year-set! t (- year 1900))
++    (tm-tm_mon-set! t (- month 1))
++    (tm-tm_mday-set! t day)
++    (mktime t)
++    (tm-tm_wday t)))
++
++(displayln (weekday 2026 1 1))
++```
++
++This prints `4`, for a Thursday. `make-tm` allocates zeros in memory of C.
++Gerbil frees it when there is no pointer to it left. For a struct of
++your own C code, write the members yourself with
++[`def-C-struct/pointer`](../std/ffi/pointer.md#def-c-structpointer).
++
+ ## One file, two kinds of binding
+ 
+ Save this as `bridge.ss`.
+@@ -118,6 +208,10 @@ byte vector. It doesn't parse the field declarations. Define the
+ operations you want Gerbil code to use. The C compiler knows the
+ offsets and padding.
+ 
++The garbage collector can move the byte vector, so C can use its address
++during the call and can't keep it. If C has to keep it, or you want
++accessors for the members, use `def-C-struct/pointer`.
++
+ `(point buf)` wraps an existing byte vector. Check its size and
+ suitability for the C layout yourself. `(raw-c-struct-body p)` exposes
+ the bytes. A native struct layout is a poor wire format. Its padding,
+@@ -145,7 +239,11 @@ In `def-C` the uppercase `___ARG1` names that object. The lowercase
+ Treat pointers into Gerbil storage as borrowed for the duration of a
+ short call. Don't retain one in a C object or carry it across a call
+ that may move the underlying object. If a library keeps a buffer, give
+-it storage with a lifetime that meets its contract.
++it storage with a lifetime that meets its contract. `string->pointer`,
++`bytes->pointer` and `allocate` of [`:std/ffi/pointer`](../std/ffi/pointer.md)
++make memory of C, which doesn't move. It's freed when there is no
++pointer to it in Gerbil, or by `free-pointer`, so keep the pointer for
++as long as C uses the address.
+ 
+ `string->c-string` produces a UTF-8 byte vector with a terminating
+ zero. An interior zero still terminates a C string. For binary data,
+@@ -222,11 +320,14 @@ function and keep the owner alive as long as the pointer is in use.
+ 
+ ## Building a binding for an existing library
+ 
+-Keep the raw bindings in a small module. Export the operations that
++Keep the raw bindings, or the import of the header, in a small module. Export the operations that
+ express the library's ownership and failure conventions. A client
+ shouldn't need to know which calls return null, which allocations need
+ a matching release, or how the C library spells a flag.
+ 
++* Import the header, with a prefix if the names clash with those of
++  Gerbil: `(import (prefix-in (c "widget.h" link: "-lwidget") c-))`.
++  The rest of this list is for bindings by hand.
+ * Use `C-include-file` for a local header or C fragment you want to
+   embed at expansion time. A relative path is resolved from the
+   source. For a system header use `C-include`.
+@@ -236,7 +337,8 @@ a matching release, or how the C library spells a flag.
+ * `def-C-const` imports an integer preprocessor constant. The generated
+   fallback for an undefined macro is zero. If zero is meaningful,
+   check for availability separately. `def-C-const*` handles several
+-  names.
++  names. For an `enum` constant, a value that isn't a fixnum, or a name
++  that has to be there, use `def-C-value` of `:std/ffi/pointer`.
+ * Use `def-C-type` for an additional foreign type and `def-C-lambda`
+   for signatures using it.
+ * Pass include directories to `gxc` with `-cc-options` and library
+diff --git a/src/lang/build.ss b/src/lang/build.ss
+index eb8c40243..313b3fadb 100755
+--- a/src/lang/build.ss
++++ b/src/lang/build.ss
+@@ -48,9 +48,10 @@
+     "c/parser/syntax"
+     "c/parser/grammar"
+     "c/parser"
+-    "c/pointer"
++    "c/unbound"
+     "c/header"
+     "c/ffi"
++    "c/build"
+     "c/import"
+     )
+   libdir: (path-expand "lib" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
+diff --git a/src/lang/c/build.ss b/src/lang/c/build.ss
+new file mode 100644
+index 000000000..ea8e3360c
+--- /dev/null
++++ b/src/lang/c/build.ss
+@@ -0,0 +1,163 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; what (import (c "zlib.h")) runs in a process of its own: a compiled module for a header
++;;;
++;;; When a program is compiled for JavaScript, a macro can only use what is the same in both targets. This needs
++;;; processes, so it isn't in the macro.
++(import :std/error
++        (only-in :std/misc/process run-process)
++        (only-in :std/crypto/digest sha256)
++        (only-in :std/encoding/hex hex-encode)
++        (only-in :std/os/device device-close)
++        (only-in :std/os/flock open-output-file/lock)
++        ./header
++        ./ffi)
++(export main binding-module)
++
++;; has to change with the code in header.ss, ffi.ss and :std/ffi/pointer
++(def generator-version "12")
++
++;; Writes the answer to `output`: (ok module), or (error message)
++(def (main request output)
++  (let (answer
++        (with-catch
++         (lambda (e)
++           ['error (if (Error? e) (Error-message e) (call-with-output-string "" (cut display-exception e <>)))])
++         (lambda () ['ok (apply binding-module (call-with-input-string request read))])))
++    (call-with-output-file output (cut write answer <>))))
++
++;; It's compiled once into $GERBIL_PATH/lib/c-import/<hash>, where everything that it depends on is in the hash. So
++;; the REPL, gxi and gxc all have the same module. The value is its name, without the `:`.
++(def (binding-module target headers flags link more only load-path)
++  (let* ((name (module-name (car headers)))
++         ((values text headers roots) (preprocess-with more headers flags))
++         (hash (module-hash text target headers flags link roots only))
++         (root (path-expand (if (js? target) "lib/js" "lib") (gerbil-path)))
++         (package (string-append "c-import/" hash)))
++    (unless (complete? root package name)
++      (build-module root package name text target headers flags link roots only load-path))
++    (string-append package "/" name)))
++
++;; The generated C code includes this first, which can change what a header defines
++(def gambit-header
++  (string-append "\"" (path-expand "~~include/gambit.h") "\""))
++
++(def (module-hash text target headers flags link roots only)
++  (substring
++   (hex-encode
++    (sha256
++     (string->utf8
++      (object->string
++       [generator-version target (gerbil-version-string) (system-version) (object->string (system-type))
++        (cc-command) (run-process [(cc-command) ... "--version"])
++        headers flags link (library-stamps link) roots only text]))))
++   0 24))
++
++(def (module-name header)
++  (let (base (path-strip-extension (path-strip-directory (substring header 1 (fx1- (string-length header))))))
++    (list->string (map (lambda (c) (if (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\-))) c #\_))
++                       (string->list base)))))
++
++;; An entry of the cache has a list of its files, with their sizes: what gxi needs, what gxc needs to compile a
++;; user (.ssxi), and what it needs to link one (in static/). If one of them is missing, the entry is made again.
++(def (complete? root package name)
++  (with-catch
++   false
++   (lambda ()
++     (let (files (call-with-input-file (path-expand (files-list package name) root) read))
++       (and (pair? files)
++            (andmap (lambda (file) (eqv? (file-size (path-expand (car file) root)) (cdr file))) files))))))
++
++(def (file-size file) (file-info-size (file-info file)))
++
++(def (files-list package name) (string-append package "/" name ".files"))
++
++(def (write-files-list lib package name)
++  (def (files dir)
++    (map (lambda (file)
++           (let (file (string-append dir "/" file))
++             (cons file (file-size (path-expand file lib)))))
++         (directory-files (path-expand dir lib))))
++  (let (files (append (files package) (files "static")))
++    (call-with-output-file (path-expand (files-list package name) lib) (cut write files <>))))
++
++;; It's built in a directory of its own, and then renamed
++(def (build-module root package name text target headers flags link roots only load-path)
++  (let* ((parent (path-expand "c-import" root))
++         (work (begin (make-directories parent)
++                      (create-temporary-directory (path-expand ".build-" parent))))
++         (source (path-expand (string-append name ".ss") work))
++         (lib (path-expand "lib" work)))
++    (unwind-protect
++      (begin
++        (let* ((bindings (read-bindings text headers flags roots (if (js? target) [] [gambit-header])))
++               (bindings (if only (only-bindings bindings only) bindings))
++               (libraries [link ... "-lm"])
++               (missing (missing-names bindings headers flags libraries))
++               (probed (and (js? target)
++                            (let ((values constants files) (probe bindings headers flags libraries missing))
++                              (cons constants files)))))
++          (call-with-output-file [path: source char-encoding: 'UTF-8]
++            (cut write-binding-module <> package headers flags link bindings missing probed)))
++        (run-gxc source lib target flags link load-path)
++        (copy-file source (path-expand (string-append package "/" name ".ss") lib))
++        (unless (js? target) (write-link-options (path-expand "static" lib) flags link))
++        (write-files-list lib package name)
++        (install root package name lib (path-expand "old" work)))
++      (delete-file-or-directory work #t))))
++
++;; gxc -exe links with the options in the .ldd next to the static code of a module
++(def (write-link-options static flags link)
++  (for-each
++    (lambda (file)
++      (when (equal? (path-extension file) ".scm")
++        (call-with-output-file (path-expand (string-append (path-strip-extension file) ".ldd") static)
++          (lambda (port)
++            (write (map shell-quote link) port)
++            (write (cc-options flags) port)))))
++    (directory-files static)))
++
++(def (js? target) (eq? target 'js))
++
++;; the headers aren't ours to warn about
++(def (cc-options flags) (string-join (map shell-quote ["-w" flags ...]) " "))
++
++;; create-directory* is an error when another process makes one of them at the same moment. It's there the next time
++(def (make-directories dir)
++  (let loop ((tries 20))
++    (with-catch
++     (lambda (e) (if (fx> tries 0) (loop (fx1- tries)) (raise e)))
++     (lambda () (create-directory* dir)))))
++
++;; Another process can have made the entry in the meantime. A complete one stays as it is, as somebody may be using it.
++;; An incomplete one is replaced as a whole: the loader compares the times of the files, so those of two builds don't mix.
++(def (install root package name lib old)
++  (let (lock (open-output-file/lock (path-expand "c-import/.lock" root)))
++    (unwind-protect
++      (unless (complete? root package name)
++        (let ((entry (path-expand package root))
++              (static (path-expand "static" root)))
++          (when (file-exists? entry) (rename-file entry old))
++          (make-directories static)
++          (for-each (lambda (file)
++                      (rename-file (path-expand file (path-expand "static" lib)) (path-expand file static)))
++                    (directory-files (path-expand "static" lib)))
++          (rename-file (path-expand package lib) entry)))
++      (device-close lock))))
++
++(def (run-gxc source lib target flags link load-path)
++  (let* ((status #f)
++         (output
++          (run-process
++           ["env" (string-append "GERBIL_LOADPATH=" (string-join load-path ":"))
++            (getenv "GERBIL_GXC" (path-expand "~~bin/gxc")) "-d" lib
++            (if (js? target)
++              ;; only Scheme, as the program is linked from that, and native code is what this process could load
++              ["-target" "js" "-S"]
++              ["-cc-options" (cc-options flags)
++               (if (null? link) [] ["-ld-options" (string-join (map shell-quote link) " ")]) ...]) ...
++            source]
++           check-status: (lambda (exit-status _) (set! status exit-status))
++           stderr-redirection: #t)))
++    (unless (eqv? status 0)
++      (error (string-append "C: the bindings of the header don't compile: " output) source))))
+diff --git a/src/lang/c/ffi.ss b/src/lang/c/ffi.ss
+index 942a4575d..ff1171702 100644
+--- a/src/lang/c/ffi.ss
++++ b/src/lang/c/ffi.ss
+@@ -1,22 +1,40 @@
+ ;;; -*- Gerbil -*-
+ ;;; © Gerbil contributors
+-;;; from the Bindings of a header to a module in Gerbil, with the macros of ./pointer
+-(import ./header)
++;;; from the Bindings of a header to a module in Gerbil, with the forms of :std/ffi/pointer
++(import (only-in :std/list/list append-map filter-map)
++        ./header)
+ (export write-binding-module)
+ 
+-;; `package` is a string. `missing` are the names that the libraries don't have.
+-(def (write-binding-module port package headers flags link (bindings : Bindings) missing)
++;; `package` is a string. `missing` are the names that the libraries don't have. For the js target, `probed` is a pair of the
++;; tables from `probe`, and otherwise #f.
++(def (write-binding-module port package headers flags link (bindings : Bindings) missing probed)
+   (let* ((missing? (let (table (list->hash-table-eq (map (cut cons <> #t) missing)))
+                      (cut hash-key? table <>)))
+-         (functions (filter (lambda (f) (not (missing? (Function-name f)))) bindings.functions))
+-         (variables (filter (lambda (v) (not (missing? (Variable-name v)))) bindings.variables))
++         (library (lambda (symbol) (hash-get (cdr probed) symbol)))
++         (there? (lambda (name symbol) (and (not (missing? name)) (or (not probed) (library symbol)))))
++         (functions (filter (lambda (f) (there? (Function-name f) (Function-symbol f))) bindings.functions))
++         (variables (filter (lambda (v) (there? (Variable-name v) (Variable-symbol v))) bindings.variables))
++         ;; what a char is on this machine. It's -1 or 255 in the table
++         (char (and probed (if (< (hash-ref (car probed) 'char) 0) 'char 'unsigned-int8)))
++         (inline (if probed
++                   (append (filter-map (lambda (f) (and (not (missing? (Function-name f))) (not (library (Function-symbol f)))
++                                                        (Function-name f)))
++                                       bindings.functions)
++                           (filter-map (lambda (v) (and (not (missing? (Variable-name v))) (not (library (Variable-symbol v)))
++                                                        (Variable-name v)))
++                                       bindings.variables))
++                   []))
++         (structs (if probed (map (cut probed-struct <> (car probed)) bindings.structs) bindings.structs))
+          (unbound (append bindings.unbound
+                           (map (cut Unbound <> (if (null? link)
+                                                  "the linker can't find it. It may need a library, as in link: \"-lz\""
+                                                  "the libraries in link: don't have it"))
+-                               missing)))
++                               missing)
++                          (map (cut Unbound <> "it isn't in a library, as an inline function, so JavaScript can't call it")
++                               inline)))
+          (names (append (map Function-name functions) (map Variable-name variables)
+                         (map Constant-name bindings.constants) (map car bindings.aliases)
++                        (append-map struct-names structs)
+                         (map Unbound-name unbound))))
+     (def (form datum) (write datum port) (newline port))
+     (def (comment . strs) (for-each (cut display <> port) [";;; " strs ...]) (newline port))
+@@ -28,12 +46,25 @@
+     (for-each (cut comment "  " <>) bindings.files)
+     (display "package: " port)
+     (form (string->symbol package))
+-    (form '(import :c/pointer))
+-    (form ['export names ...])
+-    (form ['C-headers headers ...])
+-    (for-each (lambda (f) (form (function-form f))) functions)
+-    (for-each (lambda (v) (form (variable-form v))) variables)
+-    (write-constants form bindings.constants)
++    (cond
++     (probed
++      (form '(import (only-in :std/ffi/pointer address->pointer def-C-function def-C-variable def-C-struct/pointer) :c/unbound))
++      (form ['export names ...])
++      (for-each (lambda (f) (form (js-function-form f (library (Function-symbol f)) char))) functions)
++      (for-each (lambda (v) (form (js-variable-form v (library (Variable-symbol v)) char))) variables)
++      (for-each (lambda (c) (form (js-constant-form c (hash-ref (car probed) (Constant-name c))))) bindings.constants)
++      (for-each (lambda (s) (form (js-struct-form s (car probed) char))) structs))
++     (else
++      (form '(import (only-in :std/ffi C-include)
++                     (only-in :std/ffi/pointer C-pointer-macrology def-C-function def-C-variable def-C-values def-C-struct/pointer)
++                     :c/unbound))
++      (form ['export names ...])
++      (form ['C-include headers ...])
++      (form '(C-pointer-macrology))
++      (for-each (lambda (f) (form (function-form f))) functions)
++      (for-each (lambda (v) (form (variable-form v))) variables)
++      (write-constants form bindings.constants)
++      (for-each (lambda (s) (form (struct-form s))) structs)))
+     (for-each (match <> ([new . old] (form ['defalias new old]))) bindings.aliases)
+     (for-each-part 100 unbound
+       (lambda (part) (form ['C-unbound (map (lambda (u) [(Unbound-name u) (Unbound-reason u)]) part) ...])))))
+@@ -48,40 +79,111 @@
+      (else (loop (cdr rest) [(car rest) . part] (fx1+ i))))))
+ 
+ (def (write-constants form constants)
+-  (def (of-kind pred) (filter (lambda (c) (pred (Constant-kind c))) constants))
+-  (def (entry c) [(Constant-name c) (symbol->string (Constant-name c))])
++  (def (write-kind type constants)
++    (for-each-part 200 (map Constant-name constants)
++      (lambda (names) (form ['def-C-values type names ...]))))
+   (for-each
+     (match <>
+-      ([head . kind]
+-       (for-each-part 200 (of-kind (cut eq? <> kind))
+-         (lambda (part) (form [head (map entry part) ...])))))
+-    '((C-integers . integer) (C-floats . float) (C-strings . string)))
+-  (for-each-part 100 (of-kind PointerTo?)
+-    (lambda (part)
+-      (form ['C-pointers (map (lambda (c)
+-                                [(Constant-name c) (PointerTo-tags (Constant-kind c)) (symbol->string (Constant-name c))])
+-                              part) ...]))))
++      ([type . kind] (write-kind type (filter (lambda (c) (eq? (Constant-kind c) kind)) constants))))
++    '((integer . integer) (double . float) (string . string)))
++  ;; those with the same type together
++  (let loop ((rest (filter (lambda (c) (PointerTo? (Constant-kind c))) constants)))
++    (match rest
++      ([c . _]
++       (let (tags (PointerTo-tags (Constant-kind c)))
++         (def (same? c) (equal? (PointerTo-tags (Constant-kind c)) tags))
++         (write-kind (cons 'pointer tags) (filter same? rest))
++         (loop (filter (? (not same?)) rest))))
++      (else (void)))))
+ 
+ (def (function-form (f : Function))
+-  (let* ((name (symbol->string f.name))
+-         (arguments
+-          (map (lambda (type i)
+-                 (let (arg (string-append "___arg" (number->string i)))
+-                   (if (NumberType? type) arg (string-append "GERBIL_POINTER(" arg ")"))))
+-               f.parameters (iota (length f.parameters) 1)))
+-         ;; in parentheses, it's the function and not a macro with the same name
+-         (call (string-append "(" name ")(" (string-join arguments ", ") ")")))
+-    ['C-function f.name (map argument-spec f.parameters) (result-spec f.result) (return-code f.result call)]))
++  ['def-C-function f.name (map argument-spec f.parameters) (result-spec f.result)])
+ 
+ (def (variable-form (v : Variable))
+-  ['C-variable v.name (result-spec v.type) (return-code v.type (symbol->string v.name))])
++  ['def-C-variable v.name (result-spec v.type)])
++
++;;; for JavaScript, where the forms have what a C compiler would know
++
++;; No compiler casts here, so a char has to be one, and an enum is nearly always an int
++(def (js-spec type spec char)
++  (case (and (NumberType? type) (NumberType-name type))
++    ((char) char)
++    ((enum) 'int)
++    (else (spec type))))
++
++(def (js-function-form (f : Function) library char)
++  ['def-C-function f.name (map (cut js-spec <> argument-spec char) f.parameters) (js-spec f.result result-spec char)
++                   (symbol->string f.symbol) library: library])
++
++(def (js-variable-form (v : Variable) library char)
++  ['def-C-variable v.name (js-spec v.type result-spec char) (symbol->string v.symbol) library: library
++                   (if v.array? [array: #t] []) ...])
++
++(def (js-constant-form (c : Constant) value)
++  (if (PointerTo? c.kind)
++    ['def c.name (if (eqv? value 0) #f ['address->pointer value ['quote (PointerTo-tags c.kind)]])]
++    ['def c.name value]))
++
++;; without the bit-fields whose place isn't known
++(def (probed-struct (s : Struct) table)
++  (Struct s.name s.type s.tags
++          (filter (lambda ((f : Field)) (not (eqv? 0 (width-of (hash-ref table (member-key s f) #f))))) s.fields)))
+ 
+-(def (return-code type code)
++;; 0 for a bit-field that can't be used, and #f for another member
++(def (width-of entry)
++  (match entry
++    ([_ _ _] #f)
++    ([_ _ _ _ width] width)
++    (else 0)))
++
++(def (member-key (s : Struct) (f : Field))
++  (string->symbol (string-append (symbol->string s.name) "-" (symbol->string f.name))))
++
++(def (js-struct-form (s : Struct) table char)
++  ['def-C-struct/pointer s.name
++    (map (lambda ((f : Field))
++           (match (hash-ref table (member-key s f))
++             ([offset size signed . bits]
++              [f.name (js-member-spec f.type size (eqv? signed 1) char) offset: offset
++                      (if (pair? bits) [bits: (cons (car bits) (cadr bits))] []) ...
++                      (if (and f.read-only? (not (Address? f.type))) [read-only: #t] []) ...])))
++         s.fields)
++    size: (hash-ref table (string->symbol (string-append (symbol->string s.name) "::size"))) tags: s.tags])
++
++;; An enum in a struct can be smaller than an int. As a bit-field its size is 0
++(def (js-member-spec type size signed? char)
++  (if (and (NumberType? type) (eq? (NumberType-name type) 'enum))
++    (case size
++      ((1) (if signed? 'int8 'unsigned-int8))
++      ((2) (if signed? 'int16 'unsigned-int16))
++      ((8) (if signed? 'long-long 'unsigned-long-long))
++      (else (if signed? 'int 'unsigned-int)))
++    (js-spec type member-spec char)))
++
++;;; what def-C-struct/pointer defines
++(def (struct-names (s : Struct))
++  (def (name . parts) (string->symbol (string-append* (map (lambda (x) (if (symbol? x) (symbol->string x) x)) parts))))
++  (append [(name "make-" s.name) (name s.name "::size")]
++          (append-map (lambda ((f : Field))
++                        (let (getter (name s.name "-" f.name))
++                          (if (or f.read-only? (Address? f.type)) [getter] [getter (name getter "-set!")])))
++                      s.fields)))
++
++(def (struct-form (s : Struct))
++  ['def-C-struct/pointer s.name
++    (map (lambda ((f : Field))
++           [f.name (member-spec f.type) path: f.path
++                   (if (and f.read-only? (not (Address? f.type))) [read-only: #t] []) ...])
++         s.fields)
++    c-type: s.type tags: s.tags])
++
++(def (member-spec type)
+   (cond
+-   ((VoidResult? type) (string-append code "; ___return;"))
+-   ((NumberType? type) (string-append "___return(" code ");"))
+-   ((StringType? type) (string-append "___return(gerbil_c_text(" code "));"))
+-   (else (string-append "___return((void*)" code ");"))))
++   ((Address? type) (cons 'address (Address-tags type)))
++   ((PointerTo? type) (cons 'pointer (PointerTo-tags type)))
++   (else (argument-spec type))))
++
++(def (string-append* strs) (string-join strs ""))
+ 
+ (def (argument-spec type)
+   (cond
+@@ -96,7 +198,7 @@
+    ((VoidResult? type) 'void)
+    (else (cons 'pointer (PointerTo-tags type)))))
+ 
+-;; The names of c-lambda. A char is for the macros in pointer.ss, and an enum can be as large as its constants
++;; The names of c-lambda. An enum can be as large as its constants
+ (def (number-spec (type : NumberType))
+   (case type.name
+     ((enum) 'long-long)
+diff --git a/src/lang/c/header.ss b/src/lang/c/header.ss
+index 27bad3624..edcd99a62 100644
+--- a/src/lang/c/header.ss
++++ b/src/lang/c/header.ss
+@@ -9,20 +9,27 @@
+         (only-in :std/misc/process run-process)
+         (only-in :std/text/parser/base location-port)
+         ./parser)
+-(export preprocess preprocess-with text-files read-bindings only-bindings missing-names cc-command library-stamps shell-quote
+-        (struct-out Bindings Function Variable Constant Unbound
+-                    NumberType StringType PointerTo VoidResult Unsupported))
++(export preprocess preprocess-with text-files read-bindings only-bindings missing-names probe cc-command library-stamps
++        shell-quote
++        (struct-out Bindings Function Variable Constant Unbound Struct Field
++                    NumberType StringType PointerTo VoidResult Address Unsupported))
+ 
+ ;;; the data
+ 
+ ;; The files are those that the preprocessor read. The others are lists, in the order of the header.
+-(defstruct Bindings (files functions variables constants aliases unbound) final: #t)
++(defstruct Bindings (files functions variables constants aliases structs unbound) final: #t)
+ 
+ ;; `symbol` is its name for the linker, `parameters` a list of types and `result` a type
+ (defstruct Function (name symbol parameters result) final: #t)
+-(defstruct Variable (name symbol type) final: #t)
++;; `array?` is whether its address is the value, and not what is there
++(defstruct Variable (name symbol type array?) final: #t)
+ ;; `kind` is integer, float, string, or a PointerTo. The value is what the C compiler says that `name` is
+ (defstruct Constant (name kind) final: #t)
++;; A struct or union whose members the header has. `type` is what C calls it, and `tags` are those of a pointer to it
++(defstruct Struct (name type tags fields) final: #t)
++;; `path` is the name in C, as "inner.x". `type` is one of the types below, or an Address if it's a struct or an array
++;; `bits?` is whether it's a bit-field
++(defstruct Field (name path type read-only? bits?) final: #t)
+ ;; something in the header that can't be used, and why
+ (defstruct Unbound (name reason) final: #t)
+ ;; `aliases` has pairs of names, for #define new old
+@@ -36,6 +43,8 @@
+ ;; names of the type of the pointer: as it's written, those of its typedefs, and the one without any typedef.
+ (defstruct PointerTo (to tags) final: #t)
+ (defstruct VoidResult () final: #t)
++;; what is within a struct
++(defstruct Address (tags) final: #t)
+ (defstruct Unsupported (reason) final: #t)
+ 
+ ;;; the preprocessor
+@@ -475,7 +484,7 @@
+   (let (t (value-type type))
+     (cond
+      ((Unsupported? t) (Unbound name (string-append "a variable: " (Unsupported-reason t))))
+-     (else (Variable name (or asm name) t)))))
++     (else (Variable name (or asm name) t (ArrayType? (resolved type)))))))
+ 
+ ;; calls `f` with each Enumerator in the types of a node
+ (def (for-each-enumerator f node)
+@@ -493,6 +502,116 @@
+    ((TypeDeclaration? node) (walk (TypeDeclaration-type node)))
+    ((FunctionDefinition? node) (walk (FunctionDefinition-type node)))))
+ 
++;;; structs
++
++;; calls `f` with each RecordType in a type that has its members there
++(def (for-each-record f type)
++  (let walk ((type type))
++    (cond
++     ((RecordType? type)
++      (when (RecordType-members type)
++        (f type)
++        (for-each (lambda (m) (walk (Member-type m))) (RecordType-members type))))
++     ((PointerType? type) (walk (PointerType-to type)))
++     ((ArrayType? type) (walk (ArrayType-of type)))
++     ((FunctionType? type) (walk (FunctionType-result type))))))
++
++(def (record-key type)
++  (and (RecordType-tag type) (string->symbol (type-name type))))
++
++;; The Structs of the declarations for which `own?` is true, by the first typedef for one, or its tag. The compiler hasn't
++;; seen them yet, see accepted-structs.
++(def (header-structs declarations own?)
++  (let ((defined (make-hash-table-eq)) (named (make-hash-table-eq)) (seen (make-hash-table-eq)) (structs []))
++    (def (node-type d)
++      (cond
++       ((Declaration? d) (Declaration-type d))
++       ((TypeDeclaration? d) (TypeDeclaration-type d))
++       (else #f)))
++    (def (typedef? d) (and (Declaration? d) (memq 'typedef (Declaration-storage d))))
++    (def (add! name type record)
++      (let* ((pointer (PointerType [] type))
++             (tags (let ((values base names) (resolve pointer)) (pointer-tags* base names))))
++        (unless (or (hash-get seen record) (null? tags))
++          (hash-put! seen record #t)
++          (set! structs [(Struct name (type-name type) tags (record-fields record defined)) . structs]))))
++    (for-each
++      (lambda (d)
++        (alet (type (node-type d))
++          (for-each-record (lambda (r) (alet (key (record-key r)) (hash-put! defined key r))) type)
++          ;; typedef struct a b;
++          (when (and (typedef? d) (RecordType? type) (record-key type) (own? d) (not (reserved? (Declaration-name d))))
++            (unless (hash-get named (record-key type))
++              (hash-put! named (record-key type) (Declaration-name d))))))
++      declarations)
++    (for-each
++      (lambda (d)
++        (alet (type (and (own? d) (node-type d)))
++          (for-each-record
++           (lambda (r)
++             (alet (key (record-key r))
++               (let (name (hash-get named key))
++                 (cond
++                  (name (add! name (NamedType [] name) r))
++                  ((not (reserved? (RecordType-tag r))) (add! (RecordType-tag r) r r))))))
++           type)
++          ;; typedef struct { ... } b;
++          (when (and (typedef? d) (RecordType? type) (RecordType-members type) (not (RecordType-tag type))
++                     (not (reserved? (Declaration-name d))))
++            (add! (Declaration-name d) (NamedType [] (Declaration-name d)) type))))
++      declarations)
++    (reverse structs)))
++
++;; The Fields of a record. The members of one without a tag are those of the outer one, as C has no other name for it.
++(def (record-fields record defined)
++  (let recur ((record record) (path ""))
++    (append-map
++     (lambda (m)
++       (let* ((name (Member-name m)) (type (Member-type m)) (base (resolved type)))
++         (cond
++          ((not name) (if (and (RecordType? base) (RecordType-members base)) (recur base path) []))
++          ((reserved? name) [])
++          ((and (RecordType? type) (not (RecordType-tag type)) (RecordType-members type))
++           (recur type (string-append path (symbol->string name) ".")))
++          (else
++           (let* ((path (string-append path (symbol->string name)))
++                  (type (if (or (RecordType? base) (ArrayType? base)) (address-type type base) (value-type type))))
++             (if (Unsupported? type) [] [(Field (string->symbol path) path type #f (and (Member-bits m) #t))]))))))
++     (RecordType-members record))))
++
++;; an array is a pointer to its first element, as in C
++(def (address-type type base)
++  (let* ((type (if (ArrayType? base) base (PointerType [] type)))
++         ((values base names) (resolve type))
++         (tags (pointer-tags* base names)))
++    (Address (if (null? tags) '(anonymous*) tags))))
++
++;; Only what the C compiler takes: a struct can have a member whose name is a macro too, or const ones, which can't be set
++(def (accepted-structs structs accept)
++  (let* ((structs (accept structs (lambda ((s : Struct) name) (string-append "typedef char " name "[sizeof(" s.type ")];"))))
++         (fields (append-map (lambda (s) (map (cut cons s <>) (Struct-fields s))) structs))
++         (good (accept fields (cut field-check <> <> #f)))
++         (writable (accept (filter (lambda (p) (not (Address? (Field-type (cdr p))))) good) (cut field-check <> <> #t)))
++         (table (lambda (pairs) (let (t (make-hash-table-eq)) (for-each (lambda (p) (hash-put! t (cdr p) #t)) pairs) t)))
++         (good (table good)) (writable (table writable)))
++    (map (lambda ((s : Struct))
++           (Struct s.name s.type s.tags
++                   (map (lambda ((f : Field)) (Field f.name f.path f.type (not (hash-get writable f)) f.bits?))
++                        (filter (cut hash-get good <>) s.fields))))
++         structs)))
++
++(def (field-check pair name set?)
++  (using ((s (car pair) :- Struct) (f (cdr pair) :- Field))
++    (let (place (string-append "p->" f.path))
++      (string-append
++       (if (or set? (NumberType? f.type)) "void " "const void *") name "(" s.type " *p) { "
++       (cond
++        (set? (string-append place " = " place))
++        ((NumberType? f.type) (string-append "double d = " place "; (void)d"))
++        ((Address? f.type) (string-append "return (const void*)&" place))
++        (else (string-append "return (const void*)" place)))
++       "; }"))))
++
+ ;;; constants
+ 
+ ;; The kind of a constant expression: integer, float, string or a PointerTo. #f if it isn't one. `lookup` is for a name.
+@@ -709,18 +828,20 @@
+                   (good (append (accept bound name-check) (map Constant-name (accept constants constant-check))))
+                   (good? (let (table (list->hash-table-eq (map (cut cons <> #t) good))) (cut hash-key? table <>)))
+                   (bindings (map (cut hash-ref known <>) (filter good? bound)))
++                  (structs (accepted-structs (header-structs declarations own-node?) accept))
+                   (rejected (filter (lambda (name) (not (good? name))) (append bound (map Constant-name constants))))
+                   (unbound (append (filter Unbound? (map (cut hash-ref known <>) names))
+                                    (reverse unbound)
+                                    (filter Unbound? others)
+                                    (map (cut Unbound <> "the C compiler doesn't take it as a value") rejected))))
+-             (when (and (null? names) (null? constants) (null? aliases) (null? unbound))
++             (when (and (null? names) (null? constants) (null? aliases) (null? unbound) (null? structs))
+                (error "C: the header has no names of its own. With include: you can have those of a header that it includes"))
+              (Bindings files
+                        (filter Function? bindings)
+                        (filter Variable? bindings)
+                        (filter (lambda (c) (good? (Constant-name c))) constants)
+                        (reverse aliases)
++                       structs
+                        unbound))))))))
+ 
+ ;; what to say about a macro. Most often it isn't a value at all, but it can also need another header, as in C
+@@ -766,10 +887,11 @@
+                            (only Variable-name bindings.variables)
+                            (only Constant-name bindings.constants)
+                            (only car bindings.aliases)
++                           (only Struct-name bindings.structs)
+                            (only Unbound-name bindings.unbound)))
+          (found (using (result :- Bindings)
+                   (append (map Function-name result.functions) (map Variable-name result.variables)
+-                          (map Constant-name result.constants) (map car result.aliases)
++                          (map Constant-name result.constants) (map car result.aliases) (map Struct-name result.structs)
+                           (map Unbound-name result.unbound)))))
+     (for-each (lambda (name)
+                 (unless (memq name found)
+@@ -873,6 +995,160 @@
+     (run-process [program] check-status: (lambda (exit-status _) (set! status exit-status)) stderr-redirection: #t)
+     (eqv? status 0)))
+ 
++;;; a program that says what is only known when it runs
++;;;
++;;; Without a C compiler for the calls, as in JavaScript, the values of the constants and the library of each function have
++;;; to be in the module. A small program has both: it's run here, so it's for this kind of machine.
++
++;; The values are two tables: from the name of a constant to its value, where a pointer is an address, and from a symbol for
++;; the linker to the file of its library. For a struct X, the first one also has X::size, and for each member
++;; X-member with (offset size signed? start width), where start is #f if it isn't a bit-field, and width 0 if it can't be used. The functions and variables of `missing` are left out.
++(def (probe (bindings : Bindings) headers flags link missing)
++  (let* ((missing? (let (table (list->hash-table-eq (map (cut cons <> #t) missing))) (cut hash-key? table <>)))
++         (symbols (append (filter-map (lambda (f) (and (not (missing? (Function-name f))) (Function-symbol f))) bindings.functions)
++                          (filter-map (lambda (v) (and (not (missing? (Variable-name v))) (Variable-symbol v))) bindings.variables)))
++         (symbols (unique (filter (lambda (s) (not (eq? s 'inline))) symbols)))
++         (source
++          (string-append
++           (include-lines headers) probe-start
++           (apply string-append (map (lambda (s) (string-append "gerbil_library(\"" (symbol->string s) "\");\n")) symbols))
++           (apply string-append (map constant-line bindings.constants))
++           (apply string-append (map struct-lines bindings.structs))
++           "printf(\"i char %d\\n\", (int)(char)-1);\nreturn 0; }\n"))
++         (values-table (make-hash-table-eq))
++         (libraries (make-hash-table-eq)))
++    (call-with-temporary-directory
++     (lambda (dir)
++       (let* ((program (path-expand "probe" dir))
++              ;; a library is only looked at when something from it is used, and here that's by name
++              (link (if (darwin?) link ["-Wl,--no-as-needed" link ...]))
++              ((values text status)
++               (run-cc ["-x" "c" flags ... "-" "-o" program "-x" "none" link ...] source)))
++         (unless (eqv? status 0)
++           (error (string-append "C: the values of the constants can't be compiled: " (error-lines text)) headers))
++         (for-each
++           (lambda (line)
++             (unless (string-empty? line)
++               (let* ((kind (string-ref line 0)) (space (string-index line #\space 2))
++                      (name (string->symbol (substring line 2 space)))
++                      (value (substring line (fx1+ space) (string-length line))))
++                 (if (eqv? kind #\l)
++                   (hash-put! libraries name (library-name value))
++                   (hash-put! values-table name
++                              (case kind
++                                ((#\f) (float-value value))
++                                ((#\s) (c-text (hex->bytes value)))
++                                ((#\m) (map string->number (string-split value #\space)))
++                                (else (string->number value))))))))
++           (string-split (run-process [program]) #\newline)))))
++    (values values-table libraries)))
++
++;; dladdr is declared like this as a header can hide it without _GNU_SOURCE, and that changes what other headers have
++(def probe-start #<<END-C
++
++#include <stdio.h>
++#include <string.h>
++#include <dlfcn.h>
++#define GERBIL_STRING_(x) #x
++#define GERBIL_STRING(x) GERBIL_STRING_(x)
++struct gerbil_dl { const char *file; void *base; const char *name; void *address; };
++extern int gerbil_dladdr(const void *, struct gerbil_dl *) __asm__(GERBIL_STRING(__USER_LABEL_PREFIX__) "dladdr");
++static void gerbil_library(const char *name) {
++  struct gerbil_dl info;
++  void *p = dlsym(dlopen(0, RTLD_LAZY), name);
++  if (p && gerbil_dladdr(p, &info) && info.file) printf("l %s %s\n", name, info.file);
++}
++static void gerbil_text(const char *name, const char *s) {
++  printf("s %s ", name);
++  for (; *s; s++) printf("%02x", (unsigned char)*s);
++  printf("\n");
++}
++/* where the bits are that aren't 0, for a machine that is little-endian */
++static void gerbil_bits(const char *name, const void *p, size_t size, int is_signed) {
++  const unsigned char *b = p;
++  size_t i, start = 0, width = 0;
++  const int one = 1;
++  for (i = 0; i < 8 * size; i++)
++    if (b[i / 8] >> (i % 8) & 1) { if (!width) start = i; width++; }
++  for (i = start; i < start + width; i++)
++    if (!(b[i / 8] >> (i % 8) & 1)) width = 0;
++  if (!*(const char *)&one) width = 0;
++  printf("m %s 0 0 %d %d %d\n", name, is_signed, (int)start, (int)width);
++}
++#undef main
++int main(void) {
++
++END-C
++)
++
++(def (constant-line (c : Constant))
++  (let (name (symbol->string c.name))
++    (case c.kind
++      ((integer)
++       (string-append "if ((" name ") < 0) printf(\"i " name " %lld\\n\", (long long)(" name "));\n"
++                      "else printf(\"i " name " %llu\\n\", (unsigned long long)(" name "));\n"))
++      ((float) (string-append "printf(\"f " name " %.17g\\n\", (double)(" name "));\n"))
++      ((string) (string-append "gerbil_text(\"" name "\", (const char*)(" name "));\n"))
++      (else (string-append "printf(\"i " name " %llu\\n\", (unsigned long long)(size_t)(" name "));\n")))))
++
++;; A bit-field has no address, so it's set to -1 to see which bits change. One that is const can't be, and is left out
++(def (struct-lines (s : Struct))
++  (def (key (f : Field)) (string-append (symbol->string s.name) "-" (symbol->string f.name)))
++  (string-append
++   "{ static " s.type " s; (void)s;\nprintf(\"i " (symbol->string s.name) "::size %d\\n\", (int)sizeof(s));\n"
++   (apply string-append
++     (map (lambda ((f : Field))
++            (let (place (string-append "s." f.path))
++              (cond
++               ((not f.bits?)
++                (string-append "printf(\"m " (key f) " %d "
++                               (if (NumberType? f.type)
++                                 (string-append "%d %d\\n\", (int)((char*)&" place " - (char*)&s), (int)sizeof(" place "), (__typeof__(" place "))-1 < 0);\n")
++                                 (string-append "0 0\\n\", (int)((char*)&" place " - (char*)&s));\n"))))
++               (f.read-only? "")
++               (else
++                (string-append "memset(&s, 0, sizeof(s)); " place " = -1;\n"
++                               "gerbil_bits(\"" (key f) "\", &s, sizeof(s), " place " < 0);\n")))))
++          s.fields))
++   "}\n"))
++
++(def (float-value str)
++  (cond
++   ((member str '("inf" "+inf")) +inf.0)
++   ((equal? str "-inf") -inf.0)
++   ((string-contains str "nan") +nan.0)
++   (else (exact->inexact (string->number str)))))
++
++;; What isn't UTF-8 is U+FFFD, as for a string that C returns
++(def (c-text bytes)
++  (def (part from to) (with-catch false (lambda () (utf8->string (subu8vector bytes from to)))))
++  (let ((len (u8vector-length bytes)))
++    (or (part 0 len)
++        (let loop ((i 0) (r []))
++          (if (fx= i len)
++            (string-join (reverse r) "")
++            (let* ((c (u8vector-ref bytes i))
++                   (end (fx+ i (cond ((< c 192) 1) ((< c 224) 2) ((< c 240) 3) (else 4))))
++                   (str (and (fx<= end len) (part i end))))
++              (if str (loop end [str . r]) (loop (fx1+ i) ["\xfffd;" . r]))))))))
++
++(def (hex->bytes str)
++  (list->u8vector
++   (let loop ((i 0))
++     (if (fx< (fx1+ i) (string-length str))
++       (cons (string->number (substring str i (fx+ i 2)) 16) (loop (fx+ i 2)))
++       []))))
++
++(def (darwin?)
++  (and (string-contains (object->string (system-type)) "darwin") #t))
++
++;; In the directories of the system, the dynamic linker finds a library by its name, also when they are elsewhere
++(def (library-name file)
++  (if (and (not (darwin?))
++           (ormap (cut string-prefix? <> file) '("/lib/" "/lib64/" "/usr/lib/" "/usr/lib64/")))
++    (path-strip-directory file)
++    file))
++
+ (def (undefined-symbols text)
+   (let (table (make-hash-table))
+     (def (add! str) (hash-put! table str #t))
+diff --git a/src/lang/c/import-js-test.ss b/src/lang/c/import-js-test.ss
+new file mode 100644
+index 000000000..92e14bd6d
+--- /dev/null
++++ b/src/lang/c/import-js-test.ss
+@@ -0,0 +1,174 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; (import (c "header.h")) in Node: a program gives the same as here, in C
++;;;
++;;; It needs a Gerbil with target js, and node with the package koffi, which NODE_PATH can say where to find. Without them
++;;; there's nothing to test.
++(import :c/import
++        :std/test
++        (only-in :std/misc/process run-process))
++(export import-js-test test-setup! test-cleanup!)
++
++(def directory #f)
++(def user-path #f)
++
++(def (file name) (path-expand name directory))
++
++(def (write-file name text)
++  (call-with-output-file (file name) (cut write-string text <>)))
++
++(def (test-setup!)
++  (set! directory (create-temporary-directory (path-expand "gerbil-c-js-test-" (getenv "TMPDIR" "/tmp"))))
++  (set! user-path (getenv "GERBIL_PATH" #f))
++  (setenv "GERBIL_PATH" directory)
++  (write-file "mine.h" #<<END
++#include <stdint.h>
++#include <stdbool.h>
++typedef struct thing thing;
++enum color { RED, GREEN = 5, BLUE = -2 };
++#define BIG 0xffffffffffffffffULL
++#define BIT(n) (1u << (n))
++#define FLAG BIT(3)
++#define NAME "own" "er"
++#define MAGIC "\x89PNG"
++#define NOTHING ((thing *)0)
++extern int counter;
++extern const char *label;
++extern const char fixed[];
++thing *thing_new(int n);
++int thing_n(const thing *t);
++void thing_free(thing *t);
++char a_char(char c);
++unsigned char a_byte(unsigned char c);
++int16_t a_short(int16_t x);
++int64_t a_long(int64_t x);
++uint64_t a_word(uint64_t x);
++float half(float x);
++double twice(double x);
++bool negate(bool b);
++void fill(int *a, int n);
++void out(const char **s);
++const char *text(bool b);
++const char *latin(void);
++enum small { LOW = -1, HIGH } __attribute__((packed));
++typedef struct shape {
++  const char *name;
++  struct { double x, y; } at;
++  struct shape *next;
++  union { int64_t whole; unsigned char bytes[8]; } mixed;
++  unsigned flag : 3;
++  int below : 4;
++  uint64_t wide : 40;
++  bool on : 1;
++  bool plain;
++  char letter;
++  enum small tiny;
++  enum color fill;
++  float ratio;
++  const int fixed;
++  struct shape *corners[2];
++  thing *owner;
++} shape;
++double sum(const shape *s);
++void mark(shape *s);
++/* its name was once that of a function in the program that finds the values of the constants */
++int library(int a, int b, int c, int d, int e, int f, int g, int h, double x, const char *s);
++END
++  )
++  (write-file "mine.c" #<<END
++#include "mine.h"
++#include <stdlib.h>
++#include <string.h>
++struct thing { int n; };
++double sum(const shape *s) { double t = 0; for (; s; s = s->next) t += s->at.x + s->flag; return t; }
++void mark(shape *s) {
++  s->flag = 6; s->below = -5; s->wide = 0xabcdef1234; s->on = 1; s->plain = 1; s->letter = -3; s->tiny = LOW;
++  s->fill = BLUE; s->ratio = 0.1f; s->mixed.whole = INT64_MIN; *(int *)&s->fixed = 12; s->corners[1] = s;
++}
++int counter = 3;
++const char *label = "läbel";
++const char fixed[] = "fixed";
++thing *thing_new(int n) { thing *t = malloc(sizeof *t); t->n = n; counter++; return t; }
++int thing_n(const thing *t) { return t ? t->n : -1; }
++void thing_free(thing *t) { free(t); }
++char a_char(char c) { return c; }
++unsigned char a_byte(unsigned char c) { return c; }
++int16_t a_short(int16_t x) { return x; }
++int64_t a_long(int64_t x) { return x; }
++uint64_t a_word(uint64_t x) { return x; }
++float half(float x) { return x / 2; }
++double twice(double x) { return x * 2; }
++bool negate(bool b) { return !b; }
++void fill(int *a, int n) { for (int i = 0; i < n; i++) a[i] = -i; }
++void out(const char **s) { *s = "out"; }
++const char *text(bool b) { return b ? "y\xc3\xa9s" : 0; }
++const char *latin(void) { return "caf\xe9"; }
++int library(int a, int b, int c, int d, int e, int f, int g, int h, double x, const char *s) {
++  return a + b + c + d + e + f + g + h + (int)x + (int)strlen(s);
++}
++END
++  )
++  (write-file "program.ss" (string-append "
++(import :c/import :std/ffi/pointer)
++(import (c \"mine.h\" link: \"-L" directory " -lmine -Wl,-rpath," directory "\"))
++(export main)
++(defrule (show e ...)
++  (begin (begin (write (with-catch (lambda (_) 'error) (lambda () e))) (newline)) ...))
++(def (main . _)
++  (show RED GREEN BLUE BIG FLAG NAME NOTHING counter label
++        (let* ((t (thing_new 9)) (n (thing_n t))) (thing_free t) n)
++        counter (thing_n #f) (thing_n \"x\")
++        (a_char -1) (a_char 65) (a_byte 255) (a_byte 256) (a_short -32768) (a_short 32768)
++        (a_long (- (expt 2 63))) (a_long (1+ (expt 2 53))) (a_long (expt 2 63)) (a_word (1- (expt 2 64))) (a_word -1)
++        (half 3) (twice 1/3) (twice 1e300) (twice 'a) (negate #f) (negate 5) (text #t) (text #f) (string->utf8 (latin)) (string->utf8 MAGIC) (a_char 300)
++        (library 1 2 3 4 5 6 7 8 9.5 \"ten\")
++        (let (b (make-u8vector 8 0)) (fill b 2) b)
++        (let (p (allocate 8 'int*)) (fill p 2) (pointer->bytes p 8))
++        (let (p (allocate 4 'int*)) (free-pointer p) (fill p 1))
++        (let (c (make-cell 'char*)) (out c) [(pointer-tags (cell-ref c)) (pointer->string (cell-ref c))])
++        (thing_n (pointer-cast (allocate 4) 'other*))
++        (pointer->string (string->pointer \"é\"))
++        (let (c (make-cell 'double 1.25)) (cell-ref c)))
++  (let ((s (make-shape)) (t (make-shape)))
++    (shape-name-set! s \"zoë\")
++    (shape-at.x-set! s 1/2)
++    (shape-at.x-set! t 2)
++    (shape-next-set! s t)
++    (mark s)
++    (show shape::size (shape-name s) (shape-at.x s) (eq? (shape-next s) t) (shape-next t) (sum s)
++          (shape-flag s) (shape-below s) (shape-wide s) (shape-on s) (shape-plain s) (shape-letter s) (shape-tiny s) (shape-fill s)
++          (shape-ratio s) (shape-mixed.whole s) (pointer->bytes (shape-mixed.bytes s) 8) (shape-fixed s) (shape-owner s)
++          (begin (shape-flag-set! s 9) (shape-below-set! s 7) (shape-wide-set! s (1- (expt 2 40))) (shape-on-set! s #f)
++                 [(shape-flag s) (shape-below s) (shape-wide s) (shape-on s)])
++          (begin (shape-letter-set! s 65) (shape-tiny-set! s 0) (shape-fill-set! s GREEN) (shape-plain-set! s #f) (shape-ratio-set! s 1/4)
++                 [(shape-letter s) (shape-tiny s) (shape-fill s) (shape-plain s) (shape-ratio s)])
++          (shape-mixed.whole-set! s (expt 2 63))
++          (shape-name-set! t 5) (shape-owner-set! t s) (shape-flag #f)
++          (let (at (pointer+ s shape::size)) (free-pointer s) (shape-flag at)))))
++")))
++
++(def (test-cleanup!)
++  (if user-path (setenv "GERBIL_PATH" user-path) (setenv "GERBIL_PATH"))
++  (delete-file-or-directory directory #t))
++
++(def (runs? command)
++  (with-catch false (lambda () (run-process command stderr-redirection: #t) #t)))
++
++(def (gxc . arguments)
++  (run-process ["env" (string-append "GERBIL_LOADPATH=" (string-join (load-path) ":"))
++                (getenv "GERBIL_GXC" (path-expand "~~bin/gxc")) arguments ...]
++               stderr-redirection: #t))
++
++(def import-js-test
++  (test-suite "C headers in Node"
++    (if (and (file-exists? (path-expand "lib/js/std/ffi/pointer.ssi" (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
++             (runs? ["node" "-e" "require('koffi')"]))
++      (test-case "the same as in C"
++        (run-process ["cc" "-shared" "-fPIC" "-o" (file "libmine.so") (file "mine.c")])
++        (gxc "-exe" "-o" (file "program") (file "program.ss"))
++        (gxc "-target" "js" "-exe" "-o" (file "program.cjs") (file "program.ss"))
++        (let (native (run-process [(file "program")]))
++          (check (length (string-split native #\newline)) => 69)
++          (check (run-process ["node" (file "program.cjs")]) => native)))
++      (test-case "skipped: it needs a build with target js, and koffi for node"
++        (check #t => #t)))))
+diff --git a/src/lang/c/import-test.ss b/src/lang/c/import-test.ss
+index 2245f11cb..25af055d9 100644
+--- a/src/lang/c/import-test.ss
++++ b/src/lang/c/import-test.ss
+@@ -1,8 +1,8 @@
+ ;;; -*- Gerbil -*-
+ ;;; © Gerbil contributors
+-;;; tests for :c/import and :c/pointer. It needs a C compiler and zlib.
++;;; tests for :c/import. It needs a C compiler and zlib.
+ (import :c/import
+-        :c/pointer
++        :std/ffi/pointer
+         :std/error
+         :std/test
+         (only-in :gerbil/expander current-compilation-target)
+@@ -73,7 +73,7 @@ END
+ 
+ ;; the value of `code` with a header of ours imported
+ (def (with-header name code . options)
+-  (eval ['begin '(import :c/import :c/pointer)
++  (eval ['begin '(import :c/import :std/ffi/pointer)
+                 ['import ['c (path-expand name directory) options ...]]])
+   (eval code))
+ 
+@@ -229,6 +229,59 @@ END
+       (let (p (allocate 8))
+         (free-pointer p)
+         (check (message (cut pointer-cast p 'int*)) => "this pointer was freed")))
++    (test-case "members of structs and unions"
++      (write-file "shapes.h" #<<END
++#include <time.h>
++struct shape;
++typedef struct point { double x, y; } point_t;
++typedef struct { unsigned char r, g, b; } color;
++typedef struct shape shape_type;
++struct shape {
++  const char *name;
++  struct { int width; struct { int deep; }; } size;
++  union { long number; void *data; };
++  color fill;
++  point_t corners[4];
++  struct shape *next;
++  int (*area)(const struct shape *);
++  unsigned visible : 1;
++  enum { ROUND, SQUARE } kind;
++  const int id;
++  long double unsupported;
++  int __private;
++};
++struct timespec;
++union either { int i; float f; };
++struct point;
++struct only_named;
++static inline double width(const struct shape *s) { return s->corners[1].x - s->corners[0].x; }
++static inline int same_name(void) { return 1; }
++struct same_name { int member; };
++static inline struct only_named *none(void) { return 0; }
++END
++      )
++      (check (with-header "shapes.h"
++                          '(let ((s (make-shape_type)) (p (make-point_t)))
++                             (point_t-x-set! p 2)
++                             (point_t-x-set! (pointer+ (shape_type-corners s) point_t::size) 5)
++                             (shape_type-name-set! s "box")
++                             (shape_type-size.width-set! s 3)
++                             (shape_type-size.deep-set! s 4)
++                             (shape_type-number-set! s -9)
++                             (shape_type-next-set! s s)
++                             (shape_type-visible-set! s 1)
++                             (shape_type-kind-set! s SQUARE)
++                             (color-g-set! (shape_type-fill s) 200)
++                             [(point_t-x p) (width s) (shape_type-name (shape_type-next s)) (shape_type-size.width s)
++                              (shape_type-size.deep s) (shape_type-number s) (shape_type-visible s) (shape_type-kind s)
++                              (color-g (shape_type-fill s)) (shape_type-area s) (shape_type-id s)]))
++             => [2. 5. "box" 3 4 -9 1 1 200 #f 0])
++      (check (with-header "shapes.h" '(let (e (make-either)) (either-f-set! e 1) [(either-i e) (same_name) (same_name-member (make-same_name))]))
++             => [1065353216 1 0])
++      (for-each (lambda (code) (check (message (cut with-header "shapes.h" code)) ? (cut string-contains <> "Unbound variable")))
++                '(shape_type-id-set! shape_type-unsupported shape_type-__private make-only_named make-timespec))
++      (check (message (cut with-header "shapes.h" '(point_t-x (make-color)))) => "argument 1 has to be a pointer (point_t*) or #f")
++      (check (with-header "shapes.h" '(color-b (make-color)) only: '(color)) => 0))
+     (test-case "options"
+       (create-directory (path-expand "a dir" directory))
+       (write-file "a dir/deep.h" "#define DEEP 1\n")
+@@ -281,11 +334,7 @@ END
+       (check (message (cut eval '(import (c "there-is-no-such.h")))) ? (cut string-contains <> "can't be read"))
+       (check (message (cut eval '(import (c zlib)))) ? (cut string-contains <> "expected the name of a header"))
+       (check (message (cut eval '(import (c "zlib.h" linkk: "-lz")))) ? (cut string-contains <> "the options are"))
+-      (check (message (cut eval '(import (c "zlib.h" link: "-lthere-is-no-such")))) ? (cut string-contains <> "can't be linked"))
+-      (check (message (lambda ()
+-                        (parameterize ((current-compilation-target 'js))
+-                          (eval '(import (c "zlib.h" link: "-lz"))))))
+-             ? (cut string-contains <> "only be imported for the C target")))
++      (check (message (cut eval '(import (c "zlib.h" link: "-lthere-is-no-such")))) ? (cut string-contains <> "can't be linked")))
+     (test-case "an entry of the cache that isn't complete is made again"
+       (write-file "cached.h" "static inline int cached(void) { return 6; }\n")
+       (write-file "client.ss" (string-append
+diff --git a/src/lang/c/import.md b/src/lang/c/import.md
+index 3467aca1f..d0bf34eb9 100644
+--- a/src/lang/c/import.md
++++ b/src/lang/c/import.md
+@@ -11,9 +11,9 @@ Z_BEST_COMPRESSION                      ; 9
+ ```
+ 
+ `(c "header.h")` is an import like any other, in the REPL, in `gxi` and in compiled code. The first import of a header
+-makes a module with `:std/ffi`, which takes from a few seconds to a minute or two for OpenSSL. After that it's in a cache.
++makes a module with the forms of [`:std/ffi/pointer`](../../std/ffi/pointer.md), which takes from a few seconds to a minute or two for OpenSSL. After that it's in a cache.
+ 
+-`c` has to be imported in a form of its own before it's used. It only works for the C target.
++`c` has to be imported in a form of its own before it's used. It works for the C target, and [in Node](#javascript).
+ 
+ As it's a module, the other import forms go around it. Names from C often clash with those of Gerbil, so a prefix is a good idea:
+ 
+@@ -53,7 +53,7 @@ A header in `include:` that isn't included yet comes first. Some headers need th
+ `size_t`, but the header doesn't include the one that has it. The error for the constant says what is missing, and
+ `(c "linux/fs.h" include: "stddef.h")` works.
+ 
+-Names that are reserved in C, as `__x` and `_X`, are left out, and so are types and empty macros.
++Names that are reserved in C, as `__x` and `_X`, are left out, and so are empty macros and types, except for the [structs](#structs).
+ 
+ ## What becomes what
+ 
+@@ -62,6 +62,7 @@ Names that are reserved in C, as `__x` and `_X`, are left out, and so are types
+ | a function | a procedure |
+ | `enum` constants, and a `#define` that is a constant | a value, which the C compiler computed |
+ | a variable | a name that reads it each time |
++| a struct or union with its members | `make-X`, `X::size`, and `X-member` and `X-member-set!` for each member, see [below](#structs) |
+ | `#define new old` | another name for `old` |
+ 
+ | type | argument | result |
+@@ -81,13 +82,46 @@ structs by value, `long double`, vectors, integers with a `mode` attribute, macr
+ 
+ A string from C is read as UTF-8, and a byte that isn't becomes U+FFFD.
+ 
++## Structs
++
++A struct or a union whose members are in the header has procedures to make one, and to read and set its members:
++
++```scheme
++(import :c/import)
++(import (c "time.h"))
++
++(let (t (make-tm))
++  (tm-tm_year-set! t 126)
++  (tm-tm_mday-set! t 1)
++  (mktime t)                    ; fills in the rest
++  (tm-tm_wday t))               ; => 4, a Thursday
++```
++
++The name is that of the first `typedef` for it, as `z_stream`, or else the one after `struct`. The values are those of
++[the table](#what-becomes-what), and also:
++
++| member | |
++|---|---|
++| a struct, a union or an array | a pointer to it, within the outer one. It has no setter: set its own members, or use `pointer-copy!` |
++| one of a struct that has no name itself | its path, as `X-size.width`, or only its own name if the member has none either |
++| a pointer | the setter takes a pointer or `#f`, and the struct keeps that alive |
++| `const char *` | the setter also takes a string. It's copied, and the struct keeps the copy |
++| a bit-field | an integer, which is cut to its bits |
++| `const` | no setter |
++
++`make-X` is memory with zeros, which is freed when nothing has a pointer to it or into it any more. Some libraries need their own function
++to make or free one. Members with a type that isn't possible, and those with a reserved name, are left out, and so are structs that the
++header doesn't define itself. `include:` is for these too, and `only:` takes the name of a struct.
++
++An array of structs is one after the other: `(pointer+ p (* i X::size))` is the one at `i`.
++
+ ## Pointers and memory
+ 
+ ```scheme
+-(import :c/pointer)
++(import :std/ffi/pointer)
+ ```
+ 
+-A pointer is a foreign object with the names of its type as tags. A pointer of another type is an error, except that `void*` goes with
++A pointer is an object with the names of its type as tags. A pointer of another type is an error, except that `void*` goes with
+ everything, as in C. The tags are the same in all modules, and include the name without typedefs, so an `SSL_CTX*` from one header
+ can go to a function of another.
+ 
+@@ -103,7 +137,7 @@ For example, `strstr` returns a pointer into the first argument. Copy the matche
+ the original allocation.
+ 
+ ```scheme
+-(import :c/import :c/pointer)
++(import :c/import :std/ffi/pointer)
+ (import (only-in (c "string.h") strstr))
+ 
+ (let (text (string->pointer "a needle"))
+@@ -118,7 +152,9 @@ the original allocation.
+ | `(allocate size [tag])` | memory with zeros, which is freed when nothing has the pointer any more, or with `(free-pointer p)` |
+ | `(bytes->pointer bytes [tag])`, `(string->pointer str)` | a copy in such memory |
+ | `(pointer->bytes p size [offset])`, `(pointer->string p)` | a copy of what is there; the second one up to a 0, in UTF-8 |
+-| `(pointer-cast p tag)` | `p` as another type. Keep `p` as long as you use it |
++| `(pointer-copy! p bytes [offset])` | copy into memory that is there |
++| `(pointer-cast p tag)` | `p` as another type, which keeps `p` alive |
++| `(pointer+ p offset [tag])` | the address that many bytes after `p`, which keeps `p` alive too |
+ | `(pointer? obj)`, `(pointer-tags p)`, `(pointer-address p)` | |
+ 
+ ```scheme
+@@ -129,6 +165,25 @@ the original allocation.
+ (sqlite3_close (cell-ref db))
+ ```
+ 
++## JavaScript
++
++The same source can be compiled for JavaScript and run in Node, where the package [koffi](https://koffi.dev) calls C:
++
++```
++pnpm add koffi
++gxc -target js -exe -o program.cjs program.ss
++node program.cjs
++```
++
++The values, the errors for wrong arguments and [`:std/ffi/pointer`](../../std/ffi/pointer.md#javascript) are the same. The differences:
++
++- There's no C compiler between the program and the library, so **the module is for the kind of machine it was compiled on**. The values
++  of the constants, the file of each library, and the places of the members in the structs are in it. Compiling needs the C compiler and the libraries, and runs a small program.
++- An inline function isn't in a library, so using it is a syntax error with that reason.
++- The library is loaded, and koffi is looked for, at the first call. So a program that doesn't call C still runs without them. In a
++  browser the call is an error. koffi is looked for from the program's file, and then from the current directory.
++- `free-pointer` only drops the memory. JavaScript frees it later.
++
+ ## The cache
+ 
+ The modules are in `$GERBIL_PATH/lib/c-import/`, in a directory for the hash of the text of the header with everything it includes, the
+@@ -140,13 +195,15 @@ An entry is used when all its files are there, with their sizes: those to run it
+ to link an executable, which are in `$GERBIL_PATH/lib/static/`. Their list is in `<name>.files`. If one is missing, the next import of
+ the header makes the entry again. An executable of a module that was compiled earlier is only linked, which isn't an
+ import: if `gxc` can't find the static module then, import the header with the same options, or compile that module again.
++For JavaScript all of this is in `$GERBIL_PATH/lib/js/`, where `gxc -target js` puts its modules.
+ 
+ Reading a header takes the C preprocessor, and the parser of [`:c/parser`](parser.md). The compiler is the
+-one that Gambit was built with, as for all C in Gerbil. The generated code includes the header and calls its functions by name, so the compiler checks the calls.
++one that Gambit was built with, as for all C in Gerbil. The generated code includes the header and calls its functions by name, so the compiler checks the calls
++(for the C target).
+ 
+ ## Not there
+ 
+-- Procedures of Gerbil as callbacks, and reading the members of a struct.
++- Procedures of Gerbil as callbacks.
+ - A header with thousands of functions is bound as a whole, so it's slow the first time, also with `only-in`: a few minutes for
+   `glib.h`. With `only:` it's fast: `(c "glib.h" pkg-config: "glib-2.0" only: (g_strrstr g_free))`.
+ - Headers that conflict with those of the C library that Gambit includes, as `linux/signal.h` does.
+diff --git a/src/lang/c/import.ss b/src/lang/c/import.ss
+index 7ef00077d..59062bd9c 100644
+--- a/src/lang/c/import.ss
++++ b/src/lang/c/import.ss
+@@ -1,41 +1,36 @@
+ ;;; -*- Gerbil -*-
+ ;;; © Gerbil contributors
+ ;;; (import (c "zlib.h" link: "-lz")): the names of a C header
+-(import (for-syntax :gerbil/expander
+-                    :std/error
+-                    (only-in :std/misc/process run-process)
+-                    (only-in :std/crypto/digest sha256)
+-                    (only-in :std/encoding/hex hex-encode)
+-                    (only-in :std/os/device device-close)
+-                    (only-in :std/os/flock open-output-file/lock)
+-                    ./header
+-                    ./ffi))
++(import (for-syntax :gerbil/expander))
+ (export c)
+ 
+ (begin-syntax
+-  ;; has to change with the code in header.ss, ffi.ss and pointer.ss
+-  (def generator-version "8")
+-
+   (def (import-header stx)
+-    (unless (eq? (current-compilation-target) 'C)
+-      (raise-syntax-error #f "a C header can only be imported for the C target" stx (current-compilation-target)))
++    (unless (memq (current-compilation-target) '(C js))
++      (raise-syntax-error #f "a C header can't be imported for this target" stx (current-compilation-target)))
+     (syntax-case stx ()
+       ((_ arg ...)
+        (let ((values headers options) (parse-arguments stx (syntax->datum #'(arg ...))))
+          (let* ((packages (option-list stx options pkg-config:))
+-                (flags (with-directories stx (append (option-list stx options flags:) (pkg-config stx packages "--cflags"))))
+-                (link (with-directories stx (append (option-list stx options link:) (pkg-config stx packages "--libs"))))
++                (flags (append (option-list stx options flags:) (pkg-config stx packages "--cflags")))
++                (link (append (option-list stx options link:) (pkg-config stx packages "--libs")))
+                 (more (match (pgetq include: options [])
+                         (#t #t)
+                         ((? string? name) [(header-name stx name)])
+                         ((? (lambda (more) (and (list? more) (andmap string? more))) names) (map (cut header-name stx <>) names))
+                         (else (raise-syntax-error #f "Bad syntax; include: has names of headers, or #t" stx))))
+-                (headers (map (cut header-name stx <>) headers))
+                 (only (pgetq only: options)))
+            (unless (or (not only) (and (pair? only) (list? only) (andmap symbol? only)))
+              (raise-syntax-error #f "Bad syntax; only: has a list of names" stx only))
+            (datum->syntax (stx-car stx)
+-             (binding-module stx headers flags link more only)))))))
++             (binding-module stx
++               [(current-compilation-target)
++                (map (cut header-name stx <>) headers)
++                (with-directories stx flags)
++                (with-directories stx link)
++                more
++                only
++                (map (cut path-expand <>) (load-path))])))))))
+ 
+   ;; strings, and then options
+   (def (parse-arguments stx args)
+@@ -99,14 +94,6 @@
+                   word)
+                 . r])))))
+ 
+-  (def (pkg-config stx packages what)
+-    (if (null? packages)
+-      []
+-      (let (text (with-catch
+-                  (lambda (e) (raise-syntax-error #f "pkg-config doesn't know this" stx packages))
+-                  (lambda () (run-process ["pkg-config" what packages ...]))))
+-        (shell-words text))))
+-
+   ;; As in C, "foo.h" is a file next to this one if there is one, and a header of the system otherwise
+   (def (header-name stx name)
+     (let (local (core-resolve-path name (stx-source stx)))
+@@ -114,98 +101,20 @@
+         (string-append "\"" (path-normalize local) "\"")
+         (string-append "<" name ">"))))
+ 
+-  (def (binding-module stx headers flags link more only)
+-    (with-catch
+-     (lambda (e)
+-       (raise-syntax-error #f (if (Error? e) (Error-message e) (call-with-output-string "" (cut display-exception e <>))) stx))
+-     (lambda ()
+-       (let* ((name (module-name (car headers)))
+-              ((values text headers roots) (preprocess-with more headers flags))
+-              (hash (module-hash text headers flags link roots only))
+-              (root (path-expand "lib" (gerbil-path)))
+-              (package (string-append "c-import/" hash)))
+-         (unless (complete? root package name)
+-           (build-module root package name text headers flags link roots only))
+-         (unless (member root (load-path)) (add-load-path! root))
+-         (string->symbol (string-append ":" package "/" name))))))
+-
+-  ;; The generated C code includes this first, which can change what a header defines
+-  (def gambit-header
+-    (string-append "\"" (path-expand "~~include/gambit.h") "\""))
+-
+-  (def (module-hash text headers flags link roots only)
+-    (substring
+-     (hex-encode
+-      (sha256
+-       (string->utf8
+-        (object->string
+-         [generator-version (gerbil-version-string) (system-version) (object->string (system-type))
+-          (cc-command) (run-process [(cc-command) ... "--version"])
+-          headers flags link (library-stamps link) roots only text]))))
+-     0 24))
+-
+-  (def (module-name header)
+-    (let (base (path-strip-extension (path-strip-directory (substring header 1 (fx1- (string-length header))))))
+-      (list->string (map (lambda (c) (if (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\-))) c #\_))
+-                         (string->list base)))))
+-
+-  ;; An entry of the cache has a list of its files, with their sizes: what gxi needs, what gxc needs to compile a
+-  ;; user (.ssxi), and what it needs to link one (in static/). If one of them is missing, the entry is made again.
+-  (def (complete? root package name)
+-    (with-catch
+-     false
+-     (lambda ()
+-       (let (files (call-with-input-file (path-expand (files-list package name) root) read))
+-         (and (pair? files)
+-              (andmap (lambda (file) (eqv? (file-size (path-expand (car file) root)) (cdr file))) files))))))
+-
+-  (def (file-size file) (file-info-size (file-info file)))
+-
+-  (def (files-list package name) (string-append package "/" name ".files"))
+-
+-  (def (write-files-list lib package name)
+-    (def (files dir)
+-      (map (lambda (file)
+-             (let (file (string-append dir "/" file))
+-               (cons file (file-size (path-expand file lib)))))
+-           (directory-files (path-expand dir lib))))
+-    (let (files (append (files package) (files "static")))
+-      (call-with-output-file (path-expand (files-list package name) lib) (cut write files <>))))
+-
+-  ;; It's built in a directory of its own, and then renamed
+-  (def (build-module root package name text headers flags link roots only)
+-    (let* ((parent (path-expand "c-import" root))
+-           (work (begin (make-directories parent)
+-                        (create-temporary-directory (path-expand ".build-" parent))))
+-           (source (path-expand (string-append name ".ss") work))
+-           (lib (path-expand "lib" work)))
+-      (unwind-protect
+-        (begin
+-          (let* ((bindings (read-bindings text headers flags roots [gambit-header]))
+-                 (bindings (if only (only-bindings bindings only) bindings))
+-                 (missing (missing-names bindings headers flags [link ... "-lm"])))
+-            (call-with-output-file [path: source char-encoding: 'UTF-8]
+-              (cut write-binding-module <> package headers flags link bindings missing)))
+-          (run-gxc source lib flags link)
+-          (copy-file source (path-expand (string-append package "/" name ".ss") lib))
+-          (write-link-options (path-expand "static" lib) flags link)
+-          (write-files-list lib package name)
+-          (install root package name lib (path-expand "old" work)))
+-        (delete-file-or-directory work #t))))
+-
+-  ;; gxc -exe links with the options in the .ldd next to the static code of a module
+-  (def (write-link-options static flags link)
+-    (for-each
+-      (lambda (file)
+-        (when (equal? (path-extension file) ".scm")
+-          (call-with-output-file (path-expand (string-append (path-strip-extension file) ".ldd") static)
+-            (lambda (port)
+-              (write (map shell-quote link) port)
+-              (write (cc-options flags) port)))))
+-      (directory-files static)))
+-
+-  ;; the headers aren't ours to warn about
+-  (def (cc-options flags) (string-join (map shell-quote ["-w" flags ...]) " "))
++  ;; :c/build does the work. See there why it's another process
++  (def (binding-module stx request)
++    (let* ((root (path-expand (if (eq? (current-compilation-target) 'js) "lib/js" "lib") (gerbil-path)))
++           (parent (begin (make-directories root) (create-temporary-directory (path-expand ".c-import-" root))))
++           (output (path-expand "answer" parent)))
++      (with ([kind value]
++             (dynamic-wind
++               void
++               (lambda () (run-build request output))
++               (lambda () (delete-file-or-directory parent #t))))
++        (unless (eq? kind 'ok)
++          (raise-syntax-error #f value stx))
++        (unless (member root (load-path)) (add-load-path! root))
++        (string->symbol (string-append ":" value)))))
+ 
+   ;; create-directory* is an error when another process makes one of them at the same moment. It's there the next time
+   (def (make-directories dir)
+@@ -214,37 +123,31 @@
+        (lambda (e) (if (fx> tries 0) (loop (fx1- tries)) (raise e)))
+        (lambda () (create-directory* dir)))))
+ 
+-  ;; Another process can have made the entry in the meantime. A complete one stays as it is, as somebody may be using it.
+-  ;; An incomplete one is replaced as a whole: the loader compares the times of the files, so those of two builds don't mix.
+-  (def (install root package name lib old)
+-    (let (lock (open-output-file/lock (path-expand "c-import/.lock" root)))
+-      (unwind-protect
+-        (unless (complete? root package name)
+-          (let ((entry (path-expand package root))
+-                (static (path-expand "static" root)))
+-            (when (file-exists? entry) (rename-file entry old))
+-            (make-directories static)
+-            (for-each (lambda (file)
+-                        (rename-file (path-expand file (path-expand "static" lib)) (path-expand file static)))
+-                      (directory-files (path-expand "static" lib)))
+-            (rename-file (path-expand package lib) entry)))
+-        (device-close lock))))
++  (def (run-build request output)
++    (let ((values text status)
++          (run (path-expand "~~bin/gxi")
++               ["-e" "(import :c/build)" "-e" (object->string ['main (object->string request) output])]))
++      (if (and (eqv? status 0) (file-exists? output))
++        (call-with-input-file output read)
++        ['error (string-append "C: the header can't be imported: " text)])))
++
++  (def (pkg-config stx packages what)
++    (if (null? packages)
++      []
++      (let ((values text status) (run "pkg-config" [what packages ...]))
++        (unless (eqv? status 0)
++          (raise-syntax-error #f "pkg-config doesn't know this" stx packages))
++        (shell-words text))))
+ 
+-  (def (run-gxc source lib flags link)
+-    (let* ((status #f)
+-           (output
+-            (run-process
+-             ["env" (string-append "GERBIL_LOADPATH=" (string-join (map (cut path-expand <>) (load-path)) ":"))
+-              (getenv "GERBIL_GXC" (path-expand "~~bin/gxc")) "-d" lib
+-              "-cc-options" (cc-options flags)
+-              (if (null? link) [] ["-ld-options" (string-join (map shell-quote link) " ")]) ...
+-              source]
+-             check-status: (lambda (exit-status _) (set! status exit-status))
+-             stderr-redirection: #t)))
+-      (unless (eqv? status 0)
+-        (error (string-append "C: the bindings of the header don't compile: " output) source)))))
++  ;; what it writes, and its status
++  (def (run path arguments)
++    (let* ((process (open-process [path: path arguments: arguments
++                                   stdin-redirection: #f stdout-redirection: #t stderr-redirection: #t]))
++           (text (read-line process #f))
++           (status (process-status process)))
++      (close-port process)
++      (values (if (string? text) text "") status))))
+ 
+-;; It's compiled once into $GERBIL_PATH/lib/c-import/<hash>, where everything that it depends on is in the hash. So
+-;; the REPL, gxi and gxc all have the same module, and it's an ordinary import for the forms around it.
++;; the value is an ordinary import for the forms around it
+ (defsyntax-for-import (c stx)
+   (import-header stx))
+diff --git a/src/lang/c/pointer.ss b/src/lang/c/pointer.ss
+deleted file mode 100644
+index f5f63491f..000000000
+--- a/src/lang/c/pointer.ss
++++ /dev/null
+@@ -1,468 +0,0 @@
+-;;; -*- Gerbil -*-
+-;;; © Gerbil contributors
+-;;; what a module made from a C header needs: its macros, and memory of C for its callers
+-(require ,(compilation-target? C))
+-(import (for-syntax :gerbil/expander)
+-        :std/error
+-        (only-in :std/ffi C-declare))
+-(export allocate free-pointer pointer? pointer-tags pointer-address pointer-cast
+-        pointer->bytes pointer->string bytes->pointer string->pointer
+-        make-cell cell? cell-ref cell-set!
+-        ;; for the code from ffi.ss
+-        C-headers C-function C-variable C-integers C-floats C-strings C-pointers C-unbound
+-        convert-argument convert-char real->flonum unsigned-value
+-        (phi: +1 raise-unbound))
+-
+-;;; the C side
+-;;;
+-;;; A pointer goes to C as the Scheme object, which `convert-argument` has checked: #f, a foreign
+-;;; object, or a u8vector. Nothing is allocated between here and the call, so a u8vector can't move.
+-
+-(defrules C-pointer-support ()
+-  ((_)
+-   (C-declare
+-    #<<END-C
+-#ifndef GERBIL_C_POINTER
+-#define GERBIL_C_POINTER
+-#define GERBIL_POINTER(o) \
+-  ((o) == ___FAL ? ___CAST(void*, 0) : \
+-   (___HD_SUBTYPE(___SUBTYPED_HEADER(o)) == ___sFOREIGN \
+-    ? ___CAST(void*, ___FOREIGN_PTR_FIELD(o)) \
+-    : ___CAST(void*, ___BODY_AS(o, ___tSUBTYPED))))
+-
+-#include <stdlib.h>
+-#include <string.h>
+-/* Text of C can be in any encoding, and a string from bytes that aren't UTF-8 would end there. So what isn't is U+FFFD,
+-   in a copy that is there until the next one. */
+-static char *gerbil_c_text(const char *text) {
+-  static char *copy = 0;
+-  const unsigned char *s = (const unsigned char *)text;
+-  size_t i = 0, n = 0, bad = 0;
+-  int pass;
+-  if (!text) return 0;
+-  for (pass = 0; pass < 2; pass++) {
+-    for (i = 0, n = 0; s[i];) {
+-      unsigned char c = s[i];
+-      int size = c < 0x80 ? 1 : c >= 0xc2 && c < 0xe0 ? 2 : c >= 0xe0 && c < 0xf0 ? 3 : c >= 0xf0 && c < 0xf5 ? 4 : 0, k;
+-      for (k = 1; k < size; k++)
+-        if ((s[i + k] & 0xc0) != 0x80) size = 0;
+-      if ((c == 0xe0 && s[i + 1] < 0xa0) || (c == 0xed && s[i + 1] >= 0xa0) ||
+-          (c == 0xf0 && s[i + 1] < 0x90) || (c == 0xf4 && s[i + 1] >= 0x90)) size = 0;
+-      if (size) {
+-        if (pass) memcpy(copy + n, s + i, size);
+-        n += size;
+-        i += size;
+-      } else {
+-        if (pass) memcpy(copy + n, "\xef\xbf\xbd", 3);
+-        n += 3;
+-        i++;
+-        bad = 1;
+-      }
+-    }
+-    if (pass) copy[n] = 0;
+-    else {
+-      if (!bad) return (char *)text;
+-      free(copy);
+-      if (!(copy = malloc(n + 1))) return 0;
+-    }
+-  }
+-  return copy;
+-}
+-#endif
+-END-C
+-    )))
+-
+-(C-pointer-support)
+-(C-declare "#include <stdlib.h>" "#include <string.h>"
+-           "static ___SCMOBJ gerbil_c_free(void *p) { free(p); return ___FIX(___NO_ERR); }")
+-
+-(begin-foreign
+-  (namespace ("c/pointer#" %allocate %free %address %copy-out %copy-in %string %at %tag))
+-  (define %allocate
+-    (c-lambda (size_t) (pointer "void" (void*) "gerbil_c_free") "___return(calloc(1, ___arg1 ? ___arg1 : 1));"))
+-  (define %address
+-    (c-lambda (scheme-object) unsigned-int64 "___return((___U64)GERBIL_POINTER(___arg1));"))
+-  (define %copy-out
+-    (c-lambda (scheme-object scheme-object size_t size_t) void
+-      "memcpy(GERBIL_POINTER(___arg2), (char*)GERBIL_POINTER(___arg1) + ___arg3, ___arg4); ___return;"))
+-  (define %copy-in
+-    (c-lambda (scheme-object scheme-object size_t size_t) void
+-      "memcpy((char*)GERBIL_POINTER(___arg1) + ___arg3, GERBIL_POINTER(___arg2), ___arg4); ___return;"))
+-  (define %string
+-    (c-lambda (scheme-object) UTF-8-string "___return(gerbil_c_text((char*)GERBIL_POINTER(___arg1)));"))
+-  (define %at
+-    (c-lambda (unsigned-int64) (pointer "void" (void*)) "___return((void*)___arg1);"))
+-  (define %tag
+-    (c-lambda (scheme-object scheme-object) scheme-object
+-      "___FOREIGN_TAGS_FIELD(___arg1) = ___arg2; ___return(___arg1);")))
+-(extern namespace: "c/pointer" %allocate %address %copy-out %copy-in %string %at %tag)
+-
+-;;; pointers
+-
+-(def (pointer? obj) => :boolean (foreign? obj))
+-(def (pointer-tags p) (foreign-tags p))
+-(def (freed? p) (foreign-released? p))
+-(def (pointer-address p) (if p (%address (check-pointer 'pointer-address p)) 0))
+-
+-(def (star-type? tag)
+-  (let (str (symbol->string tag))
+-    (eqv? (string-ref str (fx1- (string-length str))) #\*)))
+-
+-;; `p` as another type, as in C. It's a new object, so keep `p` if its memory is freed with it
+-(def (pointer-cast p (tag : :symbol))
+-  (and p (%tag (%at (%address (check-pointer 'pointer-cast p))) [tag])))
+-
+-;; `size` bytes, which are 0. They are freed when nothing has the pointer any more, or by free-pointer
+-(def (allocate (size : :fixnum) (tag 'void*))
+-  (unless (fx>= size 0) (raise-bad-argument allocate "a size" size))
+-  (%tag (check-allocation (%allocate size)) [tag]))
+-
+-(def (check-allocation p)
+-  (or p (error "there's no memory for C")))
+-
+-;; Only for what comes from `allocate` and the procedures here
+-(def (free-pointer p)
+-  (foreign-release! p))
+-
+-(def (bytes->pointer (bytes : :u8vector) (tag 'void*))
+-  (let (p (allocate (u8vector-length bytes) tag))
+-    (%copy-in p bytes 0 (u8vector-length bytes))
+-    p))
+-
+-(def (string->pointer (str : :string))
+-  (bytes->pointer (c-string 'string->pointer str) 'char*))
+-
+-(def (pointer->bytes p (size : :fixnum) (offset : :fixnum := 0))
+-  => :u8vector
+-  (check-pointer 'pointer->bytes p)
+-  (unless (fx>= size 0) (raise-bad-argument pointer->bytes "a size" size))
+-  (let (bytes (make-u8vector size))
+-    (%copy-out p bytes offset size)
+-    bytes))
+-
+-;; The text up to a 0, in UTF-8, from a pointer of any type
+-(def (pointer->string p)
+-  (and p (%string (check-pointer 'pointer->string p))))
+-
+-(def (check-pointer who p)
+-  (if (foreign? p) (check-live p)
+-      (raise (ContractViolation "expected a pointer" where: who irritants: [p]))))
+-
+-;; not after free-pointer, when its address is 0
+-(def (check-live p)
+-  (if (freed? p) (error "this pointer was freed") p))
+-
+-;;; cells: memory for one value, for what C writes through a pointer
+-;;;
+-;;; They have 16 bytes, whatever the type, so C can't write past the end because of a wrong one.
+-(defstruct Cell (type bytes value) final: #t)
+-
+-(def (cell? obj) => :boolean (Cell? obj))
+-
+-(def cell-types
+-  (list->hash-table-eq
+-   '((char . (1 . #t)) (signed-char . (1 . #t)) (unsigned-char . (1 . #f)) (short . (2 . #t)) (unsigned-short . (2 . #f))
+-     (int . (4 . #t)) (unsigned-int . (4 . #f)) (long-long . (8 . #t)) (unsigned-long-long . (8 . #f))
+-     (int8 . (1 . #t)) (uint8 . (1 . #f)) (int16 . (2 . #t)) (uint16 . (2 . #f))
+-     (int32 . (4 . #t)) (uint32 . (4 . #f)) (int64 . (8 . #t)) (uint64 . (8 . #f)))))
+-
+-(begin-foreign
+-  (namespace ("c/pointer#" %long-size %size-size))
+-  (define %long-size ((c-lambda () int "___return(sizeof(long));")))
+-  (define %size-size ((c-lambda () int "___return(sizeof(void*));"))))
+-(extern namespace: "c/pointer" %long-size %size-size)
+-
+-(def (cell-layout type)
+-  (case type
+-    ((long) (cons %long-size #t))
+-    ((unsigned-long) (cons %long-size #f))
+-    ((size_t uintptr_t) (cons %size-size #f))
+-    ((ssize_t ptrdiff_t intptr_t) (cons %size-size #t))
+-    (else (hash-get cell-types type))))
+-
+-;; `type` is the name of a type, such as unsigned-long, size_t, double, or sqlite3* for a pointer
+-(def (make-cell (type : :symbol) (value #f))
+-  (unless (or (memq type '(float double)) (star-type? type) (cell-layout type))
+-    (raise-bad-argument make-cell "a type of C" type))
+-  (let (c (Cell type (make-u8vector 16 0) #f))
+-    (when value (cell-set! c value))
+-    c))
+-
+-(def (cell-ref (c : Cell))
+-  (cond
+-   ((eq? c.type 'float) (##f32vector-ref c.bytes 0))
+-   ((eq? c.type 'double) (##f64vector-ref c.bytes 0))
+-   ((star-type? c.type)
+-    (let (address (read-integer c.bytes %size-size #f))
+-      (cond
+-       ((eqv? address 0) #f)
+-       ;; the same object, if C didn't change it, so that its memory stays
+-       ((and c.value (eqv? address (%address c.value))) c.value)
+-       (else (%tag (%at address) [c.type])))))
+-   (else
+-    (with ([size . signed?] (cell-layout c.type))
+-      (read-integer c.bytes size signed?)))))
+-
+-(def (cell-set! (c : Cell) value)
+-  (cond
+-   ((eq? c.type 'float) (##f32vector-set! c.bytes 0 (real->flonum value)))
+-   ((eq? c.type 'double) (##f64vector-set! c.bytes 0 (real->flonum value)))
+-   ((star-type? c.type)
+-    (unless (or (not value) (foreign? value))
+-      (raise-bad-argument cell-set! "a pointer or #f" value))
+-    ;; the cell keeps the memory of the pointer alive
+-    (set! c.value value)
+-    (write-integer! c.bytes %size-size (pointer-address value)))
+-   (else
+-    (with ([size . signed?] (cell-layout c.type))
+-      (let (limit (expt 2 (* 8 size)))
+-        (unless (and (exact-integer? value)
+-                     (if signed? (<= (- (quotient limit 2)) value (1- (quotient limit 2))) (< -1 value limit)))
+-          (raise-bad-argument cell-set! "an integer of this type" c.type value))
+-        (write-integer! c.bytes size (modulo value limit)))))))
+-
+-(def little-endian?
+-  (eq? (cond-expand (big-endian 'big) (else 'little)) 'little))
+-
+-(def (byte-index (i : :fixnum) (size : :fixnum))
+-  => :fixnum
+-  (if little-endian? i (fx- size i 1)))
+-
+-(def (read-integer (bytes : :u8vector) (size : :fixnum) signed?)
+-  (let loop ((i (fx1- size)) (n 0))
+-    (if (fx< i 0)
+-      (if (and signed? (>= n (expt 2 (1- (* 8 size))))) (- n (expt 2 (* 8 size))) n)
+-      (loop (fx1- i) (+ (* n 256) (u8vector-ref bytes (byte-index i size)))))))
+-
+-(def (write-integer! (bytes : :u8vector) (size : :fixnum) value)
+-  (let loop ((i 0) (n value))
+-    (when (fx< i size)
+-      (u8vector-set! bytes (byte-index i size) (modulo n 256))
+-      (loop (fx1+ i) (quotient n 256)))))
+-
+-;;; arguments
+-
+-(def (c-string who (str : :string))
+-  => :u8vector
+-  (when (string-index-of-nul str)
+-    (raise (ContractViolation "a string for C can't have a #\\nul in it" where: who irritants: [str])))
+-  (##u8vector-append (string->utf8 str) '#u8(0)))
+-
+-(def (string-index-of-nul (str : :string))
+-  (let loop ((i 0))
+-    (and (fx< i (string-length str))
+-         (or (eqv? (string-ref str i) #\nul) (loop (fx1+ i))))))
+-
+-;; `kind` says what else than a pointer with one of `tags` it can be:
+-;;  - string: a string or a u8vector, for const char*
+-;;  - bytes: a u8vector, for void* and pointers to char
+-;;  - memory: a u8vector or a cell, for a pointer to a number or to another pointer
+-;;  - object: nothing, for a struct and a function
+-(def (convert-argument obj who index kind tags)
+-  (cond
+-   ((not obj) #f)
+-   ((foreign? obj)
+-    (if (compatible-tags? (foreign-tags obj) tags)
+-      (check-live obj)
+-      (raise-argument-error obj who index kind tags)))
+-   ((and (u8vector? obj) (not (eq? kind 'object))) obj)
+-   ((and (cell? obj) (memq kind '(memory bytes))) (Cell-bytes obj))
+-   ((and (string? obj) (eq? kind 'string)) (c-string who obj))
+-   (else (raise-argument-error obj who index kind tags))))
+-
+-;; As in C, a void* is compatible with every pointer. A type can have several names, and
+-;; one that is the same is enough
+-(def (compatible-tags? has wants)
+-  (or (not has)
+-      (null? has)
+-      (memq 'void* wants)
+-      (memq 'void* has)
+-      (and (ormap (lambda (tag) (memq tag wants)) has) #t)))
+-
+-(def (raise-argument-error obj who index kind tags)
+-  (raise
+-   (ContractViolation
+-    (string-append "argument " (number->string index) " has to be "
+-                   (case kind
+-                     ((string) "a string, a u8vector, ")
+-                     ((bytes) "a u8vector, ")
+-                     ((memory) "a cell, a u8vector, ")
+-                     (else ""))
+-                   "a pointer (" (symbol->string (car tags)) ") or #f")
+-    where: who irritants: [(if (foreign? obj) (foreign-tags obj) obj)])))
+-
+-;; It has a sign or not, which depends on the machine
+-(def (convert-char n who index)
+-  (if (and (fixnum? n) (fx<= -128 n 255)) n
+-      (raise (ContractViolation
+-              (string-append "argument " (number->string index) " has to be an integer in the range of char")
+-              where: who irritants: [n]))))
+-
+-(def (real->flonum x)
+-  (if (flonum? x) x
+-      (if (real? x) (exact->inexact x) (raise-bad-argument real->flonum "a real number" x))))
+-
+-;; C returns everything as a long long
+-(def (unsigned-value n negative?)
+-  (if (and (< n 0) (not negative?)) (+ n 18446744073709551616) n))
+-
+-;;; the forms in a generated module
+-
+-(defsyntax (C-headers stx)
+-  (syntax-case stx ()
+-    ((_ header ...)
+-     (with-syntax (((line ...) (stx-map (lambda (h) (string-append "#include " (stx-e h))) #'(header ...))))
+-       #'(begin (C-declare line ...) (C-pointer-support))))))
+-
+-(begin-syntax
+-  (def (raise-unbound stx name reason)
+-    (raise-syntax-error #f (string-append "C: " (symbol->string name) " can't be used: " reason) stx))
+-
+-  (def (full-name name (prefix "%"))
+-    (stx-identifier name (or (core-context-namespace) "c") "#" prefix name))
+-
+-  (def (pointer-spec? spec) (stx-pair? spec))
+-
+-  ;; the type of an argument or a result for c-lambda
+-  (def (argument-type spec)
+-    (if (pointer-spec? spec) 'scheme-object (number-type spec)))
+-  (def (result-type spec)
+-    (if (pointer-spec? spec)
+-      ['pointer "void" (syntax->datum (stx-cdr spec))]
+-      (if (eq? (stx-e spec) 'string) 'UTF-8-string (number-type spec))))
+-  ;; for c-lambda, a char is a character of Scheme
+-  (def (number-type spec)
+-    (if (eq? (stx-e spec) 'char) 'int spec)))
+-
+-;; (C-function name (argument ...) result "code"). An argument is a type of c-lambda, or (kind tag ...), and a result is
+-;; a type, string, or (pointer tag ...)
+-(defsyntax (C-function stx)
+-  (syntax-case stx ()
+-    ((_ name (spec ...) result code)
+-     (let* ((specs #'(spec ...))
+-            (args (gentemps specs)))
+-       (with-syntax* ((full (full-name #'name))
+-                      (raw (car (gentemps [#'name])))
+-                      ((arg ...) args)
+-                      ((type ...) (map argument-type specs))
+-                      (return-type (result-type #'result))
+-                      ((value ...)
+-                       (map (lambda (spec arg index)
+-                              (cond
+-                               ((pointer-spec? spec)
+-                                (with-syntax ((arg arg) (index index) (kind (stx-car spec)) (tags (stx-cdr spec)))
+-                                  #'(convert-argument arg 'name index 'kind 'tags)))
+-                               ((memq (stx-e spec) '(double float))
+-                                (with-syntax ((arg arg)) #'(real->flonum arg)))
+-                               ((eq? (stx-e spec) 'char)
+-                                (with-syntax ((arg arg) (index index)) #'(convert-char arg 'name index)))
+-                               (else arg)))
+-                            specs args (iota (length args) 1))))
+-         #'(begin
+-             (define-runtime raw full)
+-             (begin-foreign
+-               (define full (c-lambda (type ...) return-type code)))
+-             (def (name arg ...) (raw value ...))))))))
+-
+-;; a variable of C is read each time it's used
+-(defsyntax (C-variable stx)
+-  (syntax-case stx ()
+-    ((_ name result code)
+-     (with-syntax ((full (full-name #'name))
+-                   (raw (stx-identifier #'name "%" #'name))
+-                   (return-type (result-type #'result)))
+-       #'(begin
+-           (define-runtime raw full)
+-           (begin-foreign
+-             (define full (c-lambda () return-type code)))
+-           (defsyntax name
+-             (lambda (stx)
+-               (syntax-case stx ()
+-                 (id (identifier? #'id) #'(raw))
+-                 ((_ arg (... ...)) #'((raw) arg (... ...)))))))))))
+-
+-(begin-syntax
+-  ;; a C function with a case for each of the values
+-  (def (switch codes statement)
+-    (string-append
+-     "switch (___arg1) {\n"
+-     (apply string-append
+-       (map (lambda (code i)
+-              (string-append "case " (number->string i) ": " (statement (stx-e code)) "\n"))
+-            codes (iota (length codes))))
+-     "default: break; }\n"))
+-
+-  ;; a new name for a function in C, in the scope of `stx`
+-  (def (table-name stx)
+-    (set! table-counter (1+ table-counter))
+-    (full-name (stx-car stx) (string-append "%table" (number->string table-counter) "-")))
+-  (def table-counter 0))
+-
+-(defsyntax (C-integers stx)
+-  (syntax-case stx ()
+-    ((_ (name code) ...)
+-     (with-syntax ((value-name (table-name stx))
+-                   (sign-name (table-name stx))
+-                   ((i ...) (iota (length #'(name ...))))
+-                   (value-code (string-append
+-                                (switch #'(code ...) (lambda (c) (string-append "___return((long long)(" c "));")))
+-                                "___return(0);"))
+-                   (sign-code (string-append
+-                               (switch #'(code ...) (lambda (c) (string-append "___return((" c ") < 0);")))
+-                               "___return(0);")))
+-       #'(begin
+-           (define-runtime get value-name)
+-           (define-runtime negative-value? sign-name)
+-           (begin-foreign
+-             (define value-name (c-lambda (int) long-long value-code))
+-             (define sign-name (c-lambda (int) bool sign-code)))
+-           (def name (unsigned-value (get i) (negative-value? i))) ...)))))
+-
+-(defsyntax (C-floats stx)
+-  (syntax-case stx ()
+-    ((_ (name code) ...)
+-     (with-syntax ((value-name (table-name stx))
+-                   ((i ...) (iota (length #'(name ...))))
+-                   (value-code (string-append
+-                                (switch #'(code ...) (lambda (c) (string-append "___return(" c ");")))
+-                                "___return(0);")))
+-       #'(begin
+-           (define-runtime get value-name)
+-           (begin-foreign (define value-name (c-lambda (int) double value-code)))
+-           (def name (get i)) ...)))))
+-
+-(defsyntax (C-strings stx)
+-  (syntax-case stx ()
+-    ((_ (name code) ...)
+-     (with-syntax ((value-name (table-name stx))
+-                   ((i ...) (iota (length #'(name ...))))
+-                   (value-code (string-append
+-                                (switch #'(code ...) (lambda (c) (string-append "___return(gerbil_c_text((const char*)(" c ")));")))
+-                                "___return(0);")))
+-       #'(begin
+-           (define-runtime get value-name)
+-           (begin-foreign (define value-name (c-lambda (int) UTF-8-string value-code)))
+-           (def name (get i)) ...)))))
+-
+-(defsyntax (C-pointers stx)
+-  (syntax-case stx ()
+-    ((_ (name tags code) ...)
+-     (with-syntax ((((value-name raw type c) ...)
+-                    (map (lambda (name tags code)
+-                               [(table-name stx) (car (gentemps [name]))
+-                                ['pointer "void" (syntax->datum tags)]
+-                                (string-append "___return((void*)(" (stx-e code) "));")])
+-                             #'(name ...) #'(tags ...) #'(code ...))))
+-       #'(begin
+-           (begin
+-             (define-runtime raw value-name)
+-             (begin-foreign (define value-name (c-lambda () type c)))
+-             (def name (raw))) ...)))))
+-
+-;; what is in the header, but not here
+-(defrules C-unbound ()
+-  ((_ (name reason) ...)
+-   (begin
+-     (defsyntax name
+-       (lambda (stx) (raise-unbound stx 'name reason)))
+-     ...)))
+diff --git a/src/lang/c/unbound.ss b/src/lang/c/unbound.ss
+new file mode 100644
+index 000000000..928144a6c
+--- /dev/null
++++ b/src/lang/c/unbound.ss
+@@ -0,0 +1,16 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; what is in a header, but not in the module made from it: an error that says why, where the name is used
++(import (for-syntax :gerbil/expander))
++(export C-unbound (phi: +1 raise-unbound))
++
++(begin-syntax
++  (def (raise-unbound stx name reason)
++    (raise-syntax-error #f (string-append "C: " (symbol->string name) " can't be used: " reason) stx)))
++
++(defrules C-unbound ()
++  ((_ (name reason) ...)
++   (begin
++     (defsyntax name
++       (lambda (stx) (raise-unbound stx 'name reason)))
++     ...)))
+diff --git a/src/std/README.md b/src/std/README.md
+index a63938618..02282720d 100644
+--- a/src/std/README.md
++++ b/src/std/README.md
+@@ -67,7 +67,7 @@ explains the contracts in the module pages.
+ | Test and inspect a running program | [Testing](test.md), [interactive development](interactive.md), [debugging](debug.md) |
+ | Define methods and use interfaces | [Interfaces](interface.md), [instance syntax](instance.md) |
+ | Extend syntax, locate source or load bindings dynamically | [Syntax parameters](stxparam.md), [infix syntax](six.md), [source locations](source.md), [dynamic bindings](dynamic.md) |
+-| Call another language | [C](ffi.md), [JavaScript](js.md) |
++| Call another language | [C](ffi.md), [C from a header](../lang/c/import.md), [C pointers and structs](ffi/pointer.md), [JavaScript](js.md) |
+ | Retire a library | [Deprecation notices](deprecation.md) |
+ 
+ For a tour through a working program, start with the
+diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
+index 5282147d4..14ab8b647 100644
+--- a/src/std/build-spec.ss
++++ b/src/std/build-spec.ss
+@@ -55,6 +55,8 @@
+     "net/netip"
+ 
+     "ffi"
++    "ffi/pointer"
++    "ffi/pointer-test-support"
+     "ffi-test-support"
+     "os/error"
+     (gxc: "os/device" ,@(include-gambit-sharp))
 diff --git a/src/std/debug/heap.ss b/src/std/debug/heap.ss
 index 2baea0243..8519a4f94 100644
 --- a/src/std/debug/heap.ss
@@ -1419,6 +3579,1867 @@ index 2baea0243..8519a4f94 100644
 +     (count-still-objects))
 +   (def (get-still-objects/refcount _)
 +     (count-still-objects))))
+diff --git a/src/std/ffi.md b/src/std/ffi.md
+index f27637727..c92a575dd 100644
+--- a/src/std/ffi.md
++++ b/src/std/ffi.md
+@@ -6,6 +6,14 @@ Bind C functions and expressions in modules compiled for the C target.
+ See the [FFI guide](../guide/ffi.md) for building and linking a module,
+ and for the lifetime rules of storage passed to C.
+ 
++There are three levels, and they work together in one module:
++
++| Use | For |
++| --- | --- |
++| [`(import (c "header.h"))`](../lang/c/import.md) | A C library with a header. Its functions, constants, variables and structs are there without writing bindings. |
++| [`:std/ffi/pointer`](ffi/pointer.md) | Bindings by hand that check their arguments, for strings, buffers, pointers and structs from any caller. |
++| `:std/ffi`, this module | C code of your own, and calls that have to be fast or that work on Gerbil's storage. The caller has checked the arguments. |
++
+ For a small binding, start with the C declaration and the Gerbil types on
+ either side of the call. If the result is a pointer, decide who owns the
+ allocation before exposing it to callers.
+@@ -32,6 +40,8 @@ Save the import and these forms in `distance.ss`. Compile with
+ Use `def-C` when the boundary is expressed in Gerbil types. Use
+ `def-C-lambda` when the natural declaration is a C prototype. Raw pointers
+ into Gerbil storage must stay within the call for which they were obtained.
++For functions that take strings, bytes and pointers from any caller,
++[`def-C-function`](ffi/pointer.md) checks them first.
+ 
+ ## Exports
+ 
+@@ -132,7 +142,8 @@ The expression refers to converted arguments as `___arg1`, `___arg2` and so on.
+ (def-C-const name)
+ ```
+ 
+-Define a fixnum from a macro of the same name. An undefined macro produces zero.
++Define a fixnum from a macro of the same name. An undefined macro produces zero, and so does an `enum` constant, which isn't a macro.
++For those, and for values that aren't fixnums, use [`def-C-value`](ffi/pointer.md#def-c-value).
+ 
+ #### def-C-const*
+ 
+@@ -159,6 +170,9 @@ The implementation string names a C function or contains code using `___return`.
+ 
+ With `(def-C-struct point)` the compiler derives `point::size` from `sizeof(struct point)`. The constructor allocates zero-filled bytes or accepts an existing buffer. Supply adequate storage.
+ 
++The bytes are a u8vector, which the garbage collector can move, so C can only use the address during the call. For a struct whose
++address C keeps, or to read and set members from Gerbil, use [`def-C-struct/pointer`](ffi/pointer.md#def-c-structpointer).
++
+ #### def-C-syscall
+ 
+ ```scheme def
+diff --git a/src/std/ffi/c/pointer.ss b/src/std/ffi/c/pointer.ss
+new file mode 100644
+index 000000000..223a0fe2a
+--- /dev/null
++++ b/src/std/ffi/c/pointer.ss
+@@ -0,0 +1,457 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; the C target of :std/ffi/pointer, which includes this
++
++;;; the C side
++;;;
++;;; A pointer goes to C as the Scheme object, which `convert-argument` has checked: #f, a foreign
++;;; object, or a u8vector. Nothing is allocated between here and the call, so a u8vector can't move.
++
++(defrules C-pointer-macrology ()
++  ((_)
++   (C-declare
++    #<<END-C
++#ifndef GERBIL_C_POINTER
++#define GERBIL_C_POINTER
++#define GERBIL_POINTER(o) \
++  ((o) == ___FAL ? ___CAST(void*, 0) : \
++   (___HD_SUBTYPE(___SUBTYPED_HEADER(o)) == ___sFOREIGN \
++    ? ___CAST(void*, ___FOREIGN_PTR_FIELD(o)) \
++    : ___CAST(void*, ___BODY_AS(o, ___tSUBTYPED))))
++
++#include <stdlib.h>
++#include <string.h>
++/* Text of C can be in any encoding, and a string from bytes that aren't UTF-8 would end there. So what isn't is U+FFFD,
++   in a copy that is there until the next one. */
++static char *gerbil_c_text(const char *text) {
++  static char *copy = 0;
++  const unsigned char *s = (const unsigned char *)text;
++  size_t i = 0, n = 0, bad = 0;
++  int pass;
++  if (!text) return 0;
++  for (pass = 0; pass < 2; pass++) {
++    for (i = 0, n = 0; s[i];) {
++      unsigned char c = s[i];
++      int size = c < 0x80 ? 1 : c >= 0xc2 && c < 0xe0 ? 2 : c >= 0xe0 && c < 0xf0 ? 3 : c >= 0xf0 && c < 0xf5 ? 4 : 0, k;
++      for (k = 1; k < size; k++)
++        if ((s[i + k] & 0xc0) != 0x80) size = 0;
++      if ((c == 0xe0 && s[i + 1] < 0xa0) || (c == 0xed && s[i + 1] >= 0xa0) ||
++          (c == 0xf0 && s[i + 1] < 0x90) || (c == 0xf4 && s[i + 1] >= 0x90)) size = 0;
++      if (size) {
++        if (pass) memcpy(copy + n, s + i, size);
++        n += size;
++        i += size;
++      } else {
++        if (pass) memcpy(copy + n, "\xef\xbf\xbd", 3);
++        n += 3;
++        i++;
++        bad = 1;
++      }
++    }
++    if (pass) copy[n] = 0;
++    else {
++      if (!bad) return (char *)text;
++      free(copy);
++      if (!(copy = malloc(n + 1))) return 0;
++    }
++  }
++  return copy;
++}
++#endif
++END-C
++    )))
++
++(C-pointer-macrology)
++(C-declare "#include <stdlib.h>" "#include <string.h>"
++           "static ___SCMOBJ gerbil_c_free(void *p) { free(p); return ___FIX(___NO_ERR); }")
++
++(begin-foreign
++  (namespace ("std/ffi/pointer#" %allocate %free %address %copy-out %copy-in %string %at %tag %make-tags))
++  (define %allocate
++    (c-lambda (size_t) (pointer "void" (void*) "gerbil_c_free") "___return(calloc(1, ___arg1 ? ___arg1 : 1));"))
++  (define %address
++    (c-lambda (scheme-object) unsigned-int64 "___return((___U64)GERBIL_POINTER(___arg1));"))
++  (define %copy-out
++    (c-lambda (scheme-object scheme-object size_t size_t) void
++      "memcpy(GERBIL_POINTER(___arg2), (char*)GERBIL_POINTER(___arg1) + ___arg3, ___arg4); ___return;"))
++  (define %copy-in
++    (c-lambda (scheme-object scheme-object size_t size_t) void
++      "memcpy((char*)GERBIL_POINTER(___arg1) + ___arg3, GERBIL_POINTER(___arg2), ___arg4); ___return;"))
++  (define %string
++    (c-lambda (scheme-object) UTF-8-string "___return(gerbil_c_text((char*)GERBIL_POINTER(___arg1)));"))
++  (define %at
++    (c-lambda (unsigned-int64) (pointer "void" (void*)) "___return((void*)___arg1);"))
++  (define %tag
++    (c-lambda (scheme-object scheme-object) scheme-object
++      "___FOREIGN_TAGS_FIELD(___arg1) = ___arg2; ___return(___arg1);"))
++  (define %make-tags
++    (c-lambda (scheme-object) scheme-object "___return(___EXT(___make_pair)(0, ___arg1, ___NUL));")))
++(extern namespace: "std/ffi/pointer" %allocate %address %copy-out %copy-in %string %at %tag %make-tags)
++
++;;; pointers: foreign objects of Gambit
++
++(def (pointer? obj) => :boolean (foreign? obj))
++(def (pointer-tags (p : :foreign))
++  => (Maybe :list)
++  (:- (foreign-tags p) (Maybe :list)))
++
++(def (released? p) (foreign-released? p))
++
++;; Only for what comes from `allocate` and the procedures of this module
++(def (free-pointer (p : :foreign))
++  => :void
++  (foreign-release! p)
++  (with-lock kept-mutex (lambda () (hash-remove! kept-table p)))
++  (void))
++
++;; What a pointer keeps alive, for as long as the pointer itself is. `outer` is the pointer whose memory it's in, or #f, and
++;; `members` has a pair (name . pointer) for each pointer that was stored in this struct. Pointers that are stored in each other
++;; stay until one is freed by hand, as the garbage collector doesn't see that nothing else has them.
++(defstruct Kept (outer members) final: #t)
++;; A foreign object never moves, so its address is a hash. The tables for eq? would take the address as it is, and are then slow
++;; to find that something isn't there, as those of many pointers follow each other
++(def (pointer-hash p)
++  (declare (fixnum) (not safe))
++  (let (n (##type-cast p 0))
++    (fxand (fxwrap* (fxxor n (fxarithmetic-shift-right n 15)) 331804471) 536870911)))
++(def kept-table (make-hash-table test: (lambda (a b) (eq? a b)) hash: pointer-hash weak-keys: #t))
++(def kept-mutex (make-mutex 'kept))
++
++(def (kept p)
++  (with-lock kept-mutex (lambda () (hash-get kept-table p))))
++
++(def (keep-member! p name value)
++  (with-lock kept-mutex
++    (lambda ()
++      (let* ((k (hash-get kept-table p))
++             (others (if k (filter (lambda (m) (not (eq? (car m) name))) (Kept-members k)) [])))
++        (when (or k value)
++          (hash-put! kept-table p (Kept (and k (Kept-outer k)) (if value [(cons name value) . others] others))))))))
++
++;; the pointer that was stored as this member, or #f
++(def (kept-member p name)
++  (let* ((k (kept p)) (known (and k (assq name (Kept-members k)))))
++    (and known (cdr known))))
++
++(def (outer-of p)
++  (let (k (kept p)) (and k (Kept-outer k))))
++
++;; `p` is in the memory of `outer`. `tags` have to be a constant or permanent
++(def (part-of p outer (tags : :list))
++  => :foreign
++  (with-lock kept-mutex (lambda () (hash-put! kept-table p (Kept outer []))))
++  (:- (%tag p tags) :foreign))
++
++;; The garbage collector doesn't look into a foreign object, so its tags have to be an object that is never moved or freed: a
++;; constant of a compiled module, or one of these. There is one for each tag, for good
++(def tag-lists (make-hash-table-eq))
++(def tag-lists-mutex (make-mutex 'tag-lists))
++
++(def (permanent-tags (tag : :symbol))
++  (with-lock tag-lists-mutex
++    (lambda ()
++      (or (hash-get tag-lists tag)
++          (let* ((tag (string->symbol (symbol->string tag)))
++                 (tags (%make-tags tag)))
++            (when (fixnum? tags) (raise-allocation-error permanent-tags 'make_pair))
++            (hash-put! tag-lists tag tags)
++            tags)))))
++
++(def (tagged p tag) => :foreign
++  (:- (%tag p (permanent-tags tag)) :foreign))
++
++(def (with-tags p tags)
++  (and p (%tag p tags)))
++
++(def (raise-no-memory)
++  (raise-allocation-error allocate 'calloc))
++
++;;; cells
++
++(begin-foreign
++  (namespace ("std/ffi/pointer#" %long-size %size-size))
++  (define %long-size ((c-lambda () int "___return(sizeof(long));")))
++  (define %size-size ((c-lambda () int "___return(sizeof(void*));"))))
++(extern namespace: "std/ffi/pointer" %long-size %size-size)
++
++(def (long-size) %long-size)
++(def (pointer-size) %size-size)
++(def (float-ref (bytes : :u8vector) size)
++  (if (eqv? size 4) (##f32vector-ref bytes 0) (##f64vector-ref bytes 0)))
++(def (float-set! (bytes : :u8vector) size x)
++  (if (eqv? size 4) (##f32vector-set! bytes 0 x) (##f64vector-set! bytes 0 x)))
++
++;;; the forms
++
++;; C returns everything as a long long
++(def (unsigned-value n signed?)
++  (if (and (< n 0) (not signed?)) (+ n 18446744073709551616) n))
++
++(begin-syntax
++  (def (full-name name (prefix "%"))
++    (stx-identifier name (or (core-context-namespace) "ffi") "#" prefix name))
++
++  ;; the type of an argument or a result for c-lambda
++  (def (argument-type spec)
++    (if (argument-kind spec) 'scheme-object (number-type spec)))
++  (def (result-type spec)
++    (cond
++     ((pointer-spec? spec) ['pointer "void" (syntax->datum (stx-cdr spec))])
++     ((string-spec? spec) 'UTF-8-string)
++     (else (number-type spec))))
++  ;; for c-lambda, a char is a character of Scheme
++  (def (number-type spec)
++    (if (eq? (stx-e spec) 'char) 'int spec))
++
++  (def (return-code spec code)
++    (cond
++     ((pointer-spec? spec) (string-append "___return((void*)(" code "));"))
++     ((string-spec? spec) (string-append "___return(gerbil_c_text((const char*)(" code ")));"))
++     ((eq? (stx-e spec) 'void) (string-append code "; ___return;"))
++     (else (string-append "___return(" code ");"))))
++
++  ;; In parentheses, it's the function and not a macro with the same name
++  (def (call-code name specs)
++    (string-append
++     "(" name ")("
++     (string-join (map (lambda (spec i)
++                         (let (arg (string-append "___arg" (number->string i)))
++                           (if (argument-kind spec) (string-append "GERBIL_POINTER(" arg ")") arg)))
++                       specs (iota (length specs) 1))
++                  ", ")
++     ")"))
++
++  ;; a C function with a case for each of the values
++  (def (switch codes statement)
++    (string-append
++     "switch (___arg1) {\n"
++     (apply string-append
++       (map (lambda (code i)
++              (string-append "case " (number->string i) ": " (statement (stx-e code)) "\n"))
++            codes (iota (length codes))))
++     "default: break; }\n"))
++
++  ;; a new name for a function in C, in the scope of `stx`
++  (def (table-name stx)
++    (set! table-counter (1+ table-counter))
++    (full-name (stx-car stx) (string-append "%table" (number->string table-counter) "-")))
++  (def table-counter 0))
++
++;; (def-C-function name (type ...) result ["code"])
++;; (def-C-function (name (argument : type) ...) => result ["code"])
++;; The code is the name of the function in C, if that isn't the same, or the body as for c-lambda.
++(defsyntax (def-C-function stx)
++  (def (generate name args specs result code)
++    (with-syntax* ((proc name)
++                   (full (full-name name))
++                   (raw (car (gentemps [name])))
++                   ((arg ...) args)
++                   ((type ...) (map argument-type specs))
++                   (return-type (result-type result))
++                   (body (if (c-name? code) (return-code result (call-code code specs)) code))
++                   ((value ...)
++                    (map (lambda (spec arg index)
++                           (with-syntax ((arg arg) (index index))
++                             (cond
++                              ((argument-kind spec)
++                               => (lambda (kind+tags)
++                                    (with-syntax (((kind . tags) kind+tags))
++                                      #'(convert-argument arg 'proc index 'kind 'tags))))
++                              ((memq (stx-e spec) '(double float)) #'(real->flonum arg))
++                              ((eq? (stx-e spec) 'char) #'(convert-char arg 'proc index))
++                              (else #'arg))))
++                         specs args (iota (length args) 1))))
++      #'(begin
++          (define-runtime raw full)
++          (begin-foreign
++            (define full (c-lambda (type ...) return-type body)))
++          (def (proc arg ...) (raw value ...)))))
++
++  (syntax-case (without-options stx) (=> :)
++    ((_ (name (arg : spec) ...) => result code)
++     (and (identifier? #'name) (stx-andmap identifier? #'(arg ...)) (stx-andmap argument-spec? #'(spec ...))
++          (result-spec? #'result) (stx-string? #'code))
++     (generate #'name #'(arg ...) #'(spec ...) #'result (stx-e #'code)))
++    ((_ (name (arg : spec) ...) => result)
++     (identifier? #'name)
++     (with-syntax ((code (symbol->string (stx-e #'name))))
++       #'(def-C-function (name (arg : spec) ...) => result code)))
++    ((_ name (spec ...) result code)
++     (and (identifier? #'name) (stx-andmap argument-spec? #'(spec ...))
++          (result-spec? #'result) (stx-string? #'code))
++     (generate #'name (gentemps #'(spec ...)) #'(spec ...) #'result (stx-e #'code)))
++    ((_ name (spec ...) result)
++     (identifier? #'name)
++     (with-syntax ((code (symbol->string (stx-e #'name))))
++       #'(def-C-function name (spec ...) result code)))))
++
++;; (def-C-variable name type ["expression"]): a variable of C, which is read each time it's used
++(defsyntax (def-C-variable stx)
++  (syntax-case (without-options stx) ()
++    ((_ name type code)
++     (and (identifier? #'name) (result-spec? #'type) (stx-string? #'code))
++     (with-syntax ((full (full-name #'name))
++                   (raw (stx-identifier #'name "%" #'name))
++                   (return-type (result-type #'type))
++                   (body (return-code #'type (stx-e #'code))))
++       #'(begin
++           (define-runtime raw full)
++           (begin-foreign
++             (define full (c-lambda () return-type body)))
++           (defsyntax name
++             (lambda (stx)
++               (syntax-case stx ()
++                 (id (identifier? #'id) #'(raw))
++                 ((_ arg (... ...)) #'((raw) arg (... ...)))))))))
++    ((_ name type)
++     (identifier? #'name)
++     (with-syntax ((code (symbol->string (stx-e #'name))))
++       #'(def-C-variable name type code)))))
++
++;; (def-C-value name type ["expression"]): a value that C has when the module is loaded. The type can also be
++;; integer, for one of any size and sign.
++(defrules def-C-value ()
++  ((_ name type) (def-C-values type name))
++  ((_ name type code) (def-C-values type (name code))))
++
++;; (def-C-values type name ... (name "expression") ...). There is one function in C for all of them, as a header can have
++;; thousands.
++(defsyntax (def-C-values stx)
++  (def (entry x)
++    (syntax-case x ()
++      (name (identifier? #'name) [#'name (symbol->string (stx-e #'name))])
++      ((name code) (and (identifier? #'name) (stx-string? #'code)) [#'name (stx-e #'code)])))
++
++  (syntax-case stx ()
++    ((_ type x ...)
++     (and (result-spec? #'type) (not (eq? (stx-e #'type) 'void)))
++     (with-syntax* (((entry ...) (map entry #'(x ...)))
++                    (((name code) ...) #'(entry ...))
++                    ((i ...) (iota (length #'(name ...))))
++                    (value-name (table-name stx)))
++       (if (eq? (stx-e #'type) 'integer)
++         (with-syntax ((sign-name (table-name stx))
++                       (value-code (string-append
++                                    (switch #'(code ...) (lambda (c) (string-append "___return((long long)(" c "));")))
++                                    "___return(0);"))
++                       ;; whether the type has a sign. This doesn't evaluate the expression again: -1 gets its type
++                       (sign-code (string-append
++                                   (switch #'(code ...) (lambda (c) (string-append "___return((0 ? (" c ") : -1) < 0);")))
++                                   "___return(0);")))
++           #'(begin
++               (define-runtime get value-name)
++               (define-runtime signed-value? sign-name)
++               (begin-foreign
++                 (define value-name (c-lambda (int) long-long value-code))
++                 (define sign-name (c-lambda (int) bool sign-code)))
++               (def name (unsigned-value (get i) (signed-value? i))) ...))
++         (with-syntax ((return-type (result-type #'type))
++                       (value-code (string-append
++                                    (switch #'(code ...) (cut return-code #'type <>))
++                                    "___return(0);")))
++           #'(begin
++               (define-runtime get value-name)
++               (begin-foreign (define value-name (c-lambda (int) return-type value-code)))
++               (def name (get i)) ...)))))))
++
++(begin-syntax
++  ;; There's a function in C for each type of c-lambda, with a case for each of the members. All pointers have the same type
++  (def (getter-type (m : Member))
++    (case (member-kind m.spec)
++      ((address pointer) '(pointer void*))
++      ((string) 'string)
++      (else (stx-e m.spec))))
++  (def (setter-type (m : Member))
++    (case (member-kind m.spec)
++      ((pointer string) 'scheme-object)
++      (else (stx-e m.spec)))))
++
++(defsyntax (def-C-struct/pointer stx)
++  (def (generate name members c-type tags)
++    (def prefix (string-append "((" c-type "*)GERBIL_POINTER(___arg2))->"))
++    (def (accessor (m : Member) suffix) (stx-identifier m.name name "-" m.name suffix))
++    ;; the forms for the members with one `type`, from `table`, which makes the function in C, and `accessor`
++    (def (by-type type-of members make)
++      (let loop ((rest members) (r []))
++        (match rest
++          ([m . _]
++           (let (type (type-of m))
++             (def (same? m) (equal? (type-of m) type))
++             (loop (filter (? (not same?)) rest) (cons (make type (filter same? rest)) r))))
++          (else (reverse r)))))
++    (def (getters type members)
++      (with-syntax* ((full (table-name stx))
++                     (get (car (gentemps ['get])))
++                     (return-type (result-type type))
++                     (code (string-append
++                            (switch members
++                              (lambda (m)
++                                (return-code type (string-append (if (eq? (member-kind (Member-spec m)) 'address) "&" "")
++                                                                 prefix (Member-path m)))))
++                            "___return(0);"))
++                     (tags tags)
++                     ((definition ...)
++                      (map (lambda (m i)
++                             (using (m :- Member)
++                               (with-syntax ((proc (accessor m "")) (member m.name) (i i) (own (member-tags m.spec)))
++                                 (case (member-kind m.spec)
++                                   ((address) #'(def proc (address-getter 'proc 'tags 'own get i)))
++                                   ((pointer) #'(def proc (pointer-getter 'proc 'tags 'member 'own get i)))
++                                   (else
++                                    #'(def (proc p) (get i (struct-argument p 'proc 'tags))))))))
++                           members (iota (length members)))))
++        #'(begin
++            (define-runtime get full)
++            (begin-foreign (define full (c-lambda (int scheme-object) return-type code)))
++            definition ...)))
++    (def (setters type members)
++      (with-syntax* ((full (table-name stx))
++                     (put (car (gentemps ['put])))
++                     (c-type (if (eq? type 'char) 'int type))
++                     (rhs (if (eq? type 'scheme-object) "GERBIL_POINTER(___arg3)" "___arg3"))
++                     (code (string-append
++                            (switch members
++                              (lambda (m) (string-append prefix (Member-path m) " = " (stx-e #'rhs) "; break;")))
++                            "___return;"))
++                     (tags tags)
++                     ((definition ...)
++                      (map (lambda (m i)
++                             (using (m :- Member)
++                               (with-syntax ((proc (accessor m "-set!")) (member m.name) (i i)
++                                             (kind (member-kind m.spec)) (own (member-tags m.spec)))
++                                 (case type
++                                   ((scheme-object)
++                                    #'(def proc (pointer-setter 'proc 'tags 'member 'kind 'own put i)))
++                                   ((char)
++                                    #'(def (proc p value)
++                                        (put i (struct-argument p 'proc 'tags) (convert-char value 'proc 2))))
++                                   ((float double)
++                                    #'(def (proc p value)
++                                        (put i (struct-argument p 'proc 'tags) (real->flonum value))))
++                                   (else
++                                    #'(def (proc p value) (put i (struct-argument p 'proc 'tags) value)))))))
++                           members (iota (length members)))))
++        #'(begin
++            (define-runtime put full)
++            (begin-foreign (define full (c-lambda (int scheme-object c-type) void code)))
++            definition ...)))
++    (with-syntax ((size (stx-identifier name name "::size"))
++                  (make (stx-identifier name "make-" name))
++                  (size-code (string-append "sizeof(" c-type ")"))
++                  (tags tags)
++                  ((get ...) (by-type getter-type members getters))
++                  ((put ...) (by-type setter-type (filter (lambda (m) (not (Member-read-only? m))) members) setters)))
++      #'(begin
++          (def-C-value size int size-code)
++          (def (make) (allocate-struct size 'tags))
++          get ... put ...)))
++
++  (syntax-case stx ()
++    ((_ name (member ...) . options)
++     (and (identifier? #'name) (stx-plist? #'options))
++     (let ((c-type (stx-getq c-type: #'options))
++           (tags (stx-getq tags: #'options))
++           (str (symbol->string (stx-e #'name))))
++       (generate #'name (map parse-member #'(member ...))
++                 (if c-type (stx-e c-type) (string-append "struct " str))
++                 (if tags (syntax->datum tags) [(string->symbol (string-append str "*"))]))))))
+diff --git a/src/std/ffi/js/pointer.ss b/src/std/ffi/js/pointer.ss
+new file mode 100644
+index 000000000..8bc72549e
+--- /dev/null
++++ b/src/std/ffi/js/pointer.ss
+@@ -0,0 +1,385 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; the js target of :std/ffi/pointer, which includes this
++;;;
++;;; C is called through koffi, https://koffi.dev. There's no C compiler here, so what it knows, as the library of a function and
++;;; the offset of a member, is in the options of the forms. (import (c "header.h")) finds them.
++
++;;; pointers: foreign objects with one of these
++;;;
++;;; `address` is an integer, or #f after free-pointer. `memory` is the buffer of JavaScript that it's in if it's from here, and
++;;; `outer` the pointer whose memory it's in: they live as long as the pointer. `members` has a pair (name . pointer) for each
++;;; pointer that was stored in this struct.
++(defstruct Place (address tags memory outer members) final: #t)
++
++(defrules foreign-value ()
++  ((_ f) (##inline-host-expression "@foreign2host@(@1@)" f)))
++(def (make-foreign-pointer address tags memory)
++  => :foreign
++  (:- (##inline-host-expression "@host2foreign@(@1@)" (Place address tags memory #f [])) :foreign))
++
++;; an object of JavaScript is a foreign object too, but no pointer
++(def (pointer? obj) => :boolean
++  (and (foreign? obj) (Place? (foreign-value obj))))
++
++(def (place p) => Place
++  (:- (foreign-value p) Place))
++
++(def (pointer-tags (p : :foreign))
++  => (Maybe :list)
++  (let (value (foreign-value p))
++    (and (Place? value) (Place-tags value))))
++
++(def (released? p) (not (Place-address (place p))))
++(def (outer-of p) (Place-outer (place p)))
++
++;; Only for what comes from `allocate` and the procedures of this module. The buffer is freed by the garbage collector
++(def (free-pointer (p : :foreign))
++  => :void
++  (using (at (place p) :- Place)
++    (set! at.address #f)
++    (set! at.memory #f)
++    (set! at.outer #f)
++    (set! at.members [])
++    (void)))
++
++(def (keep-member! p name value)
++  (using (at (place p) :- Place)
++    (let (others (filter (lambda (m) (not (eq? (car m) name))) at.members))
++      (set! at.members (if value [(cons name value) . others] others)))))
++
++(def (kept-member p name)
++  (let (known (assq name (Place-members (place p))))
++    (and known (cdr known))))
++
++(def (part-of p outer (tags : :list))
++  => :foreign
++  (using (at (place p) :- Place)
++    (set! at.outer outer)
++    (set! at.tags tags)
++    (:- p :foreign)))
++
++(def (permanent-tags tag) [tag])
++(def (tagged p tag) => :foreign (:- (%tag p [tag]) :foreign))
++(def (with-tags p tags) (and p (%tag p tags)))
++
++(def (raise-no-memory)
++  (error "there's no memory for C"))
++
++;;; koffi
++;;;
++;;; It's only loaded for the first call, so that a program where it isn't there can still load. `argument` and `result` are how
++;;; an integer goes through: as a number if that's exact, and otherwise as its digits.
++
++(def c-object #f)
++(def (C)
++  (or c-object
++      (let (c (js "(() => {
++  let koffi;
++  try {
++    const { createRequire } = process.getBuiltinModule('module');
++    const from = (file) => { try { return createRequire(file)('koffi'); } catch (e) { return e; } };
++    koffi = from(process.argv[1] ?? process.cwd() + '/');
++    if (koffi instanceof Error) koffi = from(process.cwd() + '/');
++    if (koffi instanceof Error) throw koffi;
++  } catch (e) {
++    throw new Error('C can only be called in Node, Bun or Deno, and with the package koffi installed: ' + e.message);
++  }
++  const libraries = new Map();
++  const load = (name) => {
++    let library = libraries.get(name);
++    if (!library) libraries.set(name, library = koffi.load(name === false ? null : name));
++    return library;
++  };
++  const argument = (x) => typeof x === 'string' ? BigInt(x) : x;
++  const pointer = (x) => x === false ? null : typeof x === 'object' ? x : BigInt(x);
++  const exact = (x) => typeof x !== 'bigint' ? x : x >= -9007199254740991n && x <= 9007199254740991n ? Number(x) : String(x);
++  const result = (x) => x === null || x === undefined ? false : exact(x);
++  const bytes = (p, offset, size) => new Uint8Array(koffi.view(BigInt(p) + BigInt(offset), size));
++  // the bytes of a bit-field as one integer, for a machine that is little-endian
++  const bits = (p, offset, start, width) => {
++    const at = bytes(p, offset + (start >> 3), ((start & 7) + width + 7) >> 3);
++    return [at, at.reduceRight((n, b) => n << 8n | BigInt(b), 0n), BigInt(start & 7), (1n << BigInt(width)) - 1n];
++  };
++  return {
++    size: (type) => koffi.sizeof(type),
++    func: (library, name, type, types) => {
++      const f = load(library).func(name, type, types);
++      const into = types.map((t) => t === 'void *' ? pointer : argument);
++      return (...args) => result(f(...args.map((x, i) => into[i](x))));
++    },
++    variable: (library, name, type, array) => {
++      const p = load(library).symbol(name);
++      return () => result(array ? type === 'str' ? koffi.decode.string(p) : p : koffi.decode(p, type));
++    },
++    allocate: (size) => {
++      const buffer = new Uint8Array(new ArrayBuffer(Math.max(size, 1)));
++      return [exact(koffi.address(buffer)), { buffer }];
++    },
++    copyOut: (p, to, offset, size) => { if (size) to.set(bytes(p, offset, size)); },
++    copyIn: (p, from, offset, size) => { if (size) bytes(p, offset, size).set(from.subarray(0, size)); },
++    string: (p) => koffi.decode.string(BigInt(p)),
++    load: (p, offset, type) => result(koffi.decode(BigInt(p), offset, type)),
++    store: (p, offset, type, x) => {
++      koffi.encode(BigInt(p), offset, type, type === 'void *' ? pointer(x) : type === 'char' ? x << 24 >> 24 : argument(x));
++    },
++    loadBits: (p, offset, start, width, signed) => {
++      const [, n, shift, mask] = bits(p, offset, start, width), x = n >> shift & mask;
++      return exact(signed ? BigInt.asIntN(width, x) : x);
++    },
++    storeBits: (p, offset, start, width, x) => {
++      const [at, n, shift, mask] = bits(p, offset, start, width);
++      let rest = n & ~(mask << shift) | (BigInt(x) & mask) << shift;
++      at.forEach((_, i) => { at[i] = Number(rest & 255n); rest >>= 8n; });
++    },
++  };
++})()"))
++        (set! c-object c)
++        c)))
++
++;; an integer to JavaScript and back
++(def (integer->js n)
++  (if (<= -9007199254740991 n 9007199254740991) n (number->string n)))
++(def (js->integer x)
++  (cond ((string? x) (string->number x)) ((flonum? x) (inexact->exact x)) (else x)))
++
++(def (live-address p)
++  (integer->js (Place-address (place p))))
++
++(def (%address p) (or (Place-address (place p)) 0))
++(def (%allocate size)
++  (let* ((r (js-call (C) 'allocate size)) (r (if (vector? r) (vector->list r) r)))
++    (make-foreign-pointer (js->integer (car r)) [] (cadr r))))
++(def (%at address) (make-foreign-pointer address [] #f))
++(def (%tag p tags)
++  (set! (Place-tags (place p)) tags)
++  p)
++(def (%copy-out p bytes offset size) (js-call (C) 'copyOut (live-address p) bytes offset size))
++(def (%copy-in p bytes offset size) (js-call (C) 'copyIn (live-address p) bytes offset size))
++(def (%string p) (js-call (C) 'string (live-address p)))
++
++;;; cells
++
++(def (size-of name)
++  (let (size #f)
++    (lambda () (or size (begin (set! size (js->integer (js-call (C) 'size name))) size)))))
++(def long-size (size-of "long"))
++(def pointer-size (size-of "void *"))
++
++;; in the byte order of the machine
++(def (float-ref (bytes : :u8vector) size)
++  (exact->inexact
++   (if (eqv? size 4)
++     (js "new Float32Array(@1@.slice(0, 4).buffer)[0]" bytes)
++     (js "new Float64Array(@1@.slice(0, 8).buffer)[0]" bytes))))
++(def (float-set! (bytes : :u8vector) size x)
++  (if (eqv? size 4)
++    (js! "@1@.set(new Uint8Array(new Float32Array([@2@]).buffer))" bytes x)
++    (js! "@1@.set(new Uint8Array(new Float64Array([@2@]).buffer))" bytes x)))
++
++;;; what the forms use
++
++(def (address->pointer address tags) (%tag (%at address) tags))
++
++(def (convert-number value who index type)
++  (case type
++    ((bool) (and value #t))
++    ((float double) (real->flonum value))
++    ((char) (convert-char value who index))
++    (else
++     (if (and (exact-integer? value) (in-range? value (cell-layout type)))
++       (integer->js value)
++       (raise
++        (ContractViolation
++         (string-append "argument " (number->string index) " has to be an integer in the range of " (symbol->string type))
++         where: who irritants: [value]))))))
++
++;; `kind` and `tags` are for convert-argument, or `kind` is #f for a number
++(def (call-argument value who index type kind tags)
++  (if kind
++    (let (value (convert-argument value who index kind tags))
++      (if (foreign? value) (live-address value) value))
++    (convert-number value who index type)))
++
++;; `arguments` are only here to live until C returned, as the memory of a pointer goes away with it
++(def (convert-result value type . arguments)
++  (case type
++    ((void) (void))
++    ((bool string) value)
++    ((float double) (exact->inexact value))
++    (else
++     (if (pair? type)
++       (and value (address->pointer (js->integer value) (cdr type)))
++       (js->integer value)))))
++
++;; the name of the type for koffi
++(def (koffi-type type)
++  (case type
++    ((string) "str")
++    ((unsigned-int8) "uint8")
++    ((unsigned-int16) "uint16")
++    ((unsigned-int32) "uint32")
++    ((unsigned-int64) "uint64")
++    ((ssize_t ptrdiff_t) "intptr_t")
++    (else
++     (if (pair? type)
++       "void *"
++       (list->string (map (lambda (c) (if (eqv? c #\-) #\space c)) (string->list (symbol->string type))))))))
++
++;; the function of JavaScript, made the first time
++(def (lazy-function method . arguments)
++  (let (f #f)
++    (lambda () (or f (begin (set! f (apply js-call (C) method arguments)) f)))))
++
++;; `bits` is #f, or (start . width) for a bit-field
++(def (load-member p type offset bits)
++  (if bits
++    (let (n (js-call (C) 'loadBits (live-address p) offset (car bits) (cdr bits) (signed-type? type)))
++      (if (eq? type 'bool) (not (eqv? n 0)) (js->integer n)))
++    (convert-result (js-call (C) 'load (live-address p) offset (koffi-type type)) type)))
++
++(def (store-member! p value who type offset bits)
++  => :void
++  (let (value (convert-number value who 2 type))
++    (if bits
++      (js-call (C) 'storeBits (live-address p) offset (car bits) (cdr bits) (if (eq? type 'bool) (if value 1 0) value))
++      (js-call (C) 'store (live-address p) offset (koffi-type type) value))
++    (void)))
++
++(def (signed-type? type)
++  (case type ((bool) #f) ((char) #t) (else (cdr (cell-layout type)))))
++
++;; for address-getter, pointer-getter and pointer-setter
++(def (%address-at offset p) (%at (+ (%address p) offset)))
++(def (%pointer-at offset p)
++  (let (address (js-call (C) 'load (live-address p) offset "void *"))
++    (and address (%at (js->integer address)))))
++(def (%pointer-put! offset p value)
++  (js-call (C) 'store (live-address p) offset "void *" (and value (live-address value))))
++
++;;; the forms
++
++(defrules C-pointer-macrology ()
++  ((_) (begin)))
++
++(begin-syntax
++  ;; the value of an option, or #f
++  (def (option stx key)
++    (let* ((tail (option-tail stx)) (value (and tail (stx-getq key tail))))
++      (and value (stx-e value))))
++
++  (def (symbol-name stx code)
++    (unless (c-name? code)
++      (raise-syntax-error #f "C code needs the C target. In JavaScript this has to be the name of a function or a variable in a library" stx code))
++    code)
++
++  (def (optional-code? stx)
++    (syntax-case stx ()
++      (() #t)
++      ((code) (stx-string? #'code) #t)
++      (_ #f)))
++  (def (code-or-name stx name)
++    (if (stx-pair? stx) (stx-e (stx-car stx)) (symbol->string (stx-e name))))
++
++  ;; the type for koffi and convert-result
++  (def (type-datum spec) (syntax->datum spec)))
++
++;; (def-C-function name (type ...) result ["symbol"] [library: "libz.so.1"])
++;; (def-C-function (name (argument : type) ...) => result ["symbol"] [library: "libz.so.1"])
++;; Without a library, it's looked for in the program itself, which has the C library.
++(defsyntax (def-C-function stx)
++  (def (generate name args specs result code)
++    (with-syntax ((proc name)
++                  (get (car (gentemps [name])))
++                  (library (option stx library:))
++                  (symbol (symbol-name stx code))
++                  (result (type-datum result))
++                  ((type ...) (map type-datum specs))
++                  ((arg ...) args)
++                  ((value ...)
++                   (map (lambda (spec arg index)
++                          (with-syntax ((arg arg) (index index) (type (type-datum spec))
++                                        ((kind . tags) (or (argument-kind spec) [#f])))
++                            #'(call-argument arg 'proc index 'type 'kind 'tags)))
++                        specs args (iota (length args) 1))))
++      #'(begin
++          (def get (lazy-function 'func library symbol (koffi-type 'result)
++                                  (list (koffi-type (if (eq? 'type 'string) '(string char*) 'type)) ...)))
++          (def (proc arg ...)
++            (convert-result (js-apply (get) value ...) 'result arg ...)))))
++
++  (syntax-case (without-options stx) (=> :)
++    ((_ (name (arg : spec) ...) => result . code)
++     (and (identifier? #'name) (stx-andmap identifier? #'(arg ...)) (stx-andmap argument-spec? #'(spec ...))
++          (result-spec? #'result) (optional-code? #'code))
++     (generate #'name #'(arg ...) #'(spec ...) #'result (code-or-name #'code #'name)))
++    ((_ name (spec ...) result . code)
++     (and (identifier? #'name) (stx-andmap argument-spec? #'(spec ...))
++          (result-spec? #'result) (optional-code? #'code))
++     (generate #'name (gentemps #'(spec ...)) #'(spec ...) #'result (code-or-name #'code #'name)))))
++
++;; (def-C-variable name type ["symbol"] [library: "libz.so.1"] [array: #t]), where the value of an array is its address
++(defsyntax (def-C-variable stx)
++  (syntax-case (without-options stx) ()
++    ((_ name type . code)
++     (and (identifier? #'name) (result-spec? #'type) (optional-code? #'code))
++     (with-syntax ((get (stx-identifier #'name "%" #'name))
++                   (type (type-datum #'type))
++                   (library (option stx library:))
++                   (array? (option stx array:))
++                   (symbol (symbol-name stx (code-or-name #'code #'name))))
++       #'(begin
++           (def get
++             (let (f (lazy-function 'variable library symbol (koffi-type 'type) array?))
++               (lambda () (convert-result (js-apply (f)) 'type))))
++           (defsyntax name
++             (lambda (stx)
++               (syntax-case stx ()
++                 (id (identifier? #'id) #'(get))
++                 ((_ arg (... ...)) #'((get) arg (... ...)))))))))))
++
++(defsyntax (def-C-value stx)
++  (raise-syntax-error #f "only the C compiler knows this value, and it isn't there for JavaScript" stx))
++(defsyntax (def-C-values stx)
++  (raise-syntax-error #f "only the C compiler knows these values, and it isn't there for JavaScript" stx))
++
++;; As in C, but each member needs offset:, and bits: (start . width) if it's a bit-field, and the struct needs size:
++(defsyntax (def-C-struct/pointer stx)
++  (def (generate name members size tags)
++    (def (accessor (m : Member) suffix) (stx-identifier m.name name "-" m.name suffix))
++    (def (needed value what where)
++      (or value (raise-syntax-error #f (string-append "in JavaScript, this needs " what) stx where)))
++    (def (getter (m : Member))
++      (with-syntax ((proc (accessor m "")) (member m.name) (tags tags) (type (type-datum m.spec)) (own (member-tags m.spec))
++                    (offset (needed m.offset "offset:" m.name)) (bits m.bits))
++        (case (member-kind m.spec)
++          ((address) #'(def proc (address-getter 'proc 'tags 'own %address-at offset)))
++          ((pointer) #'(def proc (pointer-getter 'proc 'tags 'member 'own %pointer-at offset)))
++          ((string) #'(def (proc p) (load-member (struct-argument p 'proc 'tags) 'string offset #f)))
++          (else #'(def (proc p) (load-member (struct-argument p 'proc 'tags) 'type offset 'bits))))))
++    (def (setter (m : Member))
++      (with-syntax ((proc (accessor m "-set!")) (member m.name) (tags tags) (type (type-datum m.spec)) (own (member-tags m.spec))
++                    (kind (member-kind m.spec)) (offset m.offset) (bits m.bits))
++        (case (member-kind m.spec)
++          ((pointer string) #'(def proc (pointer-setter 'proc 'tags 'member 'kind 'own %pointer-put! offset)))
++          (else
++           #'(def (proc p value) (store-member! (struct-argument p 'proc 'tags) value 'proc 'type offset 'bits))))))
++    (with-syntax ((size-name (stx-identifier name name "::size"))
++                  (make (stx-identifier name "make-" name))
++                  (size (needed size "size:" name))
++                  (tags tags)
++                  ((get ...) (map getter members))
++                  ((put ...) (map setter (filter (lambda (m) (not (Member-read-only? m))) members))))
++      #'(begin
++          (def size-name size)
++          (def (make) (allocate-struct size 'tags))
++          get ... put ...)))
++
++  (syntax-case stx ()
++    ((_ name (member ...) . options)
++     (and (identifier? #'name) (stx-plist? #'options))
++     (let ((size (stx-getq size: #'options))
++           (tags (stx-getq tags: #'options)))
++       (generate #'name (map parse-member #'(member ...))
++                 (and size (stx-e size))
++                 (if tags (syntax->datum tags) [(string->symbol (string-append (symbol->string (stx-e #'name)) "*"))]))))))
+diff --git a/src/std/ffi/pointer-test-support.ss b/src/std/ffi/pointer-test-support.ss
+new file mode 100644
+index 000000000..14a861d1f
+--- /dev/null
++++ b/src/std/ffi/pointer-test-support.ss
+@@ -0,0 +1,88 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Compiled native support for pointer-test: bindings for some C code.
++(import :std/ffi :std/ffi/pointer)
++(export #t)
++
++(C-include "<string.h>" "<limits.h>")
++(C-declare #<<END-C
++struct point { int x, y; };
++enum { AN_ENUM = 7 };
++#define BIG 0xffffffffffffffffULL
++#define RATIO 1.5
++#define GREETING "h\xc3\xa9llo"
++#define NOWHERE ((struct point *)0)
++static int counter = 3;
++static int evaluations = 0;
++static unsigned long long evaluated(unsigned long long n) { evaluations++; return n; }
++static short below(void) { evaluations++; return -5; }
++static int add(int a, int b) { return a + b; }
++static double half(double x) { return x / 2; }
++static int code(char c) { return c; }
++static struct point *shared(void) { static struct point p = {3, 4}; return &p; }
++static int point_x(const struct point *p) { return p ? p->x : -1; }
++static void fill(int *out, double *d) { *out = -7; *d = 0.25; }
++static int sum(const unsigned char *bytes, size_t n) { int s = 0; while (n--) s += *bytes++; return s; }
++static const char *name(int i) { return i ? "caf\xe9" : 0; }
++static void bump(void) { counter++; }
++END-C
++)
++(C-pointer-macrology)
++
++(def-C-function add (int int) int)
++(def-C-function (half (x : double)) => double)
++(def-C-function code (char) int)
++(def-C-function shared () (pointer point*))
++(def-C-function (get-x (p : (pointer point*))) => int "point_x")
++(def-C-function fill ((memory int*) (memory double*)) void)
++(def-C-function sum ((bytes |unsigned char*|) size_t) int)
++(def-C-function name (int) string)
++(def-C-function bump () void)
++(def-C-function string-size (string) size_t "strlen")
++(def-C-function find-text (string string) (pointer char*) "strstr")
++;; code instead of a name
++(def-C-function (get-y (p : (pointer point*))) => int
++  "struct point *p = GERBIL_POINTER(___arg1); ___return(p->y);")
++
++(def-C-variable counter int)
++(def-C-variable next-counter int "counter + 1")
++
++(def-C-value AN_ENUM integer)
++(def-C-value RATIO double)
++(def-C-value GREETING string)
++(def-C-value NOWHERE (pointer point*))
++(def-C-values integer BIG INT_MIN (minus-one "-1") (size-of-point "sizeof(struct point)"))
++;; each expression is evaluated once
++(def-C-variable evaluations int)
++(def-C-value once integer "++evaluations")
++(def-C-values integer (big-once "evaluated(BIG)") (below-once "below()") (byte-once "(unsigned char)evaluated(255)"))
++
++(C-declare #<<END-C
++typedef struct person {
++  const char *name;
++  struct point at;
++  int scores[3];
++  char initial;
++  unsigned flag : 3;
++  int below : 4;
++  double height;
++  struct person *next;
++  union { int whole; unsigned char parts[4]; } mixed;
++  const int fixed;
++  unsigned long long large;
++} person;
++static person *last;
++static void remember(person *p) { last = p; }
++static const char *remembered_name(void) { return last->name; }
++static int sum_x(const person *p) { int n = 0; for (; p; p = p->next) n += p->at.x; return n; }
++END-C
++)
++(def-C-struct/pointer point ((x int) (y int)))
++(def-C-struct/pointer person
++  ((name string) (at (address point*)) (scores (address int*)) (initial char) (flag unsigned-int) (below int) (height double)
++   (next (pointer person*)) (whole int path: "mixed.whole") (parts (address |unsigned char*|) path: "mixed.parts")
++   (fixed int read-only: #t) (large unsigned-long-long))
++  c-type: "person")
++(def-C-function remember ((pointer person*)) void)
++(def-C-function (remembered-name) => string "remembered_name")
++(def-C-function (sum-x (p : (pointer person*))) => int "sum_x")
+diff --git a/src/std/ffi/pointer-test.ss b/src/std/ffi/pointer-test.ss
+new file mode 100644
+index 000000000..17857ac06
+--- /dev/null
++++ b/src/std/ffi/pointer-test.ss
+@@ -0,0 +1,107 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; :std/ffi/pointer unit-tests
++(import :std/test
++        :std/error
++        :std/iter
++        :std/ffi/pointer
++        (prefix-in ./pointer-test-support c-))
++(export pointer-test)
++
++(def (message thunk)
++  (with-catch (lambda (e) (if (Error? e) (Error-message e) (call-with-output-string "" (cut display-exception e <>))))
++              (lambda () (thunk) "no error")))
++(def (message-has? text thunk)
++  (let (str (message thunk))
++    (or (and (string-contains str text) #t) str)))
++
++(def pointer-test
++  (test-suite "C functions with checked arguments"
++    (test-case "numbers"
++      (check (c-add 2 3) => 5)
++      (check (c-half 3) => 1.5)
++      (check (c-code 65) => 65)
++      (check (message (cut c-code 300)) => "argument 1 has to be an integer in the range of char")
++      (check (message-has? "contract violation" (cut c-half 'x)) => #t))
++    (test-case "pointers"
++      (let (p (c-shared))
++        (check (pointer-tags p) => '(point*))
++        (check [(c-get-x p) (c-get-y p) (c-get-x #f)] => [3 4 -1])
++        (check (c-get-x (pointer-cast p 'void*)) => 3)
++        (check (message (cut c-get-x (pointer-cast p 'other*))) => "argument 1 has to be a pointer (point*) or #f")
++        (check (message (cut c-get-x (u8vector 1 0 0 0))) => "argument 1 has to be a pointer (point*) or #f")))
++    (test-case "tags stay when the garbage collector runs"
++      (let* ((pointers (map (lambda (i) (allocate 8 (if (even? i) 'even* 'odd*))) (iota 100)))
++             (cast (pointer-cast (car pointers) 'cast*)))
++        (for-each (lambda (_) (##gc) (map list (iota 100000))) (iota 4))
++        (check (map (lambda (p) (car (pointer-tags p))) pointers) => (map (lambda (i) (if (even? i) 'even* 'odd*)) (iota 100)))
++        (check (pointer-tags cast) => '(cast*))))
++    (test-case "bytes and cells"
++      (check (c-sum (u8vector 1 2 3) 3) => 6)
++      (check (c-sum (bytes->pointer (u8vector 1 2 3)) 2) => 3)
++      (check (message-has? "argument 1 has to be a u8vector" (cut c-sum "abc" 3)) => #t)
++      (let ((i (make-cell 'int)) (d (make-cell 'double)))
++        (c-fill i d)
++        (check [(cell-ref i) (cell-ref d)] => [-7 .25])))
++    (test-case "strings"
++      (check (c-string-size "héllo") => 6)
++      (check (message-has? "#\\nul" (cut c-string-size "a\x0;b")) => #t)
++      (check [(c-name 0) (c-name 1)] => [#f "caf\xfffd;"])
++      (let (text (string->pointer "a needle"))
++        (check (pointer->string (c-find-text text "need")) => "needle")
++        (free-pointer text)
++        (check (message (cut c-string-size text)) => "this pointer was freed")))
++    (test-case "variables are read each time"
++      (let (before c-counter)
++        (c-bump)
++        (check [c-counter c-next-counter] => [(+ before 1) (+ before 2)])))
++    (test-case "values of any size"
++      ;; an expression is evaluated once
++      (check [c-once c-big-once c-below-once c-byte-once c-evaluations] => [1 (1- (expt 2 64)) -5 255 4])
++      (check [c-AN_ENUM c-BIG c-INT_MIN c-minus-one c-size-of-point]
++             => [7 (1- (expt 2 64)) (- (expt 2 31)) -1 8])
++      (check [c-RATIO c-GREETING c-NOWHERE] => [1.5 "héllo" #f]))
++    (test-case "members of a struct"
++      (let (p (c-make-person))
++        (check [c-point::size (pointer-tags p) (c-person-name p) (c-person-height p) (c-person-next p)]
++               => [8 '(person*) #f 0. #f])
++        (c-person-initial-set! p 65)
++        (c-person-flag-set! p 9)                    ; it has 3 bits
++        (c-person-below-set! p -3)
++        (c-person-height-set! p 3/2)
++        (c-person-large-set! p (1- (expt 2 64)))
++        (c-person-whole-set! p 258)
++        (check [(c-person-initial p) (c-person-flag p) (c-person-below p) (c-person-height p) (c-person-large p)]
++               => [65 1 -3 1.5 (1- (expt 2 64))])
++        (check [(c-person-whole p) (u8vector-length (pointer->bytes (c-person-parts p) 4)) (c-person-fixed p)] => [258 4 0])
++        (c-point-x-set! (c-person-at p) 7)
++        (check [(c-point-x (c-person-at p)) (c-sum-x p)] => [7 7])
++        (pointer-copy! (c-person-scores p) (u8vector 1 2 3 4) 4)
++        (check (pointer->bytes (pointer+ (c-person-scores p) 4) 4) => (u8vector 1 2 3 4))
++        (check (message (cut c-person-name #f)) => "argument 1 has to be a pointer (person*), and is NULL")
++        (check (message (cut c-person-name (c-shared))) => "argument 1 has to be a pointer (person*) or #f")
++        (check (message (cut c-person-next-set! p (c-shared))) => "argument 2 has to be a pointer (person*) or #f")
++        (check (message (cut c-person-initial-set! p 300)) => "argument 2 has to be an integer in the range of char")))
++    (test-case "a struct keeps what is stored in it"
++      (let ((p (c-make-person)) (n (c-make-person)))
++        (c-person-name-set! p "zoë")
++        (c-person-next-set! p n)
++        (c-remember p)
++        (for (_ (in-range 5)) (##gc) (make-u8vector 100000 255))
++        (check [(c-person-name p) (c-remembered-name)] => ["zoë" "zoë"])
++        (check (eq? (c-person-next p) n) => #t)
++        ;; and what was stored there isn't kept any more after this
++        (c-person-next-set! n p)
++        (c-person-next-set! n #f)
++        (check [(c-person-next n) (pointer-tags p)] => [#f '(person*)])
++        (c-person-name-set! p #f)
++        (check (c-person-name p) => #f)))
++    (test-case "a pointer into memory keeps that alive"
++      (let ((at (c-person-at (let (p (c-make-person)) (c-point-y-set! (c-person-at p) 12) p)))
++            (cast (pointer-cast (bytes->pointer (u8vector 1 2 3)) 'char*)))
++        (for (_ (in-range 5)) (##gc) (make-u8vector 100000 255))
++        (check [(c-point-y at) (pointer->bytes cast 3)] => [12 (u8vector 1 2 3)]))
++      ;; unless it's freed by hand
++      (let* ((p (c-make-person)) (at (c-person-at p)))
++        (free-pointer p)
++        (check (message (cut c-point-x at)) => "this pointer was freed")))))
+diff --git a/src/std/ffi/pointer.md b/src/std/ffi/pointer.md
+new file mode 100644
+index 000000000..e405424af
+--- /dev/null
++++ b/src/std/ffi/pointer.md
+@@ -0,0 +1,357 @@
++# C functions with checked arguments
++
++## Overview
++
++Bind functions, variables and values of C whose arguments are checked before the call. A string, bytes, or a pointer of the
++right type can be an argument, and one of another type is an error that names it. The module also has the members of a struct, and
++memory of C for their callers. [`:c/import`](../../lang/c/import.md) makes these forms from a header.
++
++This checks what an argument is, not what C does with it. The caller still has to know, from the documentation of the C library:
++
++- whether `NULL` is allowed. `#f` is always accepted for a pointer, and a function that doesn't expect it can crash
++- how large a buffer has to be. A u8vector, a cell or a pointer goes to C without its size
++- whether bytes need a zero at the end. A string gets one, and a u8vector doesn't
++- how long an address is valid, and who frees it. What C has freed can't be recognized, and a pointer that a C function returns
++  doesn't keep alive what it points into. The ones from the procedures here do, see [Lifetimes](#lifetimes)
++
++```scheme
++(import :std/ffi :std/ffi/pointer)
++```
++
++Save this as `length.ss` and compile it with `gxc -exe -o length length.ss`. `./length` prints `6`, `needle` and
++`18446744073709551615`.
++
++```scheme
++(import :std/ffi :std/ffi/pointer)
++(export main)
++(C-include "<string.h>" "<stdint.h>")
++(C-pointer-macrology)
++
++(def-C-function strlen (string) size_t)
++(def-C-function (find-text (text : string) (part : string)) => (pointer char*) "strstr")
++(def-C-value UINT64_MAX integer)
++
++(def (main . args)
++  (displayln (strlen "héllo"))
++  (let (text (string->pointer "a needle"))
++    (displayln (pointer->string (find-text text "need")))
++    (free-pointer text))
++  (displayln UINT64_MAX))
++```
++
++Use `def-C` and `def-C-lambda` of [`:std/ffi`](../ffi.md) where the caller is your own code and has checked its arguments. They do
++less for each call.
++
++## Exports
++
++| Binding | Purpose |
++| --- | --- |
++| [`C-pointer-macrology`](#c-pointer-macrology) | Install the C support macros. |
++| [`def-C-function`](#def-c-function) | Bind a function with checked arguments. |
++| [`def-C-variable`](#def-c-variable) | Read a variable each time it is used. |
++| [`def-C-value`](#def-c-value), [`def-C-values`](#def-c-values) | Bind constants, of any size and type. |
++| [`def-C-struct/pointer`](#def-c-structpointer) | Make a struct, and read and set its members. |
++| [`allocate`](#allocate), [`free-pointer`](#free-pointer) | Memory of C. |
++| [`bytes->pointer`](#bytes-pointer), [`string->pointer`](#string-pointer) | Copy into new memory. |
++| [`pointer-copy!`](#pointer-copy) | Copy into memory that is there. |
++| [`pointer->bytes`](#pointer-bytes), [`pointer->string`](#pointer-string) | Copy out of memory. |
++| [`pointer?`](#pointer), [`pointer-tags`](#pointer-tags), [`pointer-address`](#pointer-address), [`pointer-cast`](#pointer-cast), [`pointer+`](#pointer-1) | Inspect a pointer, or make one from it. |
++| [`make-cell`](#make-cell), [`cell?`](#cell), [`cell-ref`](#cell-ref), [`cell-set!`](#cell-set) | Room for one value that C writes. |
++
++## Types
++
++| Type | Argument | Result or value |
++| --- | --- | --- |
++| a type of `c-lambda`, as `int`, `size_t`, `bool`, or one of `def-C-type` | what `c-lambda` takes | what it returns |
++| `float`, `double` | a real number | a flonum |
++| `char` | an integer | an integer |
++| `string` | a string, a u8vector, a `char*` or `#f` | a string or `#f` |
++| `(pointer tag ...)` | a pointer with one of the tags, or `#f` | a pointer with the tags, or `#f` for `NULL` |
++| `(bytes tag ...)` | also a u8vector or a cell | |
++| `(memory tag ...)` | the same, for a pointer to a number or to a pointer | |
++| `(string tag ...)` | also a string or a u8vector | |
++| `integer` | | an exact integer of any size and sign, for `def-C-value` and `def-C-values` |
++| `(address tag ...)` | | a pointer to a struct or an array within a struct, for a member of `def-C-struct/pointer` |
++
++A tag is the name of a pointer type, as `sqlite3*`. A pointer is a foreign object with tags, as from `def-C-type/pointer`. As in C,
++`void*` goes with every other tag.
++
++A string goes to C as a temporary copy in UTF-8, and one with a `#\nul` in it is an error. Its address, like that of a u8vector, is
++only valid during the call. If C keeps it or returns a pointer into it, use `string->pointer` or `bytes->pointer`. Nothing checks
++that a u8vector is large enough. In a string from C, a byte that isn't UTF-8 becomes U+FFFD.
++
++## JavaScript
++
++These forms also work in JavaScript, in Node, Bun and Deno, where the package [koffi](https://koffi.dev) calls C. There's no C compiler
++in between, so what it would know has to be in the options. They are ignored for the C target, so the same form can be used for both:
++
++| Form | Options |
++| --- | --- |
++| `def-C-function` | `library: "libz.so.1"`, the file of the library. Without it, the function is looked for in the program itself, which has the C library |
++| `def-C-variable` | `library:`, and `array: #t` for an array, whose value is its address |
++| `def-C-struct/pointer` | `size:` for the struct, and `offset:` for each member, in bytes. For a bit-field also `bits: (start . width)`, in bits from the offset |
++
++```scheme
++(def-C-function strlen (string) size_t)
++(def-C-function zlibVersion () string library: "libz.so.1")
++(def-C-struct/pointer point ((x double offset: 0) (y double offset: 8)) size: 16)
++```
++
++[`:c/import`](../../lang/c/import.md#javascript) finds all of these in a header. By hand, the differences are:
++
++- A function or a variable is a name in a library, not C code. `def-C-value` and `def-C-values` are errors, as only the C compiler
++  knows the values. `:std/ffi`, with `C-declare` and `C-include`, is for the C target.
++- The size of a struct, the offsets and the file of a library can be other ones on another system. Nothing checks them.
++- koffi is looked for at the first call, so a program that makes none runs without it. In a browser the call is an error.
++- `free-pointer` only drops the memory, and the garbage collector frees it. Using the pointer is an error at once.
++
++## Lifetimes
++
++Memory from `allocate`, `bytes->pointer`, `string->pointer` and `make-name` of a struct is freed when Gerbil has no pointer to it any
++more, or by `free-pointer`. To Gerbil, these also keep it alive:
++
++- a pointer into it, from `pointer-cast`, `pointer+` or an `(address ...)` member. After `free-pointer` of the outer one, using the
++  inner one is an error
++- a struct in which it was stored, with the setter of a member, until the member is set to something else
++
++C isn't seen: if a library keeps an address, keep the pointer in Gerbil for as long. And structs that were stored in each other, in
++a circle, are only freed when `free-pointer` is called for one of them, or a member is set to `#f`.
++
++## Reference
++
++### Macros
++
++#### C-pointer-macrology
++
++```scheme def
++(C-pointer-macrology)
++```
++
++Include once in a module that uses the forms below, after its headers.
++
++#### def-C-function
++
++```scheme def
++(def-C-function name (type ...) result "code")
++(def-C-function (name (argument : type) ...) => result "code")
++```
++
++The code is optional. It's the name of the function in C, if that isn't `name`, or C code that ends with `___return`, as for
++`def-C-lambda`. In such code, `GERBIL_POINTER(___arg1)` is the address for an argument that is a string or a pointer.
++
++#### def-C-variable
++
++```scheme def
++(def-C-variable name type "expression")
++```
++
++Each use of `name` evaluates the expression, which is `name` if it's left out.
++
++#### def-C-value
++
++```scheme def
++(def-C-value name type "expression")
++```
++
++Evaluate the expression, or `name`, once, when the module is loaded. It can be an `enum` constant, and an integer has its own size and
++sign. `def-C-const` of `:std/ffi` is for macros with a small integer: it's 0 for an `enum` constant and for a name that isn't defined,
++which is an error of the C compiler here.
++
++#### def-C-values
++
++```scheme def
++(def-C-values type name ... (name "expression") ...)
++```
++
++The same for many values of one type. They share one function in C.
++
++#### def-C-struct/pointer
++
++```scheme def
++(def-C-struct/pointer name ((member type option ...) ...) c-type: "struct name" tags: (name* ...))
++```
++
++For a struct or a union in memory of C, by its pointers. It defines:
++
++| Binding | |
++| --- | --- |
++| `(make-name)` | a new one, with zeros |
++| `name::size` | its size in bytes |
++| `(name-member p)` | the value of a member |
++| `(name-member-set! p value)` | set it |
++
++The types are those [above](#types). `(address tag ...)` is for a struct or an array within the struct, and gives a pointer to it, so
++there's no setter. The options of a member are `path: "inner.x"`, if that isn't its name in C, and `read-only: #t` for one without a
++setter. `c-type:` and `tags:` are optional, and are `"struct name"` and `(name*)` without them. The C compiler knows the offsets, so
++the members can be in any order, and only those that are needed have to be there.
++
++```scheme
++(C-declare "struct point { double x, y; }; struct shape { const char *name; struct point at; struct shape *next; };")
++(def-C-struct/pointer point ((x double) (y double)))
++(def-C-struct/pointer shape ((name string) (at (address point*)) (next (pointer shape*))))
++
++(def s (make-shape))
++(shape-name-set! s "box")
++(point-x-set! (shape-at s) 3)
++(point-x (shape-at s))            ; => 3.
++```
++
++A string that is stored is copied, and the struct keeps the copy. If C allocated the struct, or frees what its members point to, set
++them with a function of the library, not with a setter.
++
++`def-C-struct` of [`:std/ffi`](../ffi.md#def-c-struct) is another thing: a u8vector with the size of a struct, for the time of a call. The
++garbage collector can move it, so C can't keep its address, and it has no members.
++
++### Procedures
++
++#### allocate
++
++```scheme def
++(def (allocate (size : :fixnum) (tag : :symbol := 'void*))
++  => :foreign)
++```
++
++Allocate `size` bytes that are 0. They are freed when nothing has the pointer any more, or by `free-pointer`.
++
++#### free-pointer
++
++```scheme def
++(def (free-pointer (p : :foreign))
++  => :void)
++```
++
++Free what `allocate`, `bytes->pointer` or `string->pointer` made. Using `p` after that is an error. For other pointers, call what the
++library has for that.
++
++#### bytes->pointer
++
++```scheme def
++(def (bytes->pointer (bytes : :u8vector) (tag : :symbol := 'void*))
++  => :foreign)
++```
++
++Copy the bytes into new memory.
++
++#### string->pointer
++
++```scheme def
++(def (string->pointer (str : :string))
++  => :foreign)
++```
++
++Copy the string into new memory, in UTF-8 with a zero byte at the end. The tag is `char*`.
++
++#### pointer->bytes
++
++```scheme def
++(def (pointer->bytes p (size : :fixnum) (offset : :fixnum := 0))
++  => :u8vector)
++```
++
++Copy `size` bytes from `p` plus `offset`.
++
++#### pointer->string
++
++```scheme def
++(def (pointer->string p)
++  => (Maybe :string))
++```
++
++Copy the text up to a zero byte, from a pointer of any type. For `#f` it's `#f`.
++
++#### pointer?
++
++```scheme def
++(def (pointer? obj)
++  => :boolean)
++```
++
++Whether it is a foreign object. `#f`, for `NULL`, isn't.
++
++#### pointer-tags
++
++```scheme def
++(def (pointer-tags (p : :foreign))
++  => (Maybe :list))
++```
++
++The tags of the pointer.
++
++#### pointer-address
++
++```scheme def
++(def (pointer-address p)
++  => :integer)
++```
++
++The address, which is 0 for `#f`.
++
++#### pointer-cast
++
++```scheme def
++(def (pointer-cast p (tag : :symbol))
++  => (Maybe :foreign))
++```
++
++The same address with another tag. It is a new object, which keeps `p` alive.
++
++#### pointer+
++
++```scheme def
++(def (pointer+ p (offset : :fixnum) (tag : (Maybe :symbol) := #f))
++  => :foreign)
++```
++
++The address that is `offset` bytes after `p`, with the same tags if there is no other one. It keeps `p` alive. Element `i` of an array of
++points is `(pointer+ points (* i point::size))`. Nothing checks that it's within the memory.
++
++#### pointer-copy!
++
++```scheme def
++(def (pointer-copy! p (bytes : :u8vector) (offset : :fixnum := 0))
++  => :void)
++```
++
++Copy all the bytes to `p` plus `offset`. Nothing checks that there is room.
++
++#### make-cell
++
++```scheme def
++(def (make-cell (type : :symbol) (value #f))
++  => Cell)
++```
++
++Room for one value, for an argument through which C returns one. The type is that of a number, as `int`, `size_t`, `double` or `uint8`,
++or a pointer, as `sqlite3*`.
++
++```scheme
++(def db (make-cell 'sqlite3*))
++(sqlite3_open ":memory:" db)
++(sqlite3_close (cell-ref db))
++```
++
++#### cell?
++
++```scheme def
++(def (cell? obj)
++  => :boolean)
++```
++
++Whether it was made by `make-cell`.
++
++#### cell-ref
++
++```scheme def
++(def (cell-ref (c : Cell)))
++```
++
++The value that is there now.
++
++#### cell-set!
++
++```scheme def
++(def (cell-set! (c : Cell) value)
++  => :void)
++```
++
++Store a value. It has to be in the range of the type.
+diff --git a/src/std/ffi/pointer.ss b/src/std/ffi/pointer.ss
+new file mode 100644
+index 000000000..be640675e
+--- /dev/null
++++ b/src/std/ffi/pointer.ss
+@@ -0,0 +1,383 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; C functions, variables and values with checked arguments, and memory of C for their callers
++;;;
++;;; (import (c "header.h")) of :c/import makes these forms from a header.
++;;;
++;;; What depends on the target is in c/pointer.ss and js/pointer.ss. In JavaScript, C is called through koffi, https://koffi.dev,
++;;; which needs Node, Bun or Deno.
++(import (for-syntax :gerbil/expander)
++        :std/error)
++(cond-expand
++  (,(compilation-target? C)
++   (import (only-in :std/ffi C-declare raise-allocation-error))
++   (export unsigned-value))
++  (,(compilation-target? js)
++   (import :std/js)
++   (export address->pointer convert-result call-argument lazy-function koffi-type load-member store-member!
++           %address-at %pointer-at %pointer-put!))
++  (else
++   (syntax-error "unsupported compilation target")))
++(export C-pointer-macrology def-C-function def-C-variable def-C-value def-C-values def-C-struct/pointer
++        allocate free-pointer pointer? pointer-tags pointer-address pointer-cast
++        pointer+ pointer->bytes pointer->string pointer-copy! bytes->pointer string->pointer
++        make-cell cell? cell-ref cell-set!
++        ;; for the code from the macros
++        convert-argument convert-char real->flonum
++        struct-argument allocate-struct address-getter pointer-getter pointer-setter)
++
++;;; pointers
++
++(def (freed? p)
++  (or (released? p)
++      (let (outer (outer-of p))
++        (and outer (freed? outer)))))
++
++(def (pointer-address p)
++  => :integer
++  (if p (:- (%address (check-pointer 'pointer-address p)) :integer) 0))
++
++(def (star-type? tag)
++  (let (str (symbol->string tag))
++    (eqv? (string-ref str (fx1- (string-length str))) #\*)))
++
++;; `p` as another type, as in C. It's a new object, which keeps `p` alive
++(def (pointer-cast p (tag : :symbol))
++  => (Maybe :foreign)
++  (and p (part-of (%at (%address (check-pointer 'pointer-cast p))) p (permanent-tags tag))))
++
++;; `offset` bytes after `p`, with the same type if there's no `tag`. It keeps `p` alive too
++(def (pointer+ p (offset : :fixnum) (tag : (Maybe :symbol) := #f))
++  => :foreign
++  (part-of (%at (+ (%address (check-pointer 'pointer+ p)) offset)) p
++           (if tag (permanent-tags tag) (or (pointer-tags p) '(void*)))))
++
++;; `size` bytes, which are 0. They are freed when nothing has the pointer any more, or by free-pointer
++(def (allocate (size : :fixnum) (tag : :symbol := 'void*))
++  => :foreign
++  (unless (fx>= size 0) (raise-bad-argument allocate "a size" size))
++  (tagged (check-allocation (%allocate size)) tag))
++
++(def (allocate-struct size tags) => :foreign
++  (:- (%tag (allocate size) tags) :foreign))
++
++(def (check-allocation p)
++  (or p (raise-no-memory)))
++
++(def (bytes->pointer (bytes : :u8vector) (tag : :symbol := 'void*))
++  => :foreign
++  (let (p (allocate (u8vector-length bytes) tag))
++    (%copy-in p bytes 0 (u8vector-length bytes))
++    p))
++
++(def (string->pointer (str : :string))
++  => :foreign
++  (bytes->pointer (c-string 'string->pointer str) 'char*))
++
++(def (pointer->bytes p (size : :fixnum) (offset : :fixnum := 0))
++  => :u8vector
++  (check-pointer 'pointer->bytes p)
++  (unless (fx>= size 0) (raise-bad-argument pointer->bytes "a size" size))
++  (let (bytes (make-u8vector size))
++    (%copy-out p bytes offset size)
++    bytes))
++
++;; Copy `bytes` to `p` plus `offset`. Nothing checks that there is room
++(def (pointer-copy! p (bytes : :u8vector) (offset : :fixnum := 0))
++  => :void
++  (%copy-in (check-pointer 'pointer-copy! p) bytes offset (u8vector-length bytes))
++  (void))
++
++;; The text up to a 0, in UTF-8, from a pointer of any type
++(def (pointer->string p)
++  => (Maybe :string)
++  (and p (:- (%string (check-pointer 'pointer->string p)) (Maybe :string))))
++
++(def (check-pointer who p)
++  (if (pointer? p) (check-live p)
++      (raise (ContractViolation "expected a pointer" where: who irritants: [p]))))
++
++;; not after free-pointer, when its address is 0
++(def (check-live p)
++  (if (freed? p) (error "this pointer was freed") p))
++
++;;; cells: memory for one value, for what C writes through a pointer
++;;;
++;;; They have 16 bytes, whatever the type, so C can't write past the end because of a wrong one.
++(defstruct Cell (type bytes value) final: #t)
++
++(def (cell? obj) => :boolean (Cell? obj))
++
++(def cell-types
++  (list->hash-table-eq
++   '((char . (1 . #t)) (signed-char . (1 . #t)) (unsigned-char . (1 . #f)) (short . (2 . #t)) (unsigned-short . (2 . #f))
++     (int . (4 . #t)) (unsigned-int . (4 . #f)) (long-long . (8 . #t)) (unsigned-long-long . (8 . #f))
++     (unsigned-int8 . (1 . #f)) (unsigned-int16 . (2 . #f)) (unsigned-int32 . (4 . #f)) (unsigned-int64 . (8 . #f))
++     (int8 . (1 . #t)) (uint8 . (1 . #f)) (int16 . (2 . #t)) (uint16 . (2 . #f))
++     (int32 . (4 . #t)) (uint32 . (4 . #f)) (int64 . (8 . #t)) (uint64 . (8 . #f)))))
++
++(def (cell-layout type)
++  (case type
++    ((long) (cons (long-size) #t))
++    ((unsigned-long) (cons (long-size) #f))
++    ((size_t uintptr_t) (cons (pointer-size) #f))
++    ((ssize_t ptrdiff_t intptr_t) (cons (pointer-size) #t))
++    (else (hash-get cell-types type))))
++
++;; `type` is the name of a type, such as unsigned-long, size_t, double, or sqlite3* for a pointer
++(def (make-cell (type : :symbol) (value #f))
++  => Cell
++  (unless (or (memq type '(float double)) (star-type? type) (cell-layout type))
++    (raise-bad-argument make-cell "a type of C" type))
++  (let (c (Cell type (make-u8vector 16 0) #f))
++    (when value (cell-set! c value))
++    c))
++
++(def (cell-ref (c : Cell))
++  (cond
++   ((eq? c.type 'float) (float-ref c.bytes 4))
++   ((eq? c.type 'double) (float-ref c.bytes 8))
++   ((star-type? c.type)
++    (let (address (read-integer c.bytes (pointer-size) #f))
++      (cond
++       ((eqv? address 0) #f)
++       ;; the same object, if C didn't change it, so that its memory stays
++       ((and c.value (eqv? address (%address c.value))) c.value)
++       (else (tagged (%at address) c.type)))))
++   (else
++    (with ([size . signed?] (cell-layout c.type))
++      (read-integer c.bytes size signed?)))))
++
++(def (cell-set! (c : Cell) value)
++  => :void
++  (cond
++   ((eq? c.type 'float) (float-set! c.bytes 4 (real->flonum value)))
++   ((eq? c.type 'double) (float-set! c.bytes 8 (real->flonum value)))
++   ((star-type? c.type)
++    (unless (or (not value) (pointer? value))
++      (raise-bad-argument cell-set! "a pointer or #f" value))
++    ;; the cell keeps the memory of the pointer alive
++    (set! c.value value)
++    (write-integer! c.bytes (pointer-size) (pointer-address value)))
++   (else
++    (with ([size . signed?] (cell-layout c.type))
++      (unless (and (exact-integer? value) (in-range? value (cons size signed?)))
++        (raise-bad-argument cell-set! "an integer of this type" c.type value))
++      (write-integer! c.bytes size (modulo value (expt 2 (* 8 size))))))))
++
++(def (in-range? n layout)
++  (let (limit (expt 2 (* 8 (car layout))))
++    (if (cdr layout) (<= (- (quotient limit 2)) n (1- (quotient limit 2))) (< -1 n limit))))
++
++(def little-endian?
++  (eq? (cond-expand (big-endian 'big) (else 'little)) 'little))
++
++(def (byte-index (i : :fixnum) (size : :fixnum))
++  => :fixnum
++  (if little-endian? i (fx- size i 1)))
++
++(def (read-integer (bytes : :u8vector) (size : :fixnum) signed?)
++  (let loop ((i (fx1- size)) (n 0))
++    (if (fx< i 0)
++      (if (and signed? (>= n (expt 2 (1- (* 8 size))))) (- n (expt 2 (* 8 size))) n)
++      (loop (fx1- i) (+ (* n 256) (u8vector-ref bytes (byte-index i size)))))))
++
++(def (write-integer! (bytes : :u8vector) (size : :fixnum) value)
++  (let loop ((i 0) (n value))
++    (when (fx< i size)
++      (u8vector-set! bytes (byte-index i size) (modulo n 256))
++      (loop (fx1+ i) (quotient n 256)))))
++
++;;; arguments
++
++(def (c-string who (str : :string))
++  => :u8vector
++  (when (string-index-of-nul str)
++    (raise (ContractViolation "a string for C can't have a #\\nul in it" where: who irritants: [str])))
++  (##u8vector-append (string->utf8 str) '#u8(0)))
++
++(def (string-index-of-nul (str : :string))
++  (let loop ((i 0))
++    (and (fx< i (string-length str))
++         (or (eqv? (string-ref str i) #\nul) (loop (fx1+ i))))))
++
++;; `kind` says what else than a pointer with one of `tags` it can be:
++;;  - string: a string or a u8vector, for const char*
++;;  - bytes: a u8vector, for void* and pointers to char
++;;  - memory: a u8vector or a cell, for a pointer to a number or to another pointer
++;;  - object: nothing, for a struct and a function
++(def (convert-argument obj who index kind tags)
++  (cond
++   ((not obj) #f)
++   ((pointer? obj)
++    (if (compatible-tags? (pointer-tags obj) tags)
++      (check-live obj)
++      (raise-argument-error obj who index kind tags)))
++   ((and (u8vector? obj) (not (eq? kind 'object))) obj)
++   ((and (cell? obj) (memq kind '(memory bytes))) (Cell-bytes obj))
++   ((and (string? obj) (eq? kind 'string)) (c-string who obj))
++   (else (raise-argument-error obj who index kind tags))))
++
++;; As in C, a void* is compatible with every pointer. A type can have several names, and
++;; one that is the same is enough
++(def (compatible-tags? has wants)
++  (or (not has)
++      (null? has)
++      (memq 'void* wants)
++      (memq 'void* has)
++      (and (ormap (lambda (tag) (memq tag wants)) has) #t)))
++
++(def (raise-argument-error obj who index kind tags)
++  (raise
++   (ContractViolation
++    (string-append "argument " (number->string index) " has to be "
++                   (case kind
++                     ((string) "a string, a u8vector, ")
++                     ((bytes) "a u8vector, ")
++                     ((memory) "a cell, a u8vector, ")
++                     (else ""))
++                   "a pointer (" (symbol->string (car tags)) ") or #f")
++    where: who irritants: [(if (pointer? obj) (pointer-tags obj) obj)])))
++
++;; the first argument of a procedure for a member of a struct
++(def (struct-argument obj who tags)
++  (or (convert-argument obj who 1 'object tags)
++      (raise (ContractViolation
++              (string-append "argument 1 has to be a pointer (" (symbol->string (car tags)) "), and is NULL")
++              where: who irritants: []))))
++
++;; A pointer in a struct is the same object as the one that was stored there, unless C has changed it
++(def (pointer-member p name (value : (Maybe :foreign)) tags)
++  (and value
++       (let (known (kept-member p name))
++         (if (and known (eqv? (%address known) (%address value)))
++           known
++           (with-tags value tags)))))
++
++;; Store `value` with `put`. The struct keeps it alive, also the copy of a string
++(def (pointer-member-set! p name who value kind tags put index)
++  => :void
++  (let (value (if (and (string? value) (eq? kind 'string))
++                (string->pointer value)
++                (convert-argument value who 2 'object tags)))
++    (put index p value)
++    (keep-member! p name value)
++    (void)))
++
++;; The procedures for members that are pointers. They are made here and not by the macro, as a header can have hundreds, and
++;; each would be compiled. `get` and `put` are functions in C, with a case for each `index`.
++(def (address-getter who tags own get index)
++  (lambda (p)
++    (let (p (struct-argument p who tags))
++      (part-of (get index p) p own))))
++(def (pointer-getter who tags name own get index)
++  (lambda (p)
++    (let (p (struct-argument p who tags))
++      (pointer-member p name (get index p) own))))
++(def (pointer-setter who tags name kind own put index)
++  (lambda (p value)
++    (pointer-member-set! (struct-argument p who tags) name who value kind own put index)))
++
++;; It has a sign or not, which depends on the machine
++(def (convert-char n who index)
++  (if (and (fixnum? n) (fx<= -128 n 255)) n
++      (raise (ContractViolation
++              (string-append "argument " (number->string index) " has to be an integer in the range of char")
++              where: who irritants: [n]))))
++
++(def (real->flonum x)
++  (if (flonum? x) x
++      (if (real? x) (exact->inexact x) (raise-bad-argument real->flonum "a real number" x))))
++
++;;; the forms
++;;;
++;;; The type of an argument, a result or a value is one of:
++;;;  - a type of c-lambda, such as int, size_t or double. A char is an integer
++;;;  - string: const char*, as a string
++;;;  - (pointer tag ...): a foreign object with these tags, or #f for NULL
++;;; and for an argument also (string tag ...), (bytes tag ...), (memory tag ...) or (object tag ...), see convert-argument.
++
++(begin-syntax
++  (def (pointer-spec? spec) (stx-pair? spec))
++  (def (string-spec? spec) (eq? (stx-e spec) 'string))
++
++  (def (spec? spec)
++    (or (identifier? spec)
++        (and (stx-list? spec) (fx> (stx-length spec) 1) (stx-andmap identifier? spec))))
++  (def (result-spec? spec)
++    (and (spec? spec) (or (identifier? spec) (eq? (stx-e (stx-car spec)) 'pointer))))
++  (def (argument-spec? spec)
++    (and (spec? spec)
++         (or (identifier? spec) (and (memq (stx-e (stx-car spec)) '(string bytes memory object pointer)) #t))))
++
++  ;; string is short for (string char*), and only a pointer goes to (pointer tag ...)
++  (def (argument-kind spec)
++    (cond
++     ((string-spec? spec) '(string char*))
++     ((not (pointer-spec? spec)) #f)
++     ((eq? (stx-e (stx-car spec)) 'pointer) (cons 'object (syntax->datum (stx-cdr spec))))
++     (else (syntax->datum spec))))
++
++  (def (c-name? str)
++    (and (fx> (string-length str) 0)
++         (not (char-numeric? (string-ref str 0)))
++         (andmap (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (eqv? c #\_))) (string->list str))))
++
++  ;; `library:` and `array:` are at the end of a form, after what's there for C. They are only for JavaScript
++  (def (option-tail stx)
++    (let loop ((rest stx))
++      (cond ((not (stx-pair? rest)) #f)
++            ((stx-keyword? (stx-car rest)) rest)
++            (else (loop (stx-cdr rest))))))
++  (def (without-options stx)
++    (let (tail (option-tail stx))
++      (if tail
++        (begin
++          (unless (stx-plist? tail) (raise-syntax-error #f "Bad syntax; the options are library: and array:" stx))
++          (let loop ((rest stx))
++            (if (stx-keyword? (stx-car rest)) [] (cons (stx-car rest) (loop (stx-cdr rest))))))
++        stx))))
++
++;; (def-C-struct/pointer name ((member type option ...) ...) [c-type: "struct name"] [tags: (name* ...)])
++;;
++;; For a struct in memory of C, by its pointers: make-name, name::size, and name-member and name-member-set! for each member.
++;; The type of a member can also be (address tag ...), for a struct or an array within it: a pointer to that. The options are
++;; path: "inner.x", if that isn't the name in C, and read-only: #t
++(begin-syntax
++  ;; `offset`, and `bits` as (start . width), are only for JavaScript
++  (defstruct Member (name spec path read-only? offset bits) final: #t)
++
++  (def (parse-member stx)
++    (syntax-case stx ()
++      ((name spec . options)
++       (and (identifier? #'name) (stx-plist? #'options)
++            (or (argument-spec? #'spec) (address-spec? #'spec)))
++       (Member #'name #'spec
++               (let (path (stx-getq path: #'options)) (if path (stx-e path) (symbol->string (stx-e #'name))))
++               (or (address-spec? #'spec)
++                   (let (read-only (stx-getq read-only: #'options)) (and read-only (stx-e read-only))))
++               (let (offset (stx-getq offset: #'options)) (and offset (stx-e offset)))
++               (let (bits (stx-getq bits: #'options)) (and bits (syntax->datum bits)))))
++      (_ (raise-syntax-error #f "Bad syntax; a member is (name type option ...)" stx))))
++
++  (def (address-spec? spec)
++    (and (stx-pair? spec) (eq? (stx-e (stx-car spec)) 'address) (stx-list? spec) (fx> (stx-length spec) 1)))
++
++  (def (member-kind spec)
++    (cond
++     ((address-spec? spec) 'address)
++     ((string-spec? spec) 'string)
++     ((pointer-spec? spec) (if (eq? (stx-e (stx-car spec)) 'string) 'string 'pointer))
++     (else 'number)))
++  (def (member-tags spec)
++    (if (pointer-spec? spec) (syntax->datum (stx-cdr spec)) '(char*))))
++
++;;; pointers and calls of each target
++
++(cond-expand
++  (,(compilation-target? C)
++   (include "c/pointer.ss"))
++  (,(compilation-target? js)
++   (include "js/pointer.ss"))
++  (else
++   (syntax-error "unsupported compilation target")))
 diff --git a/src/std/net/mime/struct.ss b/src/std/net/mime/struct.ss
 index c1a560168..1397ae4ba 100644
 --- a/src/std/net/mime/struct.ss

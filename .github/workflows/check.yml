@@ -1,8 +1,8 @@
 # Build Gerbil with target js and the patches, and test what gxc makes of modules for js.
-name: check
+name: check-js-koffi
 on:
   push:
-    branches: ["check/js-merge"]
+    branches: ["check/js-koffi"]
 permissions:
   contents: read
 defaults:
@@ -36,7 +36,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates file gcc g++ git libc6-dev \
-            libsqlite3-dev libssl-dev make nodejs pkg-config procps zlib1g-dev
+            libsqlite3-dev libssl-dev make nodejs npm pkg-config procps zlib1g-dev
       - name: Packages for macOS
         if: runner.os == 'macOS'
         run: |
@@ -58,75 +58,51 @@ jobs:
           cd "$HOME/gerbil"
           ./configure --prefix="$HOME/prefix" --enable-march= --enable-targets=js
           make
-      - name: gxc-test
+      - name: C target
         if: ${{ !cancelled() }}
         run: |
           cd "$HOME/gerbil"
-          ./build.sh test -r '^gxc-test$' gerbil/test/gxc-test.ss
-      - name: All of gxc-test.ss
-        if: ${{ !cancelled() }}
+          ./build.sh test std/ffi/pointer-test.ss std/ffi-test.ss lang/c/import-test.ss
+      - name: The runtime code of lang/c for js, and koffi
         run: |
           cd "$HOME/gerbil"
-          ./build.sh test gerbil/test/gxc-test.ss
-      - name: compiler-test and make-test
-        if: ${{ !cancelled() }}
+          ls build/lib/js/std/ffi build/lib/js/static | grep -i pointer
+          out=$PWD/lang-js; mkdir "$out"
+          (cd src/lang && ../../run.sh gxc -target js -S -O -d "$out" c/unbound.ss c/import.ss)
+          find "$out" -type f
+          cp "$out"/static/*.scm build/lib/js/static/
+          mkdir "$HOME/node" && cd "$HOME/node"
+          npm init -y > /dev/null
+          npm install --registry https://registry.npmjs.org/ koffi@3.5.1
+          node -e "console.log(require('koffi').version)"
+          echo "NODE_PATH=$HOME/node/node_modules" >> "$GITHUB_ENV"
+      - name: The same program in C and in Node
         run: |
           cd "$HOME/gerbil"
-          ./build.sh test gerbil/test/compiler-test.ss
-          ./build.sh test std/make-test.ss
-      - name: A module and a program for each target
+          if [ "$RUNNER_OS" = macOS ]; then sed -i '' 's/libmine\.so/libmine.dylib/' src/lang/c/import-js-test.ss; fi
+          grep -n libmine src/lang/c/import-js-test.ss
+          ./build.sh test lang/c/import-js-test.ss 2>&1 | tee "$HOME/js-test.log"
+          ./run.sh gxtest -v 5 src/lang/c/import-js-test.ss 2>&1 | tee "$HOME/js-test-v.log"
+          ! grep -q skipped "$HOME/js-test-v.log"
+      - name: zlib.h and time.h
         if: ${{ !cancelled() }}
         run: |
-          mkdir "$HOME/try"
-          cd "$HOME/try"
-          cat > lib.ss <<'EOF'
-          (export #t)
-          (begin-syntax (def (twice x) (* 2 x)))
-          (defsyntax (double stx)
-            (syntax-case stx () ((_ n) (twice (stx-e #'n)))))
-          (defstruct Point (x y))
-          (def (norm p) (+ (Point-x p) (Point-y p)))
-          EOF
-          cat > hello.ss <<'EOF'
-          (import ./lib :std/format)
+          mkdir "$HOME/real" && cd "$HOME/real"
+          cat > real.ss <<'EOF'
+          (import :c/import)
+          (import (c "zlib.h" link: "-lz"))
+          (import (c "time.h"))
           (export main)
-          (def (main . args) (displayln (format "%d %d %s" (double 21) (norm (Point 1 2)) args)))
+          (def (main . args)
+            (displayln "crc32 " (crc32 0 (string->utf8 "hello") 5))
+            (let (t (make-tm))
+              (tm-tm_year-set! t 126)
+              (tm-tm_mday-set! t 1)
+              (mktime t)
+              (displayln "wday " (tm-tm_wday t))))
           EOF
-          for target in js C; do
-              GERBIL_LOADPATH= "$HOME/gerbil/run.sh" sh -c '
-                export GERBIL_LOADPATH="$PWD/$1:$GERBIL_LOADPATH"
-                gxc -target $1 -d $1 lib.ss
-                gxc -target $1 -d $1 -exe -o hello-$1 hello.ss' sh $target
-              find $target -type f | sort
-              [ "$(./hello-$target a)" = '42 3 ("a")' ] || { ./hello-$target a; exit 1; }
-          done
-          file hello-js hello-C C/*.o1
-          [ -z "$(find js -name '*.o[0-9]*')" ]
-          [ -n "$(find C -name '*.o[0-9]*')" ]
-      - name: Modules of std in macros
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir "$HOME/macros"
-          cd "$HOME/macros"
-          for module in crypto/hmac os/sockaddr os/socket log/interface io/msg/writer format encoding/json; do
-              echo "(import (for-syntax :std/$module)) (export x) (def x 1)" > m.ss
-              "$HOME/gerbil/run.sh" gxc -target js -S -d out m.ss
-          done
-      - name: Programs of std for JavaScript
-        if: ${{ !cancelled() }}
-        run: |
-          top=$PWD
-          cd "$HOME/gerbil"
-          ./run.sh sh "$top/test/run.sh" "$top/test" "$HOME/js"
-      - name: Tests of std that the branch changes
-        if: ${{ !cancelled() }}
-        run: |
-          cd "$HOME/gerbil"
-          ./build.sh test -D enable-signal-test std/os/... std/debug/... std/net/mime/... std/net/websocket/...
-      # last: it changes the sources
-      - name: The build of lib/js
-        if: ${{ !cancelled() }}
-        run: |
-          top=$PWD
-          cd "$HOME/gerbil"
-          bash "$top/lib-test.sh"
+          "$HOME/gerbil/run.sh" gxc -exe -o real-c real.ss
+          ./real-c
+          "$HOME/gerbil/run.sh" gxc -target js -exe -o real.cjs real.ss
+          node real.cjs | tee out
+          printf 'crc32 907060870\nwday 4\n' | diff - out
