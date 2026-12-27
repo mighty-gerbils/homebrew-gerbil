@@ -21,7 +21,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          install: git make zip
+          install: git make zip diffutils
           pacboy: gcc:p pkgconf:p openssl:p ca-certificates:p zlib:p sqlite3:p python:p
       - run: ./c/run.sh > logs-c.log 2>&1 || echo "THE C TESTS FAILED"; grep -v '^+' logs-c.log
       - run: for f in "$MINGW_PREFIX/etc/ssl/cert.pem"; do ls -l "$f"; [ -s "$f" ] || cp /usr/ssl/cert.pem "$f"; done

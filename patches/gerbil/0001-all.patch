@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 22:41:20 -0700
+Date: Sat, 26 Dec 2026 22:55:49 -0700
 Subject: [PATCH] The changes for Windows
 
 ---
@@ -40,7 +40,7 @@ Subject: [PATCH] The changes for Windows
  src/std/net/http/server/mux/dynamic-test.ss   |   8 +-
  src/std/net/http/server/mux/dynamic.ss        |   5 +-
  src/std/net/http/server/proxy-tls-test.ss     |   7 +-
- src/std/net/ssl.md                            |   6 +
+ src/std/net/ssl.md                            |   8 +
  src/std/net/ssl/authority-test.ss             |  16 +-
  src/std/net/ssl/authority.md                  |   2 +
  src/std/net/ssl/authority.ss                  | 139 ++++++-
@@ -74,7 +74,7 @@ Subject: [PATCH] The changes for Windows
  src/std/os/winsock.h                          | 353 ++++++++++++++++++
  src/std/time/date.ss                          |  14 +-
  src/tools/build-spec.ss                       |   9 +-
- 70 files changed, 2331 insertions(+), 273 deletions(-)
+ 70 files changed, 2333 insertions(+), 273 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/net/http/common/filename.ss
@@ -1841,10 +1841,10 @@ index 9c02e2dd5..e176d61e1 100644
        (check (ssl-connection-lost? (IOError "SSL error" irritants: [])) => #f)
        (check (ssl-connection-lost? 'something) => #f))))
 diff --git a/src/std/net/ssl.md b/src/std/net/ssl.md
-index f53cdb7bb..34e66bc99 100644
+index f53cdb7bb..744cee805 100644
 --- a/src/std/net/ssl.md
 +++ b/src/std/net/ssl.md
-@@ -105,6 +105,12 @@ and the `TLS` peer certificate. A TLS listener implements `ServerSocket`.
+@@ -105,6 +105,14 @@ and the `TLS` peer certificate. A TLS listener implements `ServerSocket`.
  
  Returns the default SSL client context, which uses the system's PKI certificates.
  
@@ -1852,7 +1852,9 @@ index f53cdb7bb..34e66bc99 100644
 +that the environment variable `SSL_CERT_FILE` names, or else `cert.pem` in the
 +directory of its configuration. With the OpenSSL of MSYS2 that is `..\etc\ssl`
 +beside the directory of `libcrypto-4-x64.dll`. Without such a file every
-+connection is refused.
++connection is refused. OpenSSL doesn't find it either when the name of that
++directory has letters outside the code page of the system, such as Greek ones on
++an English Windows.
 +
  This context is appropriate for making http requests.
  
