@@ -1,11 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 15:22:18 -0700
+Date: Sat, 26 Dec 2026 17:08:56 -0700
 Subject: [PATCH] Native Windows: windows-native merged with staging
 
 ---
  configure                     |  16 ++++-
- src/build.sh                  |  71 ++++++++++++++----
+ src/build.sh                  |  65 +++++++++++++----
  src/build/build-bach.ss       |   2 +
  src/build/build-libgerbil.ss  |   2 +-
  src/gerbil/boot-gxi.c         |  17 +++++
@@ -20,16 +20,17 @@ Subject: [PATCH] Native Windows: windows-native merged with staging
  src/std/build-windows.ss      |  69 ++++++++++++++++++
  src/std/io/api.ss             |  24 ++++---
  src/std/io/interface.ss       |  12 ++--
- src/std/make.ss               | 125 +++++++++++++++++++++++---------
+ src/std/make.ss               | 124 +++++++++++++++++++++++---------
  src/std/os/error.ss           |   5 ++
+ src/std/os/process.ss         |   5 +-
  src/std/time/date.ss          |  14 ++--
  src/tools/build-spec.ss       |   8 ++-
- 20 files changed, 495 insertions(+), 101 deletions(-)
+ 21 files changed, 492 insertions(+), 102 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
 
 diff --git a/configure b/configure
-index 62d518e06..15285ed63 100755
+index a85574927..8f42af8df 100755
 --- a/configure
 +++ b/configure
 @@ -147,6 +147,20 @@ else
@@ -63,7 +64,7 @@ index 62d518e06..15285ed63 100755
  case $(uname -sm) in
      "Linux x86_64") c_entries=auto ;;
 diff --git a/src/build.sh b/src/build.sh
-index 61b7c78c5..6ff24beb9 100755
+index 61b7c78c5..b9d002aa0 100755
 --- a/src/build.sh
 +++ b/src/build.sh
 @@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
@@ -108,7 +109,7 @@ index 61b7c78c5..6ff24beb9 100755
  export PATH
  
  # required when --enable-shared
-@@ -202,8 +216,14 @@ build_gambit() {
+@@ -202,8 +216,8 @@ build_gambit() {
    gambit_seed_record || die
  
    feedback_mid "Installing Gambit to ${GERBIL_BUILD_PREFIX}"
@@ -116,16 +117,10 @@ index 61b7c78c5..6ff24beb9 100755
 -  cp -v gambit/gsc/gsc gambit/bin/gambuild-C "${GERBIL_BUILD_PREFIX}/bin"
 +  cp -v gambit/gsi/gsi${exe} "${GERBIL_STAGE0}/bin"
 +  cp -v gambit/gsc/gsc${exe} gambit/bin/gambuild-C${bat} "${GERBIL_BUILD_PREFIX}/bin"
-+  if [ "${windows}" = t ]; then
-+    # It ends with "exit /b 0", even when the C compiler failed. With -b, sed keeps the
-+    # line ends, which cmd needs.
-+    sed -b -i '$s|exit /b 0|exit /b %_errorlevel%|' "${GERBIL_BUILD_PREFIX}/bin/gambuild-C.bat" || die
-+    tail -n 1 "${GERBIL_BUILD_PREFIX}/bin/gambuild-C.bat" | grep -q _errorlevel || die
-+  fi
    cp -v gambit/include/gambit.h gambit/include/gambit-not*.h "${GERBIL_BUILD_PREFIX}/include"
    cp -v gambit/lib/*\#.scm "${GERBIL_BUILD_PREFIX}/lib"
    cp -v gambit/lib/_define-syntax.scm "${GERBIL_BUILD_PREFIX}/lib"
-@@ -222,7 +242,7 @@ build_gambit() {
+@@ -222,7 +236,7 @@ build_gambit() {
    if grep -q '^BUILD_TARGETS = .*js' gambit/lib/makefile; then
        (cd gambit/lib && make _gambit.js) || die
        cp -v gambit/lib/_gambit.js "${GERBIL_BUILD_PREFIX}/lib"
@@ -134,7 +129,7 @@ index 61b7c78c5..6ff24beb9 100755
    fi
  }
  
-@@ -236,7 +256,7 @@ finalize_stage0 () {
+@@ -236,7 +250,7 @@ finalize_stage0 () {
    local target_bin="${2}"
    cp -v gerbil/boot/*.scm \
       "${target_lib}"
@@ -143,7 +138,7 @@ index 61b7c78c5..6ff24beb9 100755
       "${target_bin}"
  }
  
-@@ -246,24 +266,39 @@ clean_stage0() {
+@@ -246,24 +260,39 @@ clean_stage0() {
    rm -rf "${GERBIL_STAGE0}"
  }
  
@@ -187,7 +182,7 @@ index 61b7c78c5..6ff24beb9 100755
             -dM -E -x c /dev/null 2>/dev/null | grep -q '^#define __x86_64__ '; then
          export CORCXXFLAGS_GAMBUILD="$flags -mno-vzeroupper"
        fi
-@@ -403,6 +438,12 @@ build_srfi() {
+@@ -403,6 +432,12 @@ build_srfi() {
  build_tools () {
    feedback_low "Building gerbil tools"
    (cd tools && gxi ./build.ss) || die
@@ -200,7 +195,7 @@ index 61b7c78c5..6ff24beb9 100755
    ${CC:-cc} -std=c11 -O2 -Wall -Wextra tools/gxexec.c -o "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" || die
    mv -f "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" "${GERBIL_BUILD_PREFIX}/bin/gxexec" || die
    link_tools
-@@ -414,7 +455,7 @@ link_tools () {
+@@ -414,7 +449,7 @@ link_tools () {
        # Test modules are run by gxtest, not installed as commands.
        case "${tool}" in *-test.ss) continue ;; esac
        toolname=$(basename "${tool}" .ss)
@@ -209,7 +204,7 @@ index 61b7c78c5..6ff24beb9 100755
    done
  }
  
-@@ -462,8 +503,10 @@ build_gerbil() {
+@@ -462,8 +497,10 @@ build_gerbil() {
    build_stage0     || die
    build_stage1     || die
    build_stdlib     || die
@@ -786,7 +781,7 @@ index 18ac99850..19bd1e4b0 100644
 +   (import ./interface/socket)
 +   (export (import: ./interface/socket))))
 diff --git a/src/std/make.ss b/src/std/make.ss
-index 4d21ca0eb..0f82bbab8 100644
+index 4d21ca0eb..8dc88aecb 100644
 --- a/src/std/make.ss
 +++ b/src/std/make.ss
 @@ -450,10 +450,16 @@ TODO:
@@ -810,7 +805,7 @@ index 4d21ca0eb..0f82bbab8 100644
          (process-status process)
          (close-port process)))))
  
-@@ -493,8 +499,61 @@ TODO:
+@@ -493,8 +499,60 @@ TODO:
  (def (compiler-process-command (paths : List)
                                 (arguments : List))
    => List
@@ -844,8 +839,7 @@ index 4d21ca0eb..0f82bbab8 100644
 +         (values #f command)))
 +     (let (process (open-process
 +                     [path: (car argv)
-+                      ;; Gambit leaves an empty argument out of the command line of Windows
-+                      arguments: (map (lambda (arg) (if (string-empty? arg) " " arg)) (cdr argv))
++                      arguments: (cdr argv)
 +                      (if environment [environment: environment] []) ...
 +                      stdin-redirection: #t stdout-redirection: #t stderr-redirection: #t]))
 +       (close-output-port process)
@@ -874,7 +868,7 @@ index 4d21ca0eb..0f82bbab8 100644
  
  ;; Both compiler modes share ownership, cancellation, logs and result files.
  ;; Commands are argv lists, never interpolated shell programs.
-@@ -506,20 +565,16 @@ TODO:
+@@ -506,20 +564,16 @@ TODO:
    (def log (string-append stem ".log"))
    (def result-file (string-append stem ".result"))
    (create-directory* (path-directory stem))
@@ -899,7 +893,7 @@ index 4d21ca0eb..0f82bbab8 100644
         (show-process-output srcpath log status)
         (unless (zero? status)
           (if native?
-@@ -614,14 +669,20 @@ TODO:
+@@ -614,14 +668,20 @@ TODO:
          (reverse! order))))
     (else [paths])))
  
@@ -928,7 +922,7 @@ index 4d21ca0eb..0f82bbab8 100644
  if command -v flock >/dev/null 2>&1; then
    set -- flock -n
  elif command -v lockf >/dev/null 2>&1; then
-@@ -632,15 +693,15 @@ else
+@@ -632,15 +692,15 @@ else
  fi
  mkdir -p \"$dir\" || exit 1
  exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
@@ -953,7 +947,7 @@ index 4d21ca0eb..0f82bbab8 100644
  
  ;; Forward literal setting keywords through the ordinary variadic entry.
  ;; make-build checks the build specification after make-settings consumes them.
-@@ -1197,7 +1258,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+@@ -1197,7 +1257,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
            (path-expand "lib/_gambit#.scm"
                         (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
           (include-gambit-sharp
@@ -978,6 +972,22 @@ index 9fe484fb4..62495a30f 100644
     (def-C-const*
       E2BIG
       EACCES
+diff --git a/src/std/os/process.ss b/src/std/os/process.ss
+index 6d3ac740d..5830e85eb 100644
+--- a/src/std/os/process.ss
++++ b/src/std/os/process.ss
+@@ -338,7 +338,10 @@
+     (if self.observer
+       (begin
+         (do-syscall (##os-device-process-signal self.child SIGTERM))
+-        (do-syscall (##os-device-process-signal self.child SIGCONT))
++        ;; Windows has no SIGCONT, and SIGTERM ends the process at once
++        (cond-expand
++          (windows (void))
++          (else (do-syscall (##os-device-process-signal self.child SIGCONT))))
+         (set! self.stopper
+           (spawn-thread
+            (lambda ()
 diff --git a/src/std/time/date.ss b/src/std/time/date.ss
 index fa07e7cad..71a071a6c 100644
 --- a/src/std/time/date.ss
@@ -1034,7 +1044,7 @@ index fa07e7cad..71a071a6c 100644
       (inexact->exact (floor (time->seconds (current-time)))))
  
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index b5ed5f04c..d71b65315 100644
+index d792886b1..ae532dfa9 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
 @@ -1,6 +1,6 @@
@@ -1045,7 +1055,7 @@ index b5ed5f04c..d71b65315 100644
    '("env"
      "gxrun"
      "gxensemble/options"
-@@ -25,3 +25,9 @@
+@@ -26,3 +26,9 @@
      "gxhttpd/config"
      "gxhttpd/server"
      "gxhttpd"))
