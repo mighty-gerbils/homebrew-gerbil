@@ -1,0 +1,697 @@
+From 7a2dc7eaa34cf1e37a8bcad51d968f2e0eace3cb Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sun, 27 Dec 2026 10:42:42 -0700
+Subject: [PATCH] gerbil-loader: split the trimmed runtime by a profile, trim:
+ { profile }
+
+With gerbil({ trim: { profile: 'profile.json' } }), gerbil.js keeps the
+code of only the procedures that the profile lists, those that ran when
+pages loaded. Every other procedure that trim keeps keeps its _m, its
+place in _e and _g, with a stub for a body, and loses its control
+points; its code goes to gerbil-rest.js, where its label is the stub.
+The rest puts the stubs back in _e and _g, so a procedure stays eq? to
+itself, and from then on a stub jumps to the real entry.
+
+Before the rest is loaded, a stub packs its arguments and jumps to
+lazy-call in gerbil/js/embed.ss, which waits for runtime.js's loadRest
+and applies the procedure. main runs lazy-call once when the runtime is
+trimmed, so that every profile has the waiting, and only then lets
+stubs use it. A stub throws instead where waiting can't work: before
+that, as the profile misses the start of the runtime; in a synchronous
+call of :std/js; or after the rest failed to load. createGerbil's
+loadRest loads the rest ahead.
+
+A profile is a JSON array of procedure names. profileNames in
+gerbil-scheme/trim reads V8's precise coverage of a build without a
+profile, and gerbil-loader's src/profile.mjs records it in a headless
+Chromium. Without a profile the output is the same as before.
+---
+ src/gerbil/js/AGENTS.md                      |  11 ++
+ src/gerbil/js/embed.ss                       |  12 ++
+ src/gerbil/js/gerbil-loader/README.md        |   4 +-
+ src/gerbil/js/gerbil-loader/src/profile.mjs  |  73 ++++++++
+ src/gerbil/js/gerbil-loader/src/vite.d.ts    |   6 +-
+ src/gerbil/js/gerbil-loader/src/vite.js      |  17 +-
+ src/gerbil/js/gerbil-loader/test/test.mjs    |  43 ++++-
+ src/gerbil/js/gerbil-scheme/README.md        |  26 +++
+ src/gerbil/js/gerbil-scheme/src/runtime.d.ts |   3 +
+ src/gerbil/js/gerbil-scheme/src/runtime.js   |   8 +-
+ src/gerbil/js/gerbil-scheme/src/trim.d.ts    |  18 +-
+ src/gerbil/js/gerbil-scheme/src/trim.js      | 168 ++++++++++++++++---
+ 12 files changed, 351 insertions(+), 38 deletions(-)
+ create mode 100644 src/gerbil/js/gerbil-loader/src/profile.mjs
+
+diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
+index f39f8f3a4..ec1947094 100644
+--- a/src/gerbil/js/AGENTS.md
++++ b/src/gerbil/js/AGENTS.md
+@@ -63,6 +63,17 @@ Don't reopen these without asking.
+   `RTS.trimmed.checked`, so `runtime.js` doesn't search bundled code again (that cost
+   ~0.1 s a page in the ECM); what `library` fetches, and `eval`, it still searches. ECM,
+   23 Dec 2026: 7.05 → 4.42 MB minified (rest 2.33 MB); a first visit 0.16–0.18 s sooner.
++- With `trim: { profile }`, a kept procedure that the profile (`profileNames` of V8's coverage,
++  `gerbil-loader/src/profile.mjs`) doesn't list keeps its `_m` with a stub, `$lazy(i)`, and its
++  code goes to the rest as `_m($real[i] = ...)`; there its label is the stub, from the scope.
++  The rest puts the stubs back in `_e`/`_g` and sets `RTS.trimmed.real`. Before that, a stub
++  packs its arguments (`_build_rest(0)`) and jumps to `lazy-call` of `embed.ss`, which awaits
++  `RTS.trimmed.load` (runtime.js's `loadRest`). `main` runs `lazy-call` once when the runtime is
++  trimmed, so that every profile has the waiting, and sets `RTS.trimmed.call` only after it: a
++  stub reached before that throws, as the profile misses the start. The thread system (`REAL`
++  in trim.js) never gets stubs: it runs with interrupts off, where a stub can't wait, and when
++  depends on timing (a loaded machine ran `##btq-reposition!` during the start, which no profile
++  had).
+ - **Memory.** Limit builds and tests, for instance with
+   `podman run --memory=8g --memory-swap=16g` and `GERBIL_BUILD_CORES=1`. A stdlib build with 10
+   cores used 13.8 GB. `/tmp` can be a tmpfs, so output there uses memory too.
+diff --git a/src/gerbil/js/embed.ss b/src/gerbil/js/embed.ss
+index 12d0bc5b7..8880f2556 100644
+--- a/src/gerbil/js/embed.ss
++++ b/src/gerbil/js/embed.ss
+@@ -121,6 +121,14 @@ package: gerbil/js
+ (def (error->string exn)
+   (call-with-output-string (cut display-exception exn <>)))
+ 
++;; A runtime trimmed with a profile (see gerbil-scheme/src/trim.js) has stubs for the
++;; procedures that the profile doesn't list, which gerbil-rest.js defines. A stub called before
++;; that is loaded calls this with its procedure and arguments: load it, then call the procedure.
++;; Only what runs here every time can be in it, as the rest may be stubs.
++(def (lazy-call proc args)
++  ((##inline-host-expression "@host2scm@(() => RTS.trimmed.load ? RTS.trimmed.load() : Promise.resolve())"))
++  (apply proc args))
++
+ ;; There is no console to debug an error in a thread with, so print it and end the thread;
+ ;; thread-join! raises it again. The default starts a repl, which fails to read, forever.
+ (def (thread-exception-handler exn continue)
+@@ -136,6 +144,10 @@ package: gerbil/js
+     (lambda ()
+       (init-runtime!)
+       (##primordial-exception-handler-hook-set! thread-exception-handler)
++      ;; a trimmed runtime: lazy-call waits once now, so that a profile has what that runs
++      (when (##inline-host-expression "RTS.trimmed !== undefined")
++        (lazy-call void [])
++        (##inline-host-statement "RTS.trimmed.call = @1@;" lazy-call))
+       ;; these become javascript functions that return a promise; see loader.js
+       (##inline-host-statement "embed({ evaluate: @1@, load: @2@, importValues: @3@,
+                                   compileFile: @4@, reloadSource: @5@, moduleInfo: @6@,
+diff --git a/src/gerbil/js/gerbil-loader/README.md b/src/gerbil/js/gerbil-loader/README.md
+index 8911b74eb..c8e5c96f7 100644
+--- a/src/gerbil/js/gerbil-loader/README.md
++++ b/src/gerbil/js/gerbil-loader/README.md
+@@ -43,7 +43,9 @@ export default { plugins: [gerbil()] };
+ ```
+ 
+ With `gerbil({ trim: true })`, a build gets a smaller runtime: only what its code can call.
+-The rest is loaded if something asks for it, such as `eval`. See gerbil-scheme's README,
++The rest is loaded if something asks for it, such as `eval`. With
++`gerbil({ trim: { profile: 'gerbil-profile.json' } })`, `gerbil.js` has only the code of what ran
++in the pages that `src/profile.mjs` recorded, and stubs for the rest. See gerbil-scheme's README,
+ "A smaller runtime".
+ 
+ With Vite's dev server, the plugin makes a `<script type="module">` of a `.ss` work also
+diff --git a/src/gerbil/js/gerbil-loader/src/profile.mjs b/src/gerbil/js/gerbil-loader/src/profile.mjs
+new file mode 100644
+index 000000000..bc9a1292e
+--- /dev/null
++++ b/src/gerbil/js/gerbil-loader/src/profile.mjs
+@@ -0,0 +1,73 @@
++// © Gerbil contributors
++// Record a profile for gerbil({ trim: { profile } }): the procedures of the runtime that run when
++// pages load, in a headless Chromium, from V8's coverage.
++//
++//   node node_modules/gerbil-loader/dist/profile.mjs <profile.json> <url> ...
++//
++// The pages are those of a build with gerbil({ trim: true }) and no profile, for instance from
++// `vite preview`. Each loads in a fresh page; the profile has what ran in any of them, from the
++// start until WAIT milliseconds (3000 by default) after the load event. CHROME is the browser,
++// chromium by default.
++import { spawn } from 'child_process';
++import fs from 'fs';
++import os from 'os';
++import path from 'path';
++import { profileNames } from 'gerbil-scheme/trim';
++
++const [output, ...urls] = process.argv.slice(2);
++if (!urls.length) {
++  console.error('usage: node profile.mjs <profile.json> <url> ...');
++  process.exit(2);
++}
++const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
++const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gerbil-profile-'));
++const chrome = spawn(process.env.CHROME ?? 'chromium', ['--headless=new', '--remote-debugging-port=0',
++  `--user-data-dir=${dir}`, '--no-first-run', '--disable-extensions', '--password-store=basic', 'about:blank'],
++  { stdio: 'ignore' });
++let port;
++for (let i = 0; i < 200 && !port; i++) {
++  await sleep(100);
++  try { port = fs.readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { /* not yet */ }
++}
++const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page');
++const ws = new WebSocket(page.webSocketDebuggerUrl);
++await new Promise((resolve) => ws.addEventListener('open', resolve));
++let id = 0;
++const pending = new Map();
++const events = [];
++ws.addEventListener('message', ({ data }) => {
++  const m = JSON.parse(data);
++  if (m.id) pending.get(m.id)?.(m);
++  else events.push(m);
++});
++const send = (method, params = {}) => new Promise((resolve, reject) => {
++  pending.set(++id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
++  ws.send(JSON.stringify({ id, method, params }));
++});
++
++const names = new Set();
++try {
++  for (const domain of ['Page', 'Debugger', 'Profiler']) await send(`${domain}.enable`);
++  await send('Profiler.startPreciseCoverage', { callCount: true, detailed: false });
++  for (const url of urls) {
++    await send('Page.navigate', { url: 'about:blank' });
++    await send('Profiler.takePreciseCoverage');           // and start again from 0
++    events.length = 0;
++    await send('Page.navigate', { url });
++    while (!events.some((m) => m.method === 'Page.loadEventFired')) await sleep(50);
++    await sleep(Number(process.env.WAIT ?? 3000));
++    const before = names.size;
++    for (const { scriptId, functions } of (await send('Profiler.takePreciseCoverage')).result) {
++      const { scriptSource } = await send('Debugger.getScriptSource', { scriptId });
++      profileNames(scriptSource, functions, names);
++    }
++    console.log(`${url}: ${names.size - before} more procedures`);
++  }
++} finally {
++  ws.close();
++  chrome.kill();
++  await new Promise((resolve) => (chrome.exitCode ?? chrome.signalCode) !== null ? resolve() : chrome.once('exit', resolve));
++  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* still in use */ }
++}
++fs.writeFileSync(output, `${JSON.stringify([...names].sort())}\n`);
++console.log(`${output}: ${names.size} procedures`);
+diff --git a/src/gerbil/js/gerbil-loader/src/vite.d.ts b/src/gerbil/js/gerbil-loader/src/vite.d.ts
+index 87aaa95ea..e06878b81 100644
+--- a/src/gerbil/js/gerbil-loader/src/vite.d.ts
++++ b/src/gerbil/js/gerbil-loader/src/vite.d.ts
+@@ -1,8 +1,10 @@
+ /** The plugin for vite and rollup. */
+ export default function gerbil(options?: {
+   /** In a build, leave out of gerbil.js what the bundle's code can't call (it goes to
+-      gerbil-rest.js, loaded only if something asks for it). */
+-  trim?: boolean;
++      gerbil-rest.js, loaded only if something asks for it). profile: a JSON file, an array of
++      the names of the procedures that ran at first (profile.mjs records it): the others go to
++      gerbil-rest.js too, and gerbil.js has stubs for them. */
++  trim?: boolean | { profile?: string };
+   /** Directories of packages to import from; GERBIL_LOADPATH by default. */
+   loadPath?: string[];
+   /**
+diff --git a/src/gerbil/js/gerbil-loader/src/vite.js b/src/gerbil/js/gerbil-loader/src/vite.js
+index ff248c7a9..42ecf2566 100644
+--- a/src/gerbil/js/gerbil-loader/src/vite.js
++++ b/src/gerbil/js/gerbil-loader/src/vite.js
+@@ -25,7 +25,7 @@ function afterFunction(code, what) {
+ }
+ 
+ // all the code of the build, without the stubs: what will run on the runtime
+-async function trimFor(context, dist) {
++async function trimFor(context, dist, { profile } = {}) {
+   // by its file: the trim of the gerbil-scheme that the build has, even from a bundled config
+   const { trimRuntime, missingNames } = await import(pathToFileURL(path.join(dist, 'trim.js')).href);
+   const files = [];
+@@ -34,8 +34,9 @@ async function trimFor(context, dist) {
+     if (text && !text.includes(RUNTIME) && !text.includes(REST)) files.push([id, text]);
+   }
+   const source = fs.readFileSync(path.join(dist, 'trim/gerbil.js'), 'utf8');
+-  const { code, rest, removed } = await trimRuntime(source, files.map(([, text]) => text),
+-                                                    { checked: true });
++  const { code, rest, removed } = await trimRuntime(source, files.map(([, text]) => text), {
++    checked: true, profile: profile && new Set(JSON.parse(fs.readFileSync(profile, 'utf8')))
++  });
+   const { missing } = missingNames(new Set(removed), files);
+   if (missing.size) {
+     throw new Error(`gerbil-loader: trim left out what the code names: ${
+@@ -46,9 +47,11 @@ async function trimFor(context, dist) {
+ }
+ 
+ /**
+- * @param {{trim?: boolean, loadPath?: string[]}} [options] trim: in a build, leave out of
+- *   gerbil.js what the bundle's code can't call (it goes to gerbil-rest.js, loaded only if
+- *   something asks for it). loadPath: directories of packages to import from.
++ * @param {{trim?: boolean | {profile?: string}, loadPath?: string[]}} [options] trim: in a
++ *   build, leave out of gerbil.js what the bundle's code can't call (it goes to gerbil-rest.js,
++ *   loaded only if something asks for it). trim.profile: a JSON file, an array of the names of
++ *   the procedures that ran at first (profile.mjs records it); the others go to gerbil-rest.js
++ *   too, and gerbil.js has stubs for them. loadPath: directories of packages to import from.
+  */
+ 
+ // The Sec-Fetch-Dest of the requests that load a module
+@@ -112,7 +115,7 @@ export default function gerbil(options = {}) {
+     },
+     async renderChunk(code) {
+       if (!dist || !(code.includes(RUNTIME) || code.includes(REST))) return null;
+-      trimmed ??= trimFor(this, dist);
++      trimmed ??= trimFor(this, dist, trim);
+       const texts = await trimmed;
+       let result = code;
+       for (const mark of [RUNTIME, REST]) {
+diff --git a/src/gerbil/js/gerbil-loader/test/test.mjs b/src/gerbil/js/gerbil-loader/test/test.mjs
+index 32e155f21..9bbd10815 100644
+--- a/src/gerbil/js/gerbil-loader/test/test.mjs
++++ b/src/gerbil/js/gerbil-loader/test/test.mjs
+@@ -3,7 +3,7 @@ import fs from 'fs';
+ import path from 'path';
+ import { execFile } from 'child_process';
+ import { promisify } from 'util';
+-import { fileURLToPath } from 'url';
++import { fileURLToPath, pathToFileURL } from 'url';
+ import loader from 'gerbil-loader';
+ import plugin from 'gerbil-loader/vite';
+ 
+@@ -337,6 +337,47 @@ await test('trim, cutNames of the minified bundle', true, () =>
+ await test('trim, cutNames past an annotation', ['a', 'b'], () =>
+   [...cutNames('RTS.trimmed={cut:/* @__PURE__ */ "a,b".split(","),checked:!0}')]);
+ 
++// trim with a profile: what ran in a first run (profileNames of its coverage) stays, the other
++// procedures that the bundle can call are stubs, and their code is in gerbil-rest.js. split.ss
++// names fxabs, but only calls it when asked to.
++write('trim/split.ss', `(import :std/js)
++(export saved same? sync-saved)
++(def saved fxabs)
++(def (same?) (and (eq? saved fxabs) (eq? saved (eval 'fxabs))))
++(def sync-saved (js-sync (lambda (x) (saved x))))
++`);
++write('trim/split.mjs', `import { gerbil } from 'gerbil-scheme/shared';
++import { saved, isSame, syncSaved } from './split.ss';
++const sync = () => { try { return syncSaved(-42); } catch (exn) { return exn.message; } };
++if (process.argv[2] === 'call') console.log(JSON.stringify([await saved(-42), await isSame()]));
++if (process.argv[2] === 'sync') console.log(JSON.stringify([sync(), await gerbil.loadRest(), sync()]));`);
++const splitWhole = await bundle({ trim: true }, 'split');
++const coverage = path.join(tmp, 'trim/coverage');
++await promisify(execFile)(process.execPath, [path.join(splitWhole.dir, 'split.js')],
++                          { env: { ...process.env, NODE_V8_COVERAGE: coverage } });
++const { profileNames } = await import('gerbil-scheme/trim');
++const profile = new Set();
++for (const file of fs.readdirSync(coverage)) {
++  for (const { url, functions } of JSON.parse(fs.readFileSync(path.join(coverage, file), 'utf8')).result) {
++    if (url.startsWith(pathToFileURL(splitWhole.dir).href)) profileNames(fs.readFileSync(new URL(url), 'utf8'), functions, profile);
++  }
++}
++fs.writeFileSync(path.join(tmp, 'trim/profile.json'), JSON.stringify([...profile]));
++const split = await bundle({ trim: { profile: path.join(tmp, 'trim/profile.json') } }, 'split', 'split-profile');
++const splitMain = ({ output }) => output.find((c) => c.fileName === 'split.js').code;
++await test('trim, a profile', [true, false], () => [profile.size > 100, profile.has('fxabs')]);
++await test('trim, a profile makes gerbil.js smaller', true, () =>
++  splitMain(split).length < splitMain(splitWhole).length - 1e6);
++await test('trim, without a profile there are no stubs', [false, true], () =>
++  [splitWhole, split].map((b) => splitMain(b).includes('record it again')));
++const runSplit = async (how) => JSON.parse((await promisify(execFile)(
++  process.execPath, [path.join(split.dir, 'split.js'), how])).stdout);
++await test('trim, a stub loads the rest, and is the procedure', [42, true], () => runSplit('call'));
++await test('trim, a stub in a synchronous call, before and after loadRest', [true, null, 42], async () => {
++  const [before, loaded, after] = await runSplit('sync');
++  return [/fxabs is in gerbil-rest\.js; that isn't loaded, and a synchronous call/.test(before), loaded, after];
++});
++
+ // The cache: a later process takes what an earlier one compiled, as long as the files, those that
+ // they import and include, and the compiler are the same
+ const cache = path.join(tmp, 'cache-test');
+diff --git a/src/gerbil/js/gerbil-scheme/README.md b/src/gerbil/js/gerbil-scheme/README.md
+index 4a98a9e50..8ed32338f 100644
+--- a/src/gerbil/js/gerbil-scheme/README.md
++++ b/src/gerbil/js/gerbil-scheme/README.md
+@@ -127,6 +127,32 @@ with its modules of `:std`. `out/gerbil.js` replaces `dist/gerbil.js`, and
+ `out/gerbil-rest.js` replaces `dist/gerbil-rest.js`. Both start from `dist/trim/gerbil.js`,
+ the runtime before it is minified, and use `gerbil-scheme/trim`.
+ 
++### Split by a profile
++
++Most of what a page's code can call doesn't run when it loads. Given a profile, the procedures
++that ran in a first load, `gerbil.js` keeps only their code. The others keep their place, with a
++stub for a body, and their code goes to `gerbil-rest.js`. A stub called before that is loaded
++loads it, waits, and goes on; then it jumps to the code there. A procedure stays `eq?` to itself.
++
++```js
++export default { plugins: [gerbil({ trim: { profile: 'gerbil-profile.json' } })] };
++```
++
++A profile is a JSON array of the names of procedures. gerbil-loader's `profile.mjs` records it
++in a headless Chromium, from pages of a build with `trim: true` and no profile:
++
++```sh
++vite build && vite preview &
++node node_modules/gerbil-loader/dist/profile.mjs gerbil-profile.json http://localhost:4173/ ...
++```
++
++The start of the runtime has to be in the profile; when it isn't, as after an update of Gerbil,
++the runtime stops with an error that says to record it again. Gambit's thread system never gets
++stubs, as when it runs depends on timing. A synchronous call (`js-sync` of
++`:std/js`) can't wait, so a stub there raises an error until `gerbil-rest.js` is loaded.
++`await gerbil.loadRest()` loads it ahead, for instance once the page is drawn
++(`gerbil` of `gerbil-scheme/shared` is the one of gerbil-loader's modules).
++
+ ## Compile
+ 
+ Compiled code is much faster than `gerbil.eval`. `compile` compiles a Gerbil module and
+diff --git a/src/gerbil/js/gerbil-scheme/src/runtime.d.ts b/src/gerbil/js/gerbil-scheme/src/runtime.d.ts
+index 97a706654..a050b8528 100644
+--- a/src/gerbil/js/gerbil-scheme/src/runtime.d.ts
++++ b/src/gerbil/js/gerbil-scheme/src/runtime.d.ts
+@@ -15,6 +15,9 @@ export interface GerbilRuntime {
+   load(compiled: CompiledModules | CompiledModule): Promise<void>;
+   /** Run a compiled module and get what it exports, by name. */
+   import(compiled: CompiledModules): Promise<Record<string, any>>;
++  /** Load gerbil-rest.js of a trimmed runtime now, as before a synchronous call that needs
++      it; see gerbil-loader's trim profile. Nothing for a runtime that isn't trimmed. */
++  loadRest(): Promise<void>;
+   fs: FileSystem;
+ }
+ 
+diff --git a/src/gerbil/js/gerbil-scheme/src/runtime.js b/src/gerbil/js/gerbil-scheme/src/runtime.js
+index ad40d0a33..5071395e8 100644
+--- a/src/gerbil/js/gerbil-scheme/src/runtime.js
++++ b/src/gerbil/js/gerbil-scheme/src/runtime.js
+@@ -31,6 +31,7 @@ class RestMissing extends Error {
+  * @returns {Promise<{eval: (code: string) => Promise<any>,
+  *                    load: (compiled: object | function) => Promise<void>,
+  *                    import: (compiled: object) => Promise<object>,
++ *                    loadRest: () => Promise<void>,
+  *                    fs: object}>} eval is for plain Scheme
+  */
+ export async function createGerbil({ library, ...options } = {}) {
+@@ -67,6 +68,11 @@ export async function createGerbil({ library, ...options } = {}) {
+     .catch((exn) => { throw new RestMissing(exn); })
+     .then(({ default: define }) => define(RTS.trimmed.scope()))
+     .catch((exn) => { rest = undefined; throw exn; });
++  // a stub of a runtime trimmed with a profile loads it this way (lazy-call in embed.ss); after
++  // a failure, a stub throws, as raising it could need stubs again
++  if (RTS.trimmed) {
++    RTS.trimmed.load = () => loadRest().catch((exn) => { RTS.trimmed.failed = exn; throw exn; });
++  }
+   // before compiled code runs
+   const prepare = async (...texts) => {
+     if (cut && !rest && texts.some(namesCut)) await loadRest();
+@@ -143,7 +149,7 @@ export async function createGerbil({ library, ...options } = {}) {
+     return evaluate(code);
+   };
+ 
+-  return { ...gerbil, eval: evalScheme,
++  return { ...gerbil, eval: evalScheme, loadRest: async () => { if (cut) await loadRest(); },
+            load: (compiled) => load(compiled, true),
+            import: (compiled) => importModule(compiled, true),
+            [bundled]: { load: (compiled) => load(compiled, !checked),
+diff --git a/src/gerbil/js/gerbil-scheme/src/trim.d.ts b/src/gerbil/js/gerbil-scheme/src/trim.d.ts
+index c704633f7..a241d7350 100644
+--- a/src/gerbil/js/gerbil-scheme/src/trim.d.ts
++++ b/src/gerbil/js/gerbil-scheme/src/trim.d.ts
+@@ -1,14 +1,24 @@
+ /** The names in compiled code that may refer to a global: strings, identifiers, symbols. */
+ export function namesIn(text: string, names?: Set<string>): Set<string>;
+ 
++/** Options of trim. profile: the procedures that run at first; the others that are kept get
++    stubs, and their code goes to the rest. */
++export interface TrimOptions { checked?: boolean; profile?: Set<string> }
++export interface Trimmed { code: string; rest: string; kept: string[]; removed: string[]; stubbed: string[] }
++
+ /** Trim the unminified gerbil.js to what the names reach; not minified. */
+-export function trim(source: string, names: Set<string>, options?: { checked?: boolean }):
+-  { code: string; rest: string; kept: string[]; removed: string[] };
++export function trim(source: string, names: Set<string>, options?: TrimOptions): Trimmed;
+ 
+ /** Trim and minify gerbil.js (trim/gerbil.js in this package) for the code that will run on it.
+     checked: the build checked all that code, so runtime.js doesn't search it again. */
+-export function trimRuntime(source: string, texts: Iterable<string>, options?: { checked?: boolean }):
+-  Promise<{ code: string; rest: string; kept: string[]; removed: string[] }>;
++export function trimRuntime(source: string, texts: Iterable<string>, options?: TrimOptions):
++  Promise<Trimmed>;
++
++/** The procedures of a trimmed runtime, in a script, that V8's precise coverage of it saw run;
++    added to names. */
++export function profileNames(code: string,
++                             functions: { ranges: { startOffset: number; count: number }[] }[],
++                             names?: Set<string>): Set<string>;
+ 
+ /** The globals that code names, by kind. */
+ export function referencedNames(text: string):
+diff --git a/src/gerbil/js/gerbil-scheme/src/trim.js b/src/gerbil/js/gerbil-scheme/src/trim.js
+index 07bc3d49e..77fac4efe 100644
+--- a/src/gerbil/js/gerbil-scheme/src/trim.js
++++ b/src/gerbil/js/gerbil-scheme/src/trim.js
+@@ -41,12 +41,13 @@ export function namesIn(text, names = new Set()) {
+ /**
+  * @param {string} source gerbil.js as build.sh makes it, not minified
+  * @param {Set<string>} names what the roots name, from namesIn
+- * @param {{checked?: boolean}} [options] checked: the build checked all the compiled code that
+- *   will run on it, so runtime.js needn't look for names that were left out
+- * @returns {{ code: string, kept: string[], removed: string[] }} the code, not minified,
+- *   and the names of the procedures kept and left out
++ * @param {{checked?: boolean, profile?: Set<string>}} [options] checked: the build checked all
++ *   the compiled code that will run on it, so runtime.js needn't look for names that were left
++ *   out. profile: the procedures that run at first, see below; the others that are kept get stubs
++ * @returns {{ code: string, kept: string[], removed: string[], stubbed: string[] }} the code,
++ *   not minified, the names of the procedures kept and left out, and of those with a stub
+  */
+-export function trim(source, names, { checked = false } = {}) {
++export function trim(source, names, { checked = false, profile } = {}) {
+   if (/[^\x00-\x7f]/.test(source)) throw new Error('trim: expected ASCII, as gsc writes it');
+   const ast = parseSync(source, { syntax: 'ecmascript', target: 'es2022', isModule: true });
+   const base = ast.span.start;
+@@ -85,7 +86,7 @@ export function trim(source, names, { checked = false } = {}) {
+         const name = arg.type === 'Identifier' ? symOf.get(arg.value)
+           : arg.type === 'CallExpression' ? arg.arguments[0].expression.value : undefined;
+         if (name === undefined) throw new Error(`trim: no name for ${label}`);
+-        current = { stmts: [i], root: false, name };
++        current = { stmts: [i], root: false, name, label, body: e.arguments[0].expression.right.span };
+         nodes.push(current);
+         define(label, current);
+         if (!procOf.has(name)) procOf.set(name, []);
+@@ -116,7 +117,24 @@ export function trim(source, names, { checked = false } = {}) {
+   const queue = [];
+   const reach = (node) => { if (!reached.has(node)) { reached.add(node); queue.push(node); } };
+   const reachName = (name) => { for (const node of procOf.get(name) ?? []) reach(node); };
+-  const nodeText = (node) => node.stmts.map((i) => text(stmts[i])).join('\n');
++  // With a profile, a procedure kept that it doesn't list keeps its _m, its place in _e and
++  // _g, with a stub for a body, $lazy(i), and loses its control points. Its code goes to the
++  // rest, as $real[i], and the rest puts the stubs back in _e and _g, so that a procedure stays
++  // eq? to itself, and sets RTS.trimmed.real, where a stub jumps from then on. Before that,
++  // a stub calls lazy-call of gerbil/js/embed.ss, which loads the rest and calls it again.
++  let stubbed = new Set();
++  const stubText = (node, i = 0) => source.slice(stmts[node.stmts[0]].span.start - base, node.body.start - base) +
++    `$lazy(${i})` + source.slice(node.body.end - base, stmts[node.stmts[0]].span.end - base);
++  const nodeText = (node) => stubbed.has(node) ? stubText(node)
++    : node.stmts.map((i) => text(stmts[i])).join('\n');
++  const realText = (node, i = 0) => {
++    const t = text(stmts[node.stmts[0]]);
++    if (!t.startsWith(`_m(${node.label} =`)) throw new Error(`trim: ${node.label} is not as expected`);
++    return `_m($real[${i}]${t.slice(`_m(${node.label}`.length)}`;
++  };
++  const restText = (node) => stubbed.has(node)
++    ? [realText(node), ...node.stmts.slice(1).map((i) => text(stmts[i]))].join('\n') : nodeText(node);
++  const restDefsOf = (node) => (stubbed.has(node) ? node.defs.slice(1) : node.defs) ?? [];
+   const close = () => {
+     while (queue.length) {
+       const t = nodeText(queue.pop());
+@@ -129,6 +147,16 @@ export function trim(source, names, { checked = false } = {}) {
+   for (const node of nodes) if (node.root) reach(node);
+   for (const name of names) reachName(name);
+   close();
++  if (profile) {
++    // what the kept code reaches when the procedures that the profile doesn't list are stubs
++    const procs = [...reached].filter((node) => node.name !== undefined);
++    stubbed = new Set(procs.filter((node) => !profile.has(node.name) && !REAL.test(node.name)));
++    reached.clear();
++    for (const node of nodes) if (node.root) reach(node);
++    for (const node of procs) reach(node);
++    for (const id of ['_build_rest', '_w']) for (const node of defOf.get(id) ?? []) reach(node);
++    close();
++  }
+ 
+   // The rest, what is left out, becomes a function of its own that takes the variables of
+   // the main file that it uses: their values when it runs. So no statement of the rest may
+@@ -139,27 +167,36 @@ export function trim(source, names, { checked = false } = {}) {
+   const ANY_IDENT = /(?<![\w$.])[A-Za-z_$][\w$]*/g;
+   let restNodes, imports;
+   for (;;) {
+-    restNodes = nodes.filter((node) => !reached.has(node));
+-    const restDefs = new Set(restNodes.flatMap((node) => node.defs ?? []));
++    restNodes = nodes.filter((node) => !reached.has(node) || stubbed.has(node));
++    const restDefs = new Set(restNodes.flatMap(restDefsOf));
+     imports = new Set();
+     for (const node of restNodes) {
+-      for (const id of nodeText(node).match(ANY_IDENT) ?? []) {
++      for (const id of restText(node).match(ANY_IDENT) ?? []) {
+         if (inMain.has(id) && !restDefs.has(id)) imports.add(id);
+       }
+     }
+     const assigns = (t, id) => new RegExp(
+       `(?<![\\w$.])${id.replaceAll('$', '\\$')}\\s*(?:[-+*/%&|^]|<<|>>>?|\\*\\*)?=(?![=>])|(?:\\+\\+|--)${id.replaceAll('$', '\\$')}(?![\\w$.[])|(?<![\\w$.])${id.replaceAll('$', '\\$')}(?:\\+\\+|--)`).test(t);
+     const bad = restNodes.filter((node) => {
+-      const t = nodeText(node);
++      const t = restText(node);
+       return [...imports].some((id) => t.includes(id) && assigns(t, id));
+     });
++    // a stub whose control points the main file names keeps its code there too
++    if (stubbed.size) {
++      const used = new Set();
++      for (const node of reached) for (const id of nodeText(node).match(IDENT) ?? []) used.add(id);
++      for (const node of stubbed) if (node.defs.slice(1).some((id) => used.has(id))) bad.push(node);
++    }
+     if (bad.length === 0) break;
+-    for (const node of bad) reach(node);
++    for (const node of bad) if (stubbed.delete(node)) queue.push(node); else reach(node);
+     close();
+   }
++  const stubs = nodes.filter((node) => stubbed.has(node));
++  const stubOf = new Map(stubs.map((node, i) => [node.stmts[0], [node, i]]));
++  if (stubs.length) for (const id of ['_e', '_g', 'RTS', ...stubs.map((node) => node.label)]) imports.add(id);
+ 
+   const keep = new Set();
+-  for (const node of reached) for (const i of node.stmts) keep.add(i);
++  for (const node of reached) for (const i of stubbed.has(node) ? node.stmts.slice(0, 1) : node.stmts) keep.add(i);
+   const procs = nodes.filter((node) => node.name !== undefined);
+   const removed = procs.filter((node) => !reached.has(node)).map((node) => node.name);
+   const rtsStmt = stmts.findIndex((s) => s.type === 'VariableDeclaration' &&
+@@ -167,29 +204,63 @@ export function trim(source, names, { checked = false } = {}) {
+   if (rtsStmt < 0) throw new Error('trim: no RTS');
+   const scope = [...imports].sort();
+   const hook = `RTS.trimmed = { cut: ${JSON.stringify([...new Set(removed)])},${checked ? ' checked: true,' : ''}\n` +
+-               `scope: () => ({ ${scope.join(', ')} }) };`;
++               `scope: () => ({ ${scope.join(', ')} }) };` + (stubs.length ? LAZY : '');
+   const body = stmts.flatMap((s, i) => i === varStmt || !keep.has(i) ? []
+-    : i === rtsStmt ? [text(s), hook] : [text(s)]).join('\n\n');
++    : i === rtsStmt ? [text(s), hook] : [stubOf.has(i) ? stubText(...stubOf.get(i)) : text(s)]).join('\n\n');
+   let vars = '';
+   if (varStmt >= 0) {
+     const used = new Set(body.match(ANY_IDENT));
+     vars = `var ${declared.filter((n) => used.has(n) && !params.has(n)).join(',\n')};\n`;
+   }
+-  const restBody = stmts.filter((s, i) => i !== varStmt && !keep.has(i)).map(text).join('\n\n');
+-  const restVars = [...new Set(restNodes.flatMap((node) => node.defs ?? []))];
++  const restBody = stmts.flatMap((s, i) => i === varStmt ? []
++    : stubOf.has(i) ? [realText(...stubOf.get(i))] : keep.has(i) ? [] : [text(s)]).join('\n\n');
++  const restVars = [...new Set(restNodes.flatMap(restDefsOf))];
+   const rest = `// What trim.mjs left out of gerbil.js, which loads it when a module needs it
+ export default function ({ ${scope.join(', ')} }) {
+-${restVars.length ? `var ${restVars.join(',\n')};\n` : ''}${restBody}
+-}
++${restVars.length ? `var ${restVars.join(',\n')};\n` : ''}${stubs.length ? 'const $real = [];\n' : ''}${restBody}
++${stubs.length ? `[${stubs.map((node) => node.label).join(', ')}].forEach((stub, i) => {
++  const name = stub.d.a;
++  if (_e[name] === $real[i]) _e[name] = stub;
++  if (_g[name] === $real[i]) _g[name] = stub;
++});
++RTS.trimmed.real = $real;
++` : ''}}
+ `;
+   return {
+     code: `${source.slice(0, stmts[0].span.start - base)}${vars}${body}\n}\n`,
+     rest,
+     kept: procs.filter((node) => reached.has(node)).map((node) => node.name),
+-    removed
++    removed,
++    stubbed: stubs.map((node) => node.name)
+   };
+ }
+ 
++// Never stubs: lazy-call, and the thread system, which runs with interrupts off, where a stub
++// can't wait, at times that depend on timing, so that a profile may miss it.
++const REAL = /^(?:##(?:thread|btq|toq|condvar|mutex|heartbeat|primordial|tgroup)|gerbil\/js\/embed#lazy-call$)/;
++
++// a stub, until the rest is loaded: the procedure and a list of its arguments go to lazy-call.
++// Where that can't work, it throws: an error of Scheme would need procedures that may be stubs.
++const LAZY = `
++function $lazy(i) {
++  const stub = () => {
++    const { real, call, failed } = RTS.trimmed;
++    if (real) return real[i];
++    const why = !call || call === stub ? "the runtime hasn't started, so the profile is out of date: record it again"
++      : failed ? 'that failed to load'
++      : RTS.names.jsSync?.depth > 0 ? "that isn't loaded, and a synchronous call can't wait for it: call loadRest first"
++      : null;
++    if (why) throw new Error(\`gerbil-scheme: \${stub.d.a} is in gerbil-rest.js; \${why}\`, { cause: failed });
++    if (RTS._n === 0) RTS._a = null;
++    else if (!_build_rest(0)) return _w(stub);
++    RTS._b = RTS._a;
++    RTS._a = stub;
++    RTS._n = 2;
++    return call;
++  };
++  return stub;
++}`;
++
+ const STR = String.raw`"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|\x60([^\x60\\$]*)\x60`;
+ const unquote = (m, i) => {
+   const s = m[i] ?? m[i + 1] ?? m[i + 2];
+@@ -240,6 +311,59 @@ export function cutNames(gerbilJs) {
+   return new Set(m[1] !== undefined ? JSON.parse(m[1]) : m[3].split(','));
+ }
+ 
++/**
++ * The procedures of a trimmed runtime that ran, for a profile (see trim): V8's precise coverage
++ * (Profiler.takePreciseCoverage, or NODE_V8_COVERAGE) of a script that has gerbil.js, built
++ * without a profile, minified or not. The procedure of an entry, _m(label = () => ...), that ran
++ * did; its control points can't run without it.
++ * @param {string} code the script, as the engine got it
++ * @param {{ranges: {startOffset: number, count: number}[]}[]} functions its coverage
++ * @param {Set<string>} [names] where to add them
++ * @returns {Set<string>} the names of the procedures that ran
++ */
++export function profileNames(code, functions, names = new Set()) {
++  let ran = functions.filter((f) => f.ranges[0].count > 0).map((f) => f.ranges[0].startOffset)
++    .sort((a, b) => a - b);
++  if (/[^\x00-\x7f]/.test(code)) {   // V8 counts UTF-16 code units, swc bytes of UTF-8
++    let at = 0, bytes = 0;
++    ran = ran.map((offset) => { bytes += Buffer.byteLength(code.slice(at, offset)); at = offset; return bytes; });
++  }
++  let ast;
++  try { ast = parseSync(code, { syntax: 'ecmascript', target: 'es2022', isModule: true }); } catch { return names; }
++  // the module's span starts at its first token
++  const base = ast.span.start - Buffer.byteLength(code.match(/^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/|#![^\n]*)*/)[0]);
++  // the calls f(x = () => ..., a, name, b, c), by f: _m, whatever the minifier called it; and
++  // the assignments x = g("..."), by g: _i, which makes the symbols
++  const calls = new Map(), strings = new Map();
++  const most = (map) => [...map.values()].sort((a, b) => b.length - a.length)[0] ?? [];
++  // a minifier can make a string a template
++  const string = (e) => e?.type === 'StringLiteral' ? e.value
++    : e?.type === 'TemplateLiteral' && e.expressions.length === 0 ? e.quasis[0].cooked : undefined;
++  const visit = (n) => {
++    if (Array.isArray(n)) { for (const x of n) visit(x); return; }
++    if (n === null || typeof n !== 'object') return;
++    const [first, , name] = n.type === 'CallExpression' ? n.arguments : [];
++    if (n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.arguments.length === 5 &&
++        first.expression.type === 'AssignmentExpression' &&
++        first.expression.right.type === 'ArrowFunctionExpression') {
++      if (!calls.has(n.callee.value)) calls.set(n.callee.value, []);
++      calls.get(n.callee.value).push([first.expression.right.span.start - base, name.expression]);
++    } else if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier' &&
++               n.right.type === 'CallExpression' && string(n.right.arguments[0]?.expression) !== undefined) {
++      const g = n.right.callee.type === 'Identifier' ? n.right.callee.value : '';
++      if (!strings.has(g)) strings.set(g, []);
++      strings.get(g).push([n.left.value, string(n.right.arguments[0].expression)]);
++    }
++    for (const key in n) if (key !== 'span') visit(n[key]);
++  };
++  visit(ast.body);
++  const symbols = new Map(most(strings));
++  const at = new Map(most(calls).map(([offset, name]) => [offset, name.type === 'Identifier'
++    ? symbols.get(name.value) : string(name.arguments?.[0]?.expression)]));
++  for (const offset of ran) if (at.get(offset) !== undefined) names.add(at.get(offset));
++  return names;
++}
++
+ /**
+  * Trim and minify gerbil.js for the code that will run on it.
+  * @param {string} source the unminified gerbil.js, trim/gerbil.js in this package
+@@ -251,9 +375,9 @@ export function cutNames(gerbilJs) {
+ export async function trimRuntime(source, texts, options) {
+   const names = new Set();
+   for (const text of texts) namesIn(text, names);
+-  const { code, rest, kept, removed } = trim(source, names, options);
++  const { code, rest, ...procedures } = trim(source, names, options);
+   const restMin = await swcMinify(rest, { module: true, mangle: true, compress: { sequences: false } });
+-  return { code: await minify(code), rest: restMin.code, kept, removed };
++  return { code: await minify(code), rest: restMin.code, ...procedures };
+ }
+ 
+ /**
+-- 
+2.56.1
+
