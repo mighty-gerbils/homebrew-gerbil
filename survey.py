@@ -9,3 +9,8 @@ sub("src/gerbil/compiler/optimize-call.ss", '(raise-compile-error "signature typ
           #f))""")
 # an enum's numbers have 32 bits, a fixnum there 30
 sub("src/std/encoding/protobuf/macros.ss", "(andmap stx-fixnum? vals)", "(andmap (lambda (val) (exact-integer? (stx-e val))) vals)")
+sub("src/gerbil/compiler/optimize-call.ss", '''(raise-compile-error "contract violation"
+			  stx #'ctx #'expr #'value))''', '''(let (port (current-error-port))
+       (display "MISMATCH32 contract " port) (write (syntax->datum #'expr) port) (display " :: " port)
+       (write (syntax->datum #'value) port) (display " at " port) (write (stx-source stx) port) (newline port)
+       expr))''')
