@@ -1,8 +1,27 @@
 diff --git a/lib/os_tty.c b/lib/os_tty.c
-index 7adb5a48..495cdb2e 100644
+index 7adb5a48..a6368a96 100644
 --- a/lib/os_tty.c
 +++ b/lib/os_tty.c
-@@ -8061,10 +8061,13 @@ ___device_stream *self;)
+@@ -1296,7 +1296,17 @@ ___stream_index *len_done;)
+             char *seq;
+             TTY_CHAR c;
+ 
+-            if (!(d->ir.Event.KeyEvent.bKeyDown &&
++            /*
++             * A character that isn't on the keyboard comes with the
++             * release of the Alt key: one composed on the numeric
++             * keypad, or one that a pseudoconsole gets from a terminal.
++             */
++
++            if (!((d->ir.Event.KeyEvent.bKeyDown ||
++                   (d->ir.Event.KeyEvent.wVirtualKeyCode == VK_MENU &&
++                    TTY_CHAR_SELECT(d->ir.Event.KeyEvent.uChar.AsciiChar,
++                                    d->ir.Event.KeyEvent.uChar.UnicodeChar)
++                    != 0)) &&
+                   d->ir.Event.KeyEvent.wRepeatCount > 0))
+               {
+                 d->ir.EventType = MOUSE_EVENT; /* anything but KEY_EVENT */
+@@ -8061,10 +8071,13 @@ ___device_stream *self;)
  
  #ifdef USE_WIN32
  
