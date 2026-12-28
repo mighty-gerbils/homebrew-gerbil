@@ -32,5 +32,5 @@ jobs:
         run: |
           make doc-check > /tmp/before 2>&1 && echo "RESULT before: passed" || echo "RESULT before: failed, $(grep -c MISMATCH /tmp/before) mismatches"
           git apply "$GITHUB_WORKSPACE/patches/fix.patch"
-          make doc-check > /tmp/after 2>&1 && echo "RESULT after: passed" || { echo "RESULT after: FAILED"; tail -60 /tmp/after; exit 1; }
+          make doc-check > /tmp/after 2>&1 && echo "RESULT after: passed" || { echo "RESULT after: FAILED"; grep -A2 MISMATCH /tmp/after | head -60; tail -5 /tmp/after; exit 1; }
           grep 'PASS\|FAIL' /tmp/after; tail -3 /tmp/after

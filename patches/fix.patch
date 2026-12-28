@@ -11,10 +11,10 @@ index 0b585bc86..e18b3a820 100644
      ("doc/testdata/overview/src/std/struct.md" 0 "SKIPPED 1,")
      ("doc/testdata/no-such-page.md" 1 "no-such-page.md:0: ERROR" "no such page")))
 diff --git a/doc/check-signatures.ss b/doc/check-signatures.ss
-index 7e60d433f..2d66e3cab 100644
+index 7e60d433f..13c759e6a 100644
 --- a/doc/check-signatures.ss
 +++ b/doc/check-signatures.ss
-@@ -212,15 +212,18 @@
+@@ -212,15 +212,16 @@
      (['U t] t)
      (else x)))
  
@@ -22,19 +22,17 @@ index 7e60d433f..2d66e3cab 100644
 +;; a formal that a macro introduced has a name like $%$reader3202, for reader
  (def (unhygienic name)
    (let* ((s (symbol->string name))
-          (n (string-length s)))
-     (if (and (> n 1) (char=? (string-ref s 0) #\$) (char-numeric? (string-ref s (1- n))))
--      (let loop ((end (1- n)))
+-         (n (string-length s)))
+-    (if (and (> n 1) (char=? (string-ref s 0) #\$) (char-numeric? (string-ref s (1- n))))
++         (n (string-length s))
++         (start (if (string-prefix? "$%$" s) 3 1)))
++    (if (and (> n start) (char=? (string-ref s 0) #\$) (char-numeric? (string-ref s (1- n))))
+       (let loop ((end (1- n)))
 -        (if (and (> end 1) (char-numeric? (string-ref s (1- end))))
--          (loop (1- end))
++        (if (and (> end start) (char-numeric? (string-ref s (1- end))))
+           (loop (1- end))
 -          (string->symbol (substring s 1 end))))
-+      (let* ((start (let loop ((start 1))
-+                      (if (memv (string-ref s start) '(#\$ #\%)) (loop (1+ start)) start)))
-+             (end (let loop ((end n))
-+                    (if (and (> end (1+ start)) (char-numeric? (string-ref s (1- end))))
-+                      (loop (1- end))
-+                      end))))
-+        (string->symbol (substring s start end)))
++          (string->symbol (substring s start end))))
        name)))
  
  (def (typed? sig)
