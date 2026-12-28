@@ -1,0 +1,73 @@
+# Lazy control points for gerbil-scheme's trim, three branches that aren't on git.cons.io yet:
+# js-lazy.bundle has them, on top of git.cons.io's v0.19.1-staging, js-module-trim and
+# v0.19.1-doc. Each: the build with the JavaScript target, and the tests of the JavaScript
+# packages, as doc-branch.yml.
+name: check
+on:
+  push:
+    branches: ["check/js-lazy"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+env:
+  SRC: ${{ github.workspace }}/gerbil
+  LOGS: ${{ github.workspace }}/logs
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { branch: js-lazy-control-points, sha: 60c6c2efd6f4d84360d69325ddd7ad14d95806db }
+          - { branch: js-lazy-module-trim, sha: 36dfba20d32f9f046588ddc0bd0acdfc8898ac9a }
+          - { branch: js-lazy-control-points-doc, sha: 0091454a75298afc2e0cc5bc6b5c5bf96595b704 }
+    name: ${{ matrix.branch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: hb }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 12.4.1 }
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
+          mkdir -p "$LOGS"
+          nproc; free -g; df -h "$GITHUB_WORKSPACE"; node --version; pnpm --version
+      - name: Source
+        run: |
+          git clone https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
+          cd "$SRC"
+          git fetch -q "$GITHUB_WORKSPACE/hb/js-lazy.bundle" "refs/heads/${{ matrix.branch }}:refs/heads/${{ matrix.branch }}"
+          git -c advice.detachedHead=false checkout -q --detach ${{ matrix.sha }}
+          git log --oneline -4 | tee "$LOGS/source.txt"
+      - name: Build (configure --enable-targets=js, make)
+        working-directory: gerbil
+        run: |
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= --enable-targets=js 2>&1 | tee "$LOGS/configure.log"
+          make -j"$(nproc)" 2>&1 | tee "$LOGS/make.log"
+      - name: Gerbil in JavaScript (build.sh build-js)
+        working-directory: gerbil
+        run: ./run.sh src/gerbil/js/build.sh "$PWD/build-js" 2>&1 | tee "$LOGS/build-js.log"
+      - name: JavaScript packages (pnpm install, build)
+        working-directory: gerbil/src/gerbil/js
+        run: |
+          pnpm install --no-frozen-lockfile 2>&1 | tee "$LOGS/pnpm-install.log"
+          BUILD_DIR="$SRC/build-js" pnpm build 2>&1 | tee "$LOGS/pnpm-build.log"
+      - name: JavaScript packages (pnpm test)
+        working-directory: gerbil/src/gerbil/js
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: pnpm test 2>&1 | tee "$LOGS/pnpm-test.log"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.branch }}
+          path: logs
+          retention-days: 14
