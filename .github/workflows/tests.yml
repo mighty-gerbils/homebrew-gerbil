@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        names: [new, old]
+        names: [new]
     runs-on: ubuntu-24.04-arm
     container: { image: "ubuntu:26.04", options: --init }
     timeout-minutes: 350
@@ -41,6 +41,7 @@ jobs:
           ./check-syntax.sh src/gerbil/expander/stx.ss src/gerbil/expander/core.ss src/gerbil/expander/top.ss src/gerbil/core/mop.ss src/gerbil/core/contract.ss
           echo "RESULT stage1"
           run make -j4
+          [ ${{ matrix.names }} = old ] || bash "$GITHUB_WORKSPACE/diag.sh" 2>&1 | cut -c1-300
           ./build.sh test gerbil/test/compiler-test.ss > /tmp/log 2>&1 && echo "RESULT ${{ matrix.names }} passed" || { echo "RESULT ${{ matrix.names }} FAILED"; grep -v ' OK$' /tmp/log | tail -80; [ ${{ matrix.names }} = old ]; }
   tests:
     strategy:

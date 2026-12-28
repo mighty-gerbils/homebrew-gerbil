@@ -1,5 +1,5 @@
 diff --git a/src/gerbil/core/contract.ss b/src/gerbil/core/contract.ss
-index 33b1bb7aa..96479edc2 100644
+index 33b1bb7aa..2be87cf75 100644
 --- a/src/gerbil/core/contract.ss
 +++ b/src/gerbil/core/contract.ss
 @@ -3850,12 +3850,14 @@ package: gerbil/core
@@ -23,8 +23,17 @@ index 33b1bb7aa..96479edc2 100644
  
      ;; Try the current interface's namespaced selector first, then the mixins
      ;; that declare this method, in precedence order.
+@@ -6493,7 +6495,7 @@ package: gerbil/core
+                           (filter (lambda (slot) (not (memq slot slots)))
+                                   mixin-slots))
+                          ((values name)
+-                          (symbol->string (stx-e id)))
++                          (stx-e id))
+                          ((values super)
+                           (map syntax-local-value super-ref))
+                          ((values struct?)
 diff --git a/src/gerbil/core/mop.ss b/src/gerbil/core/mop.ss
-index 29a2765be..490223fe9 100644
+index 29a2765be..6c81e1d23 100644
 --- a/src/gerbil/core/mop.ss
 +++ b/src/gerbil/core/mop.ss
 @@ -25,7 +25,7 @@ package: gerbil/core
@@ -83,6 +92,15 @@ index 29a2765be..490223fe9 100644
  
      ;; Module declarations need reproducible IDs across compilation units. A
      ;; local declaration gets a fresh name instead.
+@@ -623,7 +651,7 @@ package: gerbil/core
+       (check-duplicate-identifiers slots stx)
+ 
+       (with-syntax* (((values name)
+-                      (symbol->string (stx-e id)))
++                      (stx-e id))
+                      ((values super)
+                       (map syntax-local-value super-ref))
+                      ((values struct?)
 diff --git a/src/gerbil/expander/core.ss b/src/gerbil/expander/core.ss
 index f1cb67c6a..512840148 100644
 --- a/src/gerbil/expander/core.ss
@@ -98,27 +116,34 @@ index f1cb67c6a..512840148 100644
  (def (syntax-local-e stx (E raise-syntax-ref-error))
    (compile-resolved-syntax-e stx E (resolve-identifier stx)))
 diff --git a/src/gerbil/expander/identifiers.md b/src/gerbil/expander/identifiers.md
-index b082bf5ad..8a3748327 100644
+index b082bf5ad..7dff3c637 100644
 --- a/src/gerbil/expander/identifiers.md
 +++ b/src/gerbil/expander/identifiers.md
-@@ -38,6 +38,12 @@ identifier. Its optional arguments provide a name hint and a source.
+@@ -38,6 +38,19 @@ identifier. Its optional arguments provide a name hint and a source.
  (bound-identifier=? (genident 'x) (genident 'x)) ; #f
  ```
  
 +A definition with a name from `genident` or `syntax-local-temp` gets the
 +same runtime name in every compilation, and so does one whose name
-+`stx-identifier` made from such a name. The name would differ between
-+compilations if it were put together another way, for example with
-+`make-symbol`, and a module that imports the source by path would not find it.
++`stx-identifier` made from such a name. Pass the identifier or its symbol to
++`stx-identifier`, not a string of it. The name would differ between
++compilations if it were put together from a string or with `make-symbol`,
++and a module that imports the source by path would not find it.
++Generated names look like `$%x821`. Don't write such a name yourself: with the
++exact spelling of a name that was generated earlier in the same process, it is
++the same symbol, and its definition gets a generated runtime name as well. A
++module that imports the source by path, compiled in another process, may then
++look up the wrong runtime name.
++Other names with `$%` in them are safe.
 +
  `syntax-local-temp` constructs a temporary from a symbol.
  `syntax-local-introduce` applies the current introduction mark, if
  present. `syntax-local-unwrap` removes the current expansion wrapping
 diff --git a/src/gerbil/expander/stx.ss b/src/gerbil/expander/stx.ss
-index 4c2ffc89b..144e6d11a 100644
+index 4c2ffc89b..8ffaee1c2 100644
 --- a/src/gerbil/expander/stx.ss
 +++ b/src/gerbil/expander/stx.ss
-@@ -292,9 +292,26 @@ namespace: gx
+@@ -292,9 +292,33 @@ namespace: gx
    (not (stx-e x)))
  
  ;; identifier utils
@@ -141,13 +166,20 @@ index 4c2ffc89b..144e6d11a 100644
 -                 (stx-source template)))
 +  (let* ((parts (syntax->datum args))
 +         (name (apply make-symbol parts)))
-+    (when (ormap (lambda (part) (and (symbol? part) (generated-name? part))) parts)
++    (when (generated-part? parts)
 +      (hash-put! generated-names name #t))
 +    (datum->syntax template name (stx-source template))))
++
++;; make-symbol accepts nested lists, and with-id gives one
++(def (generated-part? part)
++  (cond
++   ((symbol? part) (generated-name? part))
++   ((pair? part) (or (generated-part? (car part)) (generated-part? (cdr part))))
++   (else #f)))
  
  (def (stx-identifier-marks stx)
    (stx-identifier-marks* (stx-unwrap stx)))
-@@ -323,8 +340,7 @@ namespace: gx
+@@ -323,8 +347,7 @@ namespace: gx
  
  (def (genident (e 'g) (src #f))
    (datum->syntax (and (identifier? src) src)
@@ -197,7 +229,7 @@ index 32ac797e2..64aa86a5c 100644
      (let (ns (core-context-namespace ctx))
        (cond
 diff --git a/src/gerbil/test/compiler-test-support/hidden-name-client.ss b/src/gerbil/test/compiler-test-support/hidden-name-client.ss
-index 143363cc5..2f4356a5c 100644
+index 143363cc5..2bca8010d 100644
 --- a/src/gerbil/test/compiler-test-support/hidden-name-client.ss
 +++ b/src/gerbil/test/compiler-test-support/hidden-name-client.ss
 @@ -8,4 +8,10 @@
@@ -207,13 +239,13 @@ index 143363cc5..2f4356a5c 100644
 -  (write [(get-first) (get-second) (get-state) (get-inner) (get-a) (get-b)]))
 +  (def box (make-box 3))
 +  (write [(get-first) (get-second) (get-state) (get-inner) (get-a) (get-b)
-+          (get-temporary) (get-generated)
++          (get-temporary) (get-generated) (get-derived)
 +          (call-generated 1) (call-generated 1 z: 4) (call-generated 1 5 z: 6)
 +          (box-value box) (box-of? box) (box-of? 3) (box-area box)
 +          (call-method 1) (hidden-value (hidden-instance 'object))
 +          cost$%usd cost$%usd2 (price$%tag-value (make-price$%tag 44))]))
 diff --git a/src/gerbil/test/compiler-test-support/hidden-name-provider.ss b/src/gerbil/test/compiler-test-support/hidden-name-provider.ss
-index c87d634f8..bb3723164 100644
+index c87d634f8..db8e4e8ed 100644
 --- a/src/gerbil/test/compiler-test-support/hidden-name-provider.ss
 +++ b/src/gerbil/test/compiler-test-support/hidden-name-provider.ss
 @@ -1,6 +1,10 @@
@@ -221,14 +253,14 @@ index c87d634f8..bb3723164 100644
  ;;; definitions that a macro hides from the rest of the module
 -(export get-first get-second get-state get-inner)
 +(export get-first get-second get-state get-inner
-+        get-temporary get-generated call-generated
++        get-temporary get-generated get-derived call-generated
 +        make-box box-value box-of? box-area call-method
 +        hidden-instance hidden-value
 +        cost$%usd cost$%usd2 (struct-out price$%tag))
  
  (defrule (define-hidden getter value)
    (begin
-@@ -20,3 +24,69 @@
+@@ -20,3 +24,80 @@
        (defrule (getter) state)))
    (define-hidden get-inner 'inner))
  (import Inner)
@@ -248,6 +280,17 @@ index c87d634f8..bb3723164 100644
 +           (def name value)
 +           (defrule (getter) name))))))
 +(define-generated get-generated 'generated)
++
++(defsyntax (define-derived stx)
++  (syntax-case stx ()
++    ((_ getter value)
++     (with-syntax ((base (genident 'base)))
++       #'(define-derived-from base getter value)))))
++(defrule (define-derived-from base getter value)
++  (with-id ((name base "derived-" base))
++    (def name value)
++    (defrule (getter) name)))
++(define-derived get-derived 'derived)
 +
 +(defsyntax (define-generated-function stx)
 +  (syntax-case stx ()
@@ -299,7 +342,7 @@ index c87d634f8..bb3723164 100644
 +(def cost$%usd2 43)
 +(defstruct price$%tag (value) final: #t)
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index 69d012298..07b62c994 100644
+index 69d012298..5b0b5c1a3 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
 @@ -618,7 +618,14 @@
@@ -307,7 +350,7 @@ index 69d012298..07b62c994 100644
              '("provider" "shared-a" "shared-b" "client"))
            (check (run! "gxi" "-e" "(import :test/hidden-name-client)" "-e" "(main)")
 -                 => "(first second plain inner a b)"))))
-+                 => (string-append "(first second plain inner a b temporary generated"
++                 => (string-append "(first second plain inner a b temporary generated derived"
 +                                   " (1 2 3) (1 2 4) (1 5 6) 3 #t #f 9 (1 method) object 42 43 44)"))
 +          ;; names that are written in the source are the names at run time
 +          (check (run! "gxi" "-e" "(import :test/hidden-name-provider)"
