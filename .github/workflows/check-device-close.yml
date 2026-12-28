@@ -1,0 +1,73 @@
+# std/os/device: a failed raw device port must leave the fd with the caller (no double close).
+# v0.19.1-staging of https://git.cons.io/mighty-gerbils/gerbil with
+#   test-only: just the new pipe-test case, which must FAIL (shows the bug)
+#   fix: the fix and the test; std/os, std/io and std/net tests must pass
+name: check device-close
+on:
+  push:
+    branches: ["check/device-close"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: e1582ae144d0d447c6b174d62adf1875b44670f2
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [test-only, fix]
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      SRC: ${{ github.workspace }}/gerbil
+      LOGS: ${{ github.workspace }}/logs
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: check }
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          mkdir -p "$LOGS"
+      - name: Source
+        run: |
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
+          cd "$SRC"
+          git checkout -q "$COMMIT"
+          for p in "$GITHUB_WORKSPACE"/check/patches/${{ matrix.variant }}/*.patch; do
+            [ -f "$p" ] && git -c user.name=check -c user.email=check@localhost am -q "$p"
+          done
+          for p in "$GITHUB_WORKSPACE"/check/patches/${{ matrix.variant }}/*.diff; do
+            [ -f "$p" ] && git apply "$p"
+          done
+          git log --oneline -2; git status --short
+      - name: Build
+        working-directory: gerbil
+        run: |
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= > "$LOGS/configure.log" 2>&1
+          make -j"$(nproc)" > "$LOGS/make.log" 2>&1 || { tail -200 "$LOGS/make.log"; exit 1; }
+          tail -5 "$LOGS/make.log"
+      - name: The new test fails without the fix
+        if: ${{ matrix.variant == 'test-only' }}
+        working-directory: gerbil
+        run: |
+          if ./build.sh test std/os/pipe-test.ss > "$LOGS/test.log" 2>&1; then
+            cat "$LOGS/test.log"; echo "expected the new test to fail"; exit 1
+          fi
+          grep -iE 'FAIL|ERROR|Bad file' "$LOGS/test.log" | head -20
+      - name: std/os, std/io and std/net tests
+        if: ${{ matrix.variant == 'fix' }}
+        working-directory: gerbil
+        run: |
+          ./build.sh test std/os/... std/io/... std/net/... > "$LOGS/test.log" 2>&1 \
+            || { grep -iE 'FAIL|ERROR' "$LOGS/test.log" | tail -80; exit 1; }
+          tail -20 "$LOGS/test.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-${{ matrix.variant }}
+          path: logs

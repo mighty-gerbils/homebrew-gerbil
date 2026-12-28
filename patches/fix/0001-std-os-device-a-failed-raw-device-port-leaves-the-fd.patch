@@ -1,0 +1,65 @@
+From 5705019460db654497d66db2958b82dde9213d53 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sun, 27 Dec 2026 19:08:52 -0700
+Subject: [PATCH] std/os/device: a failed raw device port leaves the fd with
+ the caller
+
+When ##make-raw-device-port raises after ##os-device-open-raw-from-fd
+made the device, the caller closes the fd and the device closes it
+again when it is collected, perhaps closing an unrelated descriptor
+that reused the number. Drop the device's finalizer before re-raising,
+so the caller remains the only owner of the fd.
+---
+ src/std/os/device.ss    |  9 ++++++++-
+ src/std/os/pipe-test.ss | 15 +++++++++++++++
+ 2 files changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/src/std/os/device.ss b/src/std/os/device.ss
+index 71c43d647..9d7d9ff19 100644
+--- a/src/std/os/device.ss
++++ b/src/std/os/device.ss
+@@ -45,7 +45,14 @@
+                  (##os-device-open-raw-from-fd fd (##psettings->device-flags psettings)))
+              (if (##fixnum? device)
+                (##raise-os-exception #f device __open-raw-device direction id fd)
+-               (##make-raw-device-port direction device id [id fd] fd)))))
++               (with-catch
++                (lambda (e)
++                  ;; the caller still owns and closes fd: drop the finalizer
++                  ;; that would close it again through the device
++                  (##c-code "___FOREIGN_RELEASE_FN_FIELD(___ARG1) = 0; ___RESULT = ___VOID;"
++                            device)
++                  (raise e))
++                (cut ##make-raw-device-port direction device id [id fd] fd))))))
+         :raw-device-port))
+ 
+    (def (__close-raw-device (dev :- OSDevice))
+diff --git a/src/std/os/pipe-test.ss b/src/std/os/pipe-test.ss
+index 35fb02d01..e25416bf6 100644
+--- a/src/std/os/pipe-test.ss
++++ b/src/std/os/pipe-test.ss
+@@ -19,6 +19,21 @@
+ 
+ (def pipe-test
+   (test-suite "test :std/os/pipe"
++    (test-case "a failed raw device port leaves the descriptor with the caller"
++      (let-values (((input output) (pipe 'none)))
++        (let* ((global (##make-global-var '##make-raw-device-port))
++               (make-port (##global-var-ref global)))
++          (##global-var-set! global (lambda _ (error "injected port failure")))
++          (try
++           (check (try (__open-raw-device 'pipe input DIRECTION-IN) #f
++                       (catch (e) (error-message e)))
++                  => "injected port failure")
++           (finally (##global-var-set! global make-port))))
++        ;; collecting the unreturned device must not close the caller's fd
++        (##gc) (##gc)
++        (check (fcntl-getfd input) => FD_CLOEXEC)
++        (check (__close-fd input) => 0)
++        (__close-fd output)))
+     (test-case "close-on-exec is configurable for both ends in every direction"
+       (for-each
+        (lambda (direction)
+-- 
+2.56.1
+
