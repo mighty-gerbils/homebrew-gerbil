@@ -13,4 +13,6 @@ sub("src/gerbil/compiler/optimize-call.ss", '''(raise-compile-error "contract vi
 			  stx #'ctx #'expr #'value))''', '''(let (port (current-error-port))
        (display "MISMATCH32 contract " port) (write (syntax->datum #'expr) port) (display " :: " port)
        (write (syntax->datum #'value) port) (display " at " port) (write (stx-source stx) port) (newline port)
-       expr))''')
+       whole))''')
+sub("src/gerbil/compiler/optimize-call.ss", "(def (check-contract-violation! stx expr)\n", "(def (check-contract-violation! stx expr)\n  (def whole expr)\n")
+
