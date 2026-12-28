@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Mon, 28 Dec 2026 09:22:07 -0700
+Date: Mon, 28 Dec 2026 09:51:59 -0700
 Subject: [PATCH] Native Windows: windows-native merged with staging
 
 ---
@@ -18,7 +18,7 @@ Subject: [PATCH] Native Windows: windows-native merged with staging
  src/gerbil/runtime/init.ss        |   8 +-
  src/gerbil/runtime/util.ss        |   8 +-
  src/std/build-std.ss              |   7 +-
- src/std/build-windows.ss          |  70 ++++++++++++++++
+ src/std/build-windows.ss          |  71 ++++++++++++++++
  src/std/io/api.ss                 |  24 ++++--
  src/std/io/interface.ss           |  12 ++-
  src/std/make.ss                   | 124 ++++++++++++++++++++--------
@@ -27,7 +27,7 @@ Subject: [PATCH] Native Windows: windows-native merged with staging
  src/std/os/process.ss             |   5 +-
  src/std/time/date.ss              |  14 ++--
  src/tools/build-spec.ss           |   8 +-
- 23 files changed, 545 insertions(+), 105 deletions(-)
+ 23 files changed, 546 insertions(+), 105 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/os/process-signal-test.ss
@@ -674,10 +674,10 @@ index 49f42ec01..14be73000 100644
 +    (apply make spec dependency-processes: #t args)))
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
 new file mode 100644
-index 000000000..72a60562c
+index 000000000..2042d5860
 --- /dev/null
 +++ b/src/std/build-windows.ss
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,71 @@
 +;;; -*- Gerbil -*-
 +;;; The modules of build-spec.ss that work on Windows. The rest needs what :std doesn't have
 +;;; there yet: raw devices, sockets, signals and processes, or a module that uses them.
@@ -687,7 +687,8 @@ index 000000000..72a60562c
 +    "list/list-builder" "list/list" "list/alist" "list/plist" "list/walist" "list/random"
 +    "iter/interface" "iter/iterators" "iter/macros" "iter/api" "iter" "string/misc"
 +    "string/path" "string/utf8" "string/stringer" "string/symbol" "cache" "sync/rwlock"
-+    "sync/spinlock" "sync/threads" "ffi" "ffi-test-support" "os/error" "os/time"
++    "sync/spinlock" "sync/threads" "ffi/struct" "ffi/base" "ffi" "ffi/pointer"
++    "ffi/pointer-test-support" "ffi-test-support" "os/error" "os/time"
 +    "os/memory-native" "os/memory" "io/interface/base" "io/interface/bio" "io/interface/msg"
 +    "io/interface" "io/bio/types" "io/bio/buffer" "io/bio/macros" "io/bio/cache"
 +    "io/bio/input" "io/bio/output" "io/bio/reader" "io/bio/writer" "io/bio/delimited"
