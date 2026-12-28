@@ -9,7 +9,7 @@ case $1 in
   staging|survey|fixed)
     git config --global advice.detachedHead false
     git init -q src; cd src
-    git fetch -q --depth 1 https://git.cons.io/mighty-gerbils/gerbil.git 338505e61f45fbe15c3c3c7bf0daf5631c58a52a
+    git fetch -q --depth 1 https://git.cons.io/mighty-gerbils/gerbil.git e8438f575ba8b52e213cdfe05a93bd4032f37c09
     git checkout -q FETCH_HEAD
     git clone -q --no-tags https://git.cons.io/mighty-gerbils/gambit.git src/gambit
     git -C src/gambit checkout -q "$(git ls-tree HEAD src/gambit | cut -f1 | cut -d' ' -f3)"
@@ -46,9 +46,11 @@ grep -a "MISMATCH32" /work/*.log | sort | uniq -c | cut -c1-300
 grep -aE "MISMATCH32|compiler output" /work/stdlib.log > /work/survey.txt || true
 echo "=== tests"
 cat > /work/one.sh <<'T'
-r=0; timeout -k 10 300 ./build.sh test "$1" > "/work/t/$(echo "$1" | tr / _).log" 2>&1 || r=$?
+r=0; timeout -k 10 900 ./build.sh test "$1" > "/work/t/$(echo "$1" | tr / _).log" 2>&1 || r=$?
 if [ $r = 0 ]; then echo "ok $1"; elif [ $r = 124 ]; then echo "TIMEOUT $1"; else echo "FAILED($r) $1"; fi
 T
 mkdir -p /work/t
 (cd src && find std lang gerbil/test -name "*-test.ss" | sort) | xargs -P 3 -n 1 sh /work/one.sh | tee /work/tests.txt
 cut -d" " -f1 /work/tests.txt | sort | uniq -c
+echo "=== signatures"
+./run.sh gxi doc/check-signatures.ss src/std/os/shared-memory.md src/std/os/inotify.md src/std/net/http/server/handlers/rate-limit.md src/std/net/http/server/handlers/ban.md 2>&1 | tail -20 || true

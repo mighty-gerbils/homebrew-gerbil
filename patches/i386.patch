@@ -421,6 +421,31 @@ index db5bb66ed..9b28398f9 100644
 +        (loop (fx1+ i) (step r base (u8vector-ref bytes i) prime))
          (let (hex (number->string r 16))
            (string-append (make-string (fx- 8 (string-length hex)) #\0) hex))))))
+diff --git a/src/std/C/import-test.ss b/src/std/C/import-test.ss
+index 2e8bdb3db..c883c5429 100644
+--- a/src/std/C/import-test.ss
++++ b/src/std/C/import-test.ss
+@@ -160,7 +160,7 @@ END
+       (check (with-header "guarded.h" '(part)) => 11)
+       (create-symbolic-link (path-expand "umbrella-part.h" directory) (path-expand "link.h" directory))
+       (check (with-header "link.h" '(part)) => 11)
+-      (check [c-ENOENT c-EDEADLK c-INT_MAX c-PATH_MAX] ? (cut andmap fixnum? <>))
++      (check [c-ENOENT c-EDEADLK c-INT_MAX c-PATH_MAX] ? (cut andmap exact-integer? <>))
+       ;; second.h is there because of first.h already
+       (create-directory (path-expand "parts" directory))
+       (write-file "all.h" "#include \"parts/first.h\"\n#include \"parts/second.h\"\n")
+diff --git a/src/std/build-spec.ss b/src/std/build-spec.ss
+index 80897691a..cdabdcbdf 100644
+--- a/src/std/build-spec.ss
++++ b/src/std/build-spec.ss
+@@ -422,6 +422,7 @@
+     "net/http/server/handlers/directory"
+     "net/http/server/handlers/closure"
+     "net/http/server/handlers/proxy"
++    "net/http/server/handlers/cell"
+     "net/http/server/handlers/rate-limit"
+     "net/http/server/handlers/ban"
+     "net/http/server/handlers/waf"
 diff --git a/src/std/debug/heap-test.ss b/src/std/debug/heap-test.ss
 index 13603a946..0dbfad05b 100644
 --- a/src/std/debug/heap-test.ss
@@ -546,10 +571,18 @@ index 7a249b1ea..47df0df58 100644
  (defsyntax-case def-C-type ()
    ((_ name c-type)
 diff --git a/src/std/net/http/server/handlers/ban.ss b/src/std/net/http/server/handlers/ban.ss
-index 86f30d8a0..c1b3deffd 100644
+index 86f30d8a0..ed6cede50 100644
 --- a/src/std/net/http/server/handlers/ban.ss
 +++ b/src/std/net/http/server/handlers/ban.ss
-@@ -45,11 +45,11 @@
+@@ -9,6 +9,7 @@
+         :std/os/shared-memory
+         ../interface
+         ../status
++        ./cell
+         ./rate-limit)
+ (export new-ban-handler
+         open-ban-memory
+@@ -45,11 +46,11 @@
              (cond
               (new?
                (shared-memory-set! m 1 slots)
@@ -563,7 +596,7 @@ index 86f30d8a0..c1b3deffd 100644
                (raise-bad-argument open-ban-memory "the slots the table was made with"
                                    slots (shared-memory-ref m 1)))))))
  
-@@ -57,9 +57,9 @@
+@@ -57,9 +58,9 @@
  (def (ban-memory? (m : shared-memory))
    => :boolean
    (and (fx>= (shared-memory-length m) 4)
@@ -575,7 +608,7 @@ index 86f30d8a0..c1b3deffd 100644
  
  (def (check-ban-memory! (who : :symbol) (m : shared-memory))
    => :void
-@@ -69,24 +69,24 @@
+@@ -69,24 +70,24 @@
  ;; seconds from the table's epoch, rounded up
  (def (ban-clock (m : shared-memory) (now : :flonum))
    => :fixnum
@@ -607,7 +640,7 @@ index 86f30d8a0..c1b3deffd 100644
  
  ;; Ban client for seconds from now (a longer ban already there stays). #t when
  ;; banned, #f when the table had no room.
-@@ -95,9 +95,9 @@
+@@ -95,9 +96,9 @@
    => :boolean
    (check-ban-memory! 'ban-client! m)
    (let* ((clock (ban-clock m now))
@@ -619,7 +652,7 @@ index 86f30d8a0..c1b3deffd 100644
           (first (ban-first-slot m client)))
      (if (let retry ((tries 0 :- :fixnum))
            ;; the client's own slot if it has one, else the first free
-@@ -106,7 +106,7 @@
+@@ -106,7 +107,7 @@
                (let* ((i (ban-cell m first k))
                       (v (shared-memory-ref m i)))
                  (cond
@@ -628,7 +661,7 @@ index 86f30d8a0..c1b3deffd 100644
                    (or (fx>= (ban-until v) until)
                        (shared-memory-cas! m i v entry)
                        (and (fx< tries 16) (retry (fx+ tries 1)))))
-@@ -132,7 +132,7 @@
+@@ -132,7 +133,7 @@
            (if (fx< k ban-probe)
              (let* ((i (ban-cell m first k))
                     (v (shared-memory-ref m i)))
@@ -637,7 +670,7 @@ index 86f30d8a0..c1b3deffd 100644
                  (loop (fx+ k 1) #t)
                  (loop (fx+ k 1) found)))
              found))
-@@ -149,7 +149,7 @@
+@@ -149,7 +150,7 @@
      (let loop ((k 0 :- :fixnum))
        (if (fx< k ban-probe)
          (let (v (shared-memory-ref m (ban-cell m first k)))
@@ -646,18 +679,44 @@ index 86f30d8a0..c1b3deffd 100644
              (fx- (ban-until v) clock)
              (loop (fx+ k 1))))
          0))))
+diff --git a/src/std/net/http/server/handlers/cell.ss b/src/std/net/http/server/handlers/cell.ss
+new file mode 100644
+index 000000000..67487b340
+--- /dev/null
++++ b/src/std/net/http/server/handlers/cell.ss
+@@ -0,0 +1,18 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; The fields in a cell of a shared memory, for the rate limit and the bans.
++;;; A cell has more than the 30 bits of a fixnum on a 32-bit processor, so there
++;;; its fields are taken apart and put together with integers of any size.
++(export cell-high cell-low make-cell cell+)
++
++(cond-expand
++  (,(fixnum? #xffffffffff)
++   (defrule (cell-high v bits) (fxarithmetic-shift-right v bits))
++   (defrule (cell-low v mask)  (fxand v mask))
++   (defrule (make-cell high bits low) (fxior (fxarithmetic-shift-left high bits) low))
++   (defrule (cell+ v n) (fx+ v n)))
++  (else
++   (defrule (cell-high v bits) (arithmetic-shift v (- bits)))
++   (defrule (cell-low v mask)  (bitwise-and v mask))
++   (defrule (make-cell high bits low) (bitwise-ior (arithmetic-shift high bits) low))
++   (defrule (cell+ v n) (+ v n))))
 diff --git a/src/std/net/http/server/handlers/rate-limit.ss b/src/std/net/http/server/handlers/rate-limit.ss
-index eefcbf0c3..a0ac5bfdf 100644
+index eefcbf0c3..f7d24a994 100644
 --- a/src/std/net/http/server/handlers/rate-limit.ss
 +++ b/src/std/net/http/server/handlers/rate-limit.ss
-@@ -14,6 +14,7 @@
+@@ -8,7 +8,8 @@
+         :std/os/shared-memory
+         :std/string/stringer
+         ../interface
+-        ../status)
++        ../status
++        ./cell)
+ (export new-rate-limit-handler
+         open-rate-limit-memory
          rate-limit-memory?
-         rate-memory-count!
-         rate-hash
-+        cell-high cell-low make-cell
-         request-client-ip)
- 
- ;; Each client has the times of its requests in the last window, oldest
 @@ -56,7 +57,7 @@
                               key: (key request-client-ip)
                               shared: (shared #f))
@@ -689,7 +748,7 @@ index eefcbf0c3..a0ac5bfdf 100644
                (fx= (shared-memory-length m) (fx+ 2 (fx* 4 slots)))
                slots))))
  
-@@ -221,29 +223,55 @@
+@@ -221,29 +223,47 @@
     (slots  :- :fixnum))
    final: #t)
  
@@ -703,14 +762,10 @@ index eefcbf0c3..a0ac5bfdf 100644
 -              (fxand (fx* (fxxor h (char->integer (string-ref s k))) 16777619)
 -                     #xffffffff))
 -        h))))
-+;; A cell and the hash have more than the 30 bits of a fixnum on a 32-bit
++;; The hash and the time have more than the 30 bits of a fixnum on a 32-bit
 +;; processor, so there they need integers of any size.
 +(cond-expand
 +  (,(fixnum? #xffffffffff)
-+   (defrule (cell-high v bits) (fxarithmetic-shift-right v bits))
-+   (defrule (cell-low v mask)  (fxand v mask))
-+   (defrule (make-cell high bits low) (fxior (fxarithmetic-shift-left high bits) low))
-+   (defrule (cell+ v n) (fx+ v n))
 +   (defrule (low-bits t mask) (fxand (:- (##flonum->fixnum t) :fixnum) mask))
 +
 +   ;; FNV-1a over the string's characters, 32 bits, from basis
@@ -724,10 +779,6 @@ index eefcbf0c3..a0ac5bfdf 100644
 +                        #xffffffff))
 +           h)))))
 +  (else
-+   (defrule (cell-high v bits) (arithmetic-shift v (- bits)))
-+   (defrule (cell-low v mask)  (bitwise-and v mask))
-+   (defrule (make-cell high bits low) (bitwise-ior (arithmetic-shift high bits) low))
-+   (defrule (cell+ v n) (+ v n))
 +   (defrule (low-bits t mask) (:- (bitwise-and (inexact->exact t) mask) :fixnum))
 +
 +   (def (rate-hash (s : :string) (basis : :integer))
@@ -759,7 +810,7 @@ index eefcbf0c3..a0ac5bfdf 100644
        0)))
  
  ;; whether window a is later than window b, the windows counted modulo 2^28
-@@ -260,11 +288,11 @@
+@@ -260,11 +280,11 @@
    (let ((cell (fx+ i (fxand w 1))))
      (let loop ()
        (let* ((v (shared-memory-ref m cell))
@@ -775,7 +826,7 @@ index eefcbf0c3..a0ac5bfdf 100644
              (unless (shared-memory-cas! m cell v new)
                (loop))))))))
  
-@@ -277,25 +305,27 @@
+@@ -277,25 +297,27 @@
           (t (fl/ now window))
           (start (flfloor t))
           (f (fl- t start))
@@ -810,7 +861,7 @@ index eefcbf0c3..a0ac5bfdf 100644
  
  ;; Count one event of client's in a rate limit's shared memory, for counts
  ;; other than requests (a ban's strikes); the estimate in the sliding window
-@@ -309,14 +339,14 @@
+@@ -309,14 +331,14 @@
             (t (fl/ now window))
             (start (flfloor t))
             (f (fl- t start))
@@ -963,8 +1014,54 @@ index b789c19bc..6af0c591b 100644
  
  (def-C-syscall (__inotify-rm-watch-syscall (fd :- :fixnum)
                                             (wd :- :fixnum))
+diff --git a/src/std/os/shared-memory.md b/src/std/os/shared-memory.md
+index 44a312e8e..42ab45129 100644
+--- a/src/std/os/shared-memory.md
++++ b/src/std/os/shared-memory.md
+@@ -23,8 +23,11 @@ HTTP server's [rate limit](../net/http/server/handlers/rate-limit.md#shared)
+ and [ban](../net/http/server/handlers/ban.md) handlers keep their counts and
+ bans in one.
+ 
+-Only numbers live there, never Scheme objects: each cell holds a fixnum, from
+-−2^60 to 2^60 − 1 on 64-bit Gambit, so no value read is ever a bignum. A cell
++Only numbers live there, never Scheme objects: each cell holds a number from
++−2^60 to 2^60 − 1, which is a fixnum on 64-bit Gambit, so no value read there is
++ever a bignum. On 32-bit Gambit the cells are the same, but a value that needs
++more than 30 bits is a bignum. The type `:cell` is `:fixnum` on 64 bits and
++`:integer` on 32. A cell
+ changes atomically, with the processor's own instructions: a read never sees
+ half of a write, and compare-and-swap and add are safe when several processes
+ change the same cell at once.
+@@ -116,6 +119,7 @@ the garbage collector does not unmap it. A process maps at most 256 at once.
+ 
+ | Binding | Purpose |
+ | --- | --- |
++| [`:cell`](#overview) | The type of a cell's value. |
+ | [`shared-memory`](#shared-memory), [`shared-memory?`](#shared-memory), [`shared-memory-path`](#shared-memory), [`shared-memory-length`](#shared-memory) | The mapping, its path and its number of cells. |
+ | [`close-shared-memory!`](#close-shared-memory) | Unmap a file. |
+ | [`open-shared-memory`](#open-shared-memory) | Map a file, making it if asked. |
+@@ -201,8 +205,8 @@ already open), and `ContractViolation` for a negative `cells`.
+   => :fixnum)
+ ```
+ 
+-Add `n` to cell `i`, atomically, and return its new value. A sum past the
+-fixnums raises `ContractViolation`; the cell keeps that sum, as the
++Add `n` to cell `i`, atomically, and return its new value. A sum past
++that range raises `ContractViolation`; the cell keeps that sum, as the
+ processor wrote it.
+ 
+ #### shared-memory-cas!
+@@ -224,7 +228,7 @@ when the cell held something else and was left as it is.
+ 
+ The value of cell `i`, counted from 0. The read sees every write that came
+ before it in another process's order of events (acquire order). A value
+-outside the fixnums raises `ContractViolation`: a sum that
++outside that range raises `ContractViolation`: a sum that
+ [`shared-memory-add!`](#shared-memory-add) stored past them, or a value
+ another program wrote.
+ 
 diff --git a/src/std/os/shared-memory.ss b/src/std/os/shared-memory.ss
-index d9000a7b7..b1e592a15 100644
+index d9000a7b7..a0c40f419 100644
 --- a/src/std/os/shared-memory.ss
 +++ b/src/std/os/shared-memory.ss
 @@ -3,7 +3,8 @@
@@ -983,9 +1080,9 @@ index d9000a7b7..b1e592a15 100644
          shared-memory-cas!
 -        shared-memory-add!)
 +        shared-memory-add!
-+        cell-value? :cell)
++        :cell)
 +
-+;; the values of a cell, and their type
++;; the type of a cell's value, and whether one is within the fixnums of 64 bits
 +(cond-expand
 +  (,(fixnum? #xffffffffff)
 +   (defalias :cell :fixnum)
@@ -1021,7 +1118,7 @@ index d9000a7b7..b1e592a15 100644
    (cell-value 'shared-memory-ref m i (__shm-ref m.handle i)))
  
 -(def (shared-memory-set! (m : shared-memory) (i : :fixnum) (v : :fixnum))
-+(def (shared-memory-set! (m : shared-memory) (i : :fixnum) (v :~ cell-value? :- :cell))
++(def (shared-memory-set! (m : shared-memory) (i : :fixnum) (v : :cell))
    => :void
    (check-cell! 'shared-memory-set! m i)
    (__shm-set m.handle i v)
@@ -1029,7 +1126,7 @@ index d9000a7b7..b1e592a15 100644
  
  ;; set cell i to new if it holds old; #t when it did
 -(def (shared-memory-cas! (m : shared-memory) (i : :fixnum) (old : :fixnum) (new : :fixnum))
-+(def (shared-memory-cas! (m : shared-memory) (i : :fixnum) (old :~ cell-value? :- :cell) (new :~ cell-value? :- :cell))
++(def (shared-memory-cas! (m : shared-memory) (i : :fixnum) (old : :cell) (new : :cell))
    => :boolean
    (check-cell! 'shared-memory-cas! m i)
    (:- (__shm-cas m.handle i old new) :boolean))
@@ -1037,7 +1134,7 @@ index d9000a7b7..b1e592a15 100644
  ;; add n to cell i; its new value
 -(def (shared-memory-add! (m : shared-memory) (i : :fixnum) (n : :fixnum))
 -  => :fixnum
-+(def (shared-memory-add! (m : shared-memory) (i : :fixnum) (n :~ cell-value? :- :cell))
++(def (shared-memory-add! (m : shared-memory) (i : :fixnum) (n : :cell))
 +  => :cell
    (check-cell! 'shared-memory-add! m i)
    (cell-value 'shared-memory-add! m i (__shm-add m.handle i n)))
