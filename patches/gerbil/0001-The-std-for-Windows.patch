@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 17:17:57 -0700
+Date: Sun, 27 Dec 2026 17:42:12 -0700
 Subject: [PATCH] The std for Windows
 
 ---
@@ -173,6 +173,8 @@ Subject: [PATCH] The std for Windows
  src/std/string/path.ss                        |  31 +-
  src/std/text/markup/sink.ss                   |   2 +-
  src/std/time/date.ss                          |  14 +-
+ src/tools/gxensemble-deploy-test.ss           |  39 +-
+ src/tools/gxensemble-test.ss                  |   6 +-
  src/tools/gxhttpd.md                          |   1 +
  src/tools/gxpkg-test.ss                       |  18 +-
  src/tools/gxpkg.md                            |   4 +
@@ -184,7 +186,7 @@ Subject: [PATCH] The std for Windows
  src/tools/gxtags.ss                           |   3 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 180 files changed, 6924 insertions(+), 762 deletions(-)
+ 182 files changed, 6955 insertions(+), 776 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
@@ -11830,6 +11832,140 @@ index fa07e7cad..71a071a6c 100644
     (def (___time)
       (inexact->exact (floor (time->seconds (current-time)))))
  
+diff --git a/src/tools/gxensemble-deploy-test.ss b/src/tools/gxensemble-deploy-test.ss
+index fbc138e5a..c63f070f7 100644
+--- a/src/tools/gxensemble-deploy-test.ss
++++ b/src/tools/gxensemble-deploy-test.ss
+@@ -98,7 +98,9 @@ GERBIL
+                                   "--home" home source]
+                                  stdout-redirection: #t stderr-redirection: #t
+                                  check-status: (lambda (status _) (check status ? positive?))))
+-                    (check output ? (cut string-contains <> "server failed before readiness: Address already in use"))))
++                    (check output ? (cut string-contains <> (cond-expand
++                                                              (windows "server failed before readiness: address in use")
++                                                              (else "server failed before readiness: Address already in use"))))))
+                 (close-port listener)
+                 (invoke (path-expand "~~bin/gerbil") ["ensemble" "server" "stop" home]))))))
+       (test-case "cold factory load, dependency-only change, no-op, drift and rollback"
+@@ -115,7 +117,8 @@ GERBIL
+                          (create-client! "mirror" #u8(2) directory: (path-expand "mirror" dir))))
+             ;; The application build path exists only in the bundling process.
+             (def (build args)
+-              (invoke "env" [(string-append "GERBIL_LOADPATH=" lib ":" (path-expand "~~lib")) args ...]
++              (invoke "env" [(string-append "GERBIL_LOADPATH=" lib (cond-expand (windows ";") (else ":"))
++                                              (path-expand "~~lib")) args ...]
+                       stdout-redirection: #t))
+             ;; SSH waits for EOF on both output streams before disconnecting.
+             (def (cli args)
+@@ -135,6 +138,11 @@ GERBIL
+                 (build [(path-expand "~~bin/gxc") "-d" lib (path-expand "site.ss" dir)]))
+               (package version))
+             (def (pid) (read-file-string (path-expand "pid" data)))
++            ;; Windows has no exec, so a restarted server is another process there.
++            (def (check-pid expected)
++              (cond-expand
++                (windows (void))
++                (else (check (pid) => expected))))
+             (def (home-command verb)
+               (string-trim (cli [verb "--operator" operator "--secret-file" secret home])))
+             ;; An older runner holds server.lock and closes unknown requests without a reply.
+@@ -208,7 +216,7 @@ GERBIL
+                   (check preview ? (cut string-contains <> did))
+                   (check preview ? (cut string-contains <> home)))
+                 (check-exception (cli ["purge" "--server" "site" "--force"]) process-error?)
+-                (check (pid) => original-pid)
++                (check-pid original-pid)
+                 (let (members (profile-cli ["addr" "lookup" "web"]))
+                   (check members ? (cut string-contains <> operator))
+                   (check members ? (cut string-contains <> did)))
+@@ -219,7 +227,7 @@ GERBIL
+                             (check (file-exists? (service-config-path name home)) => #f))
+                           ["/sys/repl/v0" "/sys/exec/v0"])
+                 (check (home-command "restart") => did)
+-                (check (pid) => original-pid)
++                (check-pid original-pid)
+                 (check did => (ServerConfig-identity (read-server-config home)))
+                 (check (read-file-string (path-expand "result" data)) => "first!garden")
+                 (check (read-file-u8vector (www ".well-known/binary")) => #u8(0 42 255))
+@@ -253,24 +261,27 @@ GERBIL
+                   (check output ? (cut string-contains <> did)))
+                 (check (string-trim (publish)) => did)
+                 (check (read-file-string (path-expand "result" data)) => "second!greenhouse")
+-                (check (pid) => original-pid)
++                (check-pid original-pid)
+                 (check (home-command "revert") => did)
+                 (check (read-file-string (path-expand "result" data)) => "first!greenhouse")
+                 (check (home-command "revert") => did)
+                 (check (read-file-string (path-expand "result" data)) => "second!greenhouse")
+-                (check (pid) => original-pid)
++                (check-pid original-pid)
+                 (check (read-file-string (path-expand "user-data" data)) => "keep")
+                 (write-file-string (public "index.html") "bad release")
+                 (delete-file (public ".well-known/binary"))
+                 (write-file-string (public "failed.txt") "temporary")
+-                (create-symbolic-link secret (public "link"))
+-                (check-exception (package "linked") process-error?)
+-                (check (file-exists? (path-expand "linked" dir)) => #f)
+-                (delete-file (public "link"))
++                (cond-expand
++                  (windows (void)) ; no create-symbolic-link
++                  (else
++                   (create-symbolic-link secret (public "link"))
++                   (check-exception (package "linked") process-error?)
++                   (check (file-exists? (path-expand "linked" dir)) => #f)
++                   (delete-file (public "link"))))
+                 (bundle "broken")
+                 (check-exception (deploy "broken") process-error?)
+                 (check (plan "second") => "")
+-                (check (pid) => original-pid)
++                (check-pid original-pid)
+                 (check (read-file-string (path-expand "result" data)) => "second!greenhouse")
+                 (check (read-file-string (www "index.html")) => "greenhouse")
+                 (check (read-file-u8vector (www ".well-known/binary")) => #u8(0 42 255))
+@@ -312,7 +323,7 @@ GERBIL
+                              => #t)
+                       (let (managed-pid (pid))
+                         (check (string-trim (cli ["restart" "--operator" operator home])) => did)
+-                        (check (pid) => managed-pid)
++                        (check-pid managed-pid)
+                         (check (read-file-string (path-expand "result" data)) => "second!greenhouse")))
+                     (cli ["stop" home])
+                     (process-status child)
+@@ -324,7 +335,9 @@ GERBIL
+                 (check-exception (plan "second") process-error?)
+                 (check-exception (cli ["purge" "--did" mirror "--force" home]) process-error?)
+                 (check-exception (cli ["purge" "--force" home]) process-error?)
+-                (create-symbolic-link secret (path-expand "external-secret" data))
++                (cond-expand
++                  (windows (void))
++                  (else (create-symbolic-link secret (path-expand "external-secret" data))))
+                 (cli ["purge" "--server" "site"])
+                 (check (read-file-string (path-expand "user-data" data)) => "keep")
+                 (cli ["purge" "--server" "site" "--force"])
+diff --git a/src/tools/gxensemble-test.ss b/src/tools/gxensemble-test.ss
+index 94fd3a76b..131bb9c04 100644
+--- a/src/tools/gxensemble-test.ss
++++ b/src/tools/gxensemble-test.ss
+@@ -117,6 +117,10 @@
+         (check (destination "2001:db8::1") => ["2001:db8::1" "[2001:db8::1]" #f])
+         (for-each (lambda (target) (check-exception (destination target) getopt-error?))
+                   '("host:" "host:abc" "host:65536" "host:0" "[::1]oops" "-p")))
++      ;; The scripts that stand in for ssh and rsync need a POSIX shell.
++      (cond-expand
++        (windows (void))
++        (else
+       (test-case "sync reuses the profile SSH destination and keeps overrides local to the invocation"
+         (call-with-temporary-directory "gxensemble-sync-"
+           (lambda (root)
+@@ -192,7 +196,7 @@ GERBIL
+               (check (member "web@[::1]:/srv/site/" args) ? pair?))
+             (check (member "other:/srv/site/" (sync "--ssh" "other")) ? pair?)
+             (check (member "web@[::1]:/srv/site/" (sync)) ? pair?)
+-            (check (member "/srv/site/" (string-split (cli "server" "sync" declaration) #\newline)) ? pair?))))
++            (check (member "/srv/site/" (string-split (cli "server" "sync" declaration) #\newline)) ? pair?))))))
+       (test-case "profile identity aliases persist without network addresses"
+         (call-with-temporary-directory "gxensemble-alias-"
+           (lambda (root)
 diff --git a/src/tools/gxhttpd.md b/src/tools/gxhttpd.md
 index 5e6d4c78f..2c543ec4d 100644
 --- a/src/tools/gxhttpd.md
