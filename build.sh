@@ -9,12 +9,12 @@ case $1 in
   staging|survey|fixed)
     git config --global advice.detachedHead false
     git init -q src; cd src
-    git fetch -q --depth 1 https://git.cons.io/mighty-gerbils/gerbil.git 7eb9c9ec2dda528dac7e0515b5a872dbb9fb7cc1
+    git fetch -q --depth 1 https://git.cons.io/mighty-gerbils/gerbil.git 338505e61f45fbe15c3c3c7bf0daf5631c58a52a
     git checkout -q FETCH_HEAD
     git clone -q --no-tags https://git.cons.io/mighty-gerbils/gambit.git src/gambit
     git -C src/gambit checkout -q "$(git ls-tree HEAD src/gambit | cut -f1 | cut -d' ' -f3)"
     [ $1 != survey ] || python3 /ci/survey.py
-    if [ $1 = fixed ]; then git apply /ci/patches/i386.patch; python3 /ci/survey.py report; git diff --stat; fi
+    if [ $1 = fixed ]; then git apply /ci/patches/i386.patch; git diff --stat; fi
     set -- --version-string=v0.19.1-DEV ;;
   *)
     curl -sSfL --retry 5 -o g.tgz https://git.cons.io/mighty-gerbils/gerbil/releases/download/v0.19/gerbil-v0.19.tar.gz
@@ -25,6 +25,12 @@ case $1 in
     grep -n dependency-processes src/std/build-std.ss
     set -- ;;
 esac
+# i386 as on macOS, with SSE2: the x87 of a plain i386 rounds some floating numbers twice
+if [ "$(dpkg --print-architecture)" = i386 ]; then
+  mkdir -p /opt/sse
+  for c in gcc g++; do printf '#!/bin/sh\nexec /usr/bin/%s -msse2 -mfpmath=sse "$@"\n' $c > /opt/sse/$c; chmod +x /opt/sse/$c; done
+  export PATH=/opt/sse:$PATH
+fi
 dpkg --print-architecture; getconf LONG_BIT; gcc --version | head -1; ulimit -a
 ./configure --prefix=/work/out --enable-march= "$@" > /work/configure.log 2>&1 || { tail -30 /work/configure.log; exit 1; }
 export GERBIL_BUILD_CORES=4

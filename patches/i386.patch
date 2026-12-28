@@ -1,5 +1,5 @@
 diff --git a/src/lang/c/memory.ss b/src/lang/c/memory.ss
-index 92bd8dee7..0186dc2dd 100644
+index 92bd8dee7..c64e7d459 100644
 --- a/src/lang/c/memory.ss
 +++ b/src/lang/c/memory.ss
 @@ -166,13 +166,20 @@
@@ -25,7 +25,7 @@ index 92bd8dee7..0186dc2dd 100644
  
  (deffixnum-access load-schar store-schar! 1 "signed char" #t)
  (deffixnum-access load-uchar store-uchar! 1 "unsigned char" #f)
-@@ -186,20 +193,31 @@
+@@ -186,21 +193,34 @@
  (defalias load-bool load-uchar)
  (defalias store-bool! store-uchar!)
  
@@ -33,6 +33,7 @@ index 92bd8dee7..0186dc2dd 100644
 +(cond-expand
 +  (,(fixnum? #xffffffffff)
 +   (defrules lower-half () ((_ x) (fxand x #xffffffff)))
++   (defrules upper-half () ((_ x) (fxarithmetic-shift-right x 32)))
 +   (defrules halves->integer ()
 +     ((_ hi lo)
 +      (if (and (fx< hi #x10000000) (fx>= hi #x-10000000))
@@ -40,6 +41,7 @@ index 92bd8dee7..0186dc2dd 100644
 +        (+ (* hi #x100000000) lo)))))
 +  (else
 +   (defrules lower-half () ((_ x) (bitwise-and x #xffffffff)))
++   (defrules upper-half () ((_ x) (if (fx< x 0) -1 0)))
 +   (defrules halves->integer () ((_ hi lo) (+ (* hi #x100000000) lo)))))
 +
  ;; most are fixnums, for which two halves are enough
@@ -57,12 +59,14 @@ index 92bd8dee7..0186dc2dd 100644
           (if (fixnum? x)
             (begin
 -             (store-uint! m i (fxand x #xffffffff))
+-             (store-int! m (fx+ i 4) (fxarithmetic-shift-right x 32))
 +             (store-uint! m i (lower-half x))
-              (store-int! m (fx+ i 4) (fxarithmetic-shift-right x 32))
++             (store-int! m (fx+ i 4) (upper-half x))
               x)
             (store-bytes bytes i 8 x)))))))
+ 
 diff --git a/src/lang/c/runtime.ss b/src/lang/c/runtime.ss
-index 632179885..cad44fc5c 100644
+index 632179885..f4da4e1f5 100644
 --- a/src/lang/c/runtime.ss
 +++ b/src/lang/c/runtime.ss
 @@ -16,10 +16,11 @@
@@ -109,6 +113,34 @@ index 632179885..cad44fc5c 100644
     (def (->f32 x)
       (let (m (new-memory 4))
         (store-float! m 0 x)
+@@ -100,7 +105,7 @@
+ (def (wide-shr a n bits)
+   (let (n (bitwise-and n (fx1- bits)))
+     (if (fixnum? a)
+-      (if (fx> n 60) (if (fx< a 0) -1 0) (fxarithmetic-shift-right a n))
++      (if (fx> n (if (fixnum? #xffffffffff) 60 28)) (if (fx< a 0) -1 0) (fxarithmetic-shift-right a n))
+       (arithmetic-shift a (- n)))))
+ 
+ (def (float->integer x)
+@@ -114,11 +119,17 @@
+ ;; for the parameters of a function that Gerbil can call
+ (def (bad-argument what x)
+   (raise-bad-argument c what x))
++;; one that wrap-int and the like can take
++(cond-expand
++  (,(fixnum? #xffffffffff)
++   (defrules small-argument? () ((_ x) (fixnum? x))))
++  (else
++   (defrules small-argument? () ((_ x) (exact-integer? x)))))
+ (defrules defargs ()
+   ((_ (name wrap) ...)
+    (begin
+      (defrules name ()
+-       ((_ x) (if (fixnum? x) (wrap x) (bad-argument "an integer" x)))) ...)))
++       ((_ x) (if (small-argument? x) (wrap x) (bad-argument "an integer" x)))) ...)))
+ (defargs (arg-char wrap-char) (arg-schar wrap-schar) (arg-uchar wrap-uchar) (arg-short wrap-short) (arg-ushort wrap-ushort)
+          (arg-int wrap-int) (arg-uint wrap-uint))
+ (defrules defwide-args ()
 diff --git a/src/lang/javascript/builtins/binary.ss b/src/lang/javascript/builtins/binary.ss
 index d6bc1710f..b13f757ee 100644
 --- a/src/lang/javascript/builtins/binary.ss
@@ -181,6 +213,72 @@ index d6bc1710f..b13f757ee 100644
     (when (and (wide?) (fx= (##u16vector-ref (:- (u8vector 1 0) :t) 0) 1))
       (use-native-access!)))
    (else))
+diff --git a/src/lang/javascript/builtins/date.ss b/src/lang/javascript/builtins/date.ss
+index 72a4d87e5..fde9db114 100644
+--- a/src/lang/javascript/builtins/date.ss
++++ b/src/lang/javascript/builtins/date.ss
+@@ -2,8 +2,9 @@
+ ;;; © Gerbil contributors
+ ;;; 21.4 Date Objects
+ ;;;
+-;;; A time value is a fixnum with the milliseconds since 1970, or +nan.0. The arithmetic is with
+-;;; exact integers. The time zone is the one of the system, from the files of the tz database.
++;;; A time value is an exact integer with the milliseconds since 1970, or +nan.0. It's a bignum where
++;;; a fixnum has 30 bits, so a program gets it with `time->Number`. The arithmetic is with exact
++;;; integers. The time zone is the one of the system, from the files of the tz database.
+ (import :std/error
+         ../object ../operator ../runtime ../pattern ./define ./object)
+ (export Date Date.prototype JSDate? JSDate-time new-date iso-string invalid)
+@@ -66,6 +67,10 @@
+ (def (time-clip t)
+   (if (and t (<= -8640000000000000 t 8640000000000000)) t +nan.0))
+ 
++;; for a program: a fixnum or a flonum
++(def (time->Number t)
++  (if (flonum? t) t (integer->Number t)))
++
+ ;; “ToIntegerOrInfinity”, where what isn't finite is #f
+ (def (finite-integer x)
+   (let (n (to-number x))
+@@ -426,9 +431,9 @@
+                        (prototype-for new-target Date.prototype)))))
+ 
+ (def-functions Date
+-  ((now) (current-time-value))
+-  ((parse text) (parse-date (to-string text)))
+-  ((UTC . args) (time-clip (arguments->time (if (null? args) [(undefined)] args)))))
++  ((now) (time->Number (current-time-value)))
++  ((parse text) (time->Number (parse-date (to-string text))))
++  ((UTC . args) (time->Number (time-clip (arguments->time (if (null? args) [(undefined)] args))))))
+ 
+ ;;; 21.4.4 Properties of the Date Prototype Object
+ 
+@@ -458,7 +463,7 @@
+                          (fields->time fields))))
+              (new (time-clip (if (and new local?) (utc-time new) new))))
+         (set! (JSDate-time this) new)
+-        new))
++        (time->Number new)))
+     (1+ (- last i))))
+ 
+ (for-each
+@@ -480,13 +485,13 @@
+   (let (n (/ ms 60000)) (if (fixnum? n) n (exact->inexact n))))
+ 
+ (def-methods Date.prototype
+-  ((getTime this) (date-time this))
+-  ((valueOf this) (date-time this))
++  ((getTime this) (time->Number (date-time this)))
++  ((valueOf this) (time->Number (date-time this)))
+   ((setTime this t)
+    (check-date this)
+    (let (t (time-clip (finite-integer t)))
+      (set! (JSDate-time this) t)
+-     t))
++     (time->Number t)))
+   ((getTimezoneOffset this)
+    (let (t (date-time this)) (if (flonum? t) t (minutes (- t (local-time t))))))
+   ((toString this) (date->string (date-time this)))
 diff --git a/src/lang/javascript/operator.ss b/src/lang/javascript/operator.ss
 index aa252df11..788c027fd 100644
 --- a/src/lang/javascript/operator.ss
@@ -286,6 +384,43 @@ index ea4082f18..59db98f23 100644
        (array-set! obj key (stored-value value))
        value)
       (else (put! obj (to-key key) value))))
+diff --git a/src/std/C/hash.ss b/src/std/C/hash.ss
+index db5bb66ed..9b28398f9 100644
+--- a/src/std/C/hash.ss
++++ b/src/std/C/hash.ss
+@@ -7,20 +7,27 @@
+ (export text-hash)
+ 
+ ;; Four polynomials over the bytes, modulo primes below 2^31 and with bases below 2^29, so that
+-;; every product is a fixnum: 124 bits, as 32 hex digits
++;; every product is a fixnum on 64 bits: 124 bits, as 32 hex digits
+ (def (text-hash (str : :string))
+   => :string
+   (let (bytes (string->utf8 str))
+     (string-append (polynomial bytes 2147483647 442345631) (polynomial bytes 2147483629 390116891)
+                    (polynomial bytes 2147483587 508873427) (polynomial bytes 2147483579 276903253))))
+ 
+-(def (polynomial (bytes : :u8vector) (prime : :fixnum) (base : :fixnum))
++;; r for the next byte. + 1, or zeros at the start would be nothing
++(cond-expand
++  (,(fixnum? #xffffffffff)
++   (defalias :residue :fixnum)
++   (defrule (step r base byte prime) (fxmodulo (fx+ (fx* r base) byte 1) prime)))
++  (else
++   (defalias :residue :integer)
++   (defrule (step r base byte prime) (modulo (+ (* r base) byte 1) prime))))
++
++(def (polynomial (bytes : :u8vector) (prime : :residue) (base : :residue))
+   => :string
+   (let (size (u8vector-length bytes))
+     (let loop ((i 0) (r 1))
+-      (declare (fixnum))
+       (if (fx< i size)
+-        ;; + 1, or zeros at the start would be nothing
+-        (loop (fx1+ i) (fxmodulo (fx+ (fx* r base) (u8vector-ref bytes i) 1) prime))
++        (loop (fx1+ i) (step r base (u8vector-ref bytes i) prime))
+         (let (hex (number->string r 16))
+           (string-append (make-string (fx- 8 (string-length hex)) #\0) hex))))))
 diff --git a/src/std/debug/heap-test.ss b/src/std/debug/heap-test.ss
 index 13603a946..0dbfad05b 100644
 --- a/src/std/debug/heap-test.ss
@@ -331,6 +466,47 @@ index 91a22217c..4b7787a28 100644
           (using (input (open-message-reader (open-buffered-reader (append-u8vectors [frame #u8(0)])) 4096)
                         : MessageReader)
             (unwind-protect
+diff --git a/src/std/ensemble/svc/sys/repl-test.ss b/src/std/ensemble/svc/sys/repl-test.ss
+index d64507a35..b08f4152e 100644
+--- a/src/std/ensemble/svc/sys/repl-test.ss
++++ b/src/std/ensemble/svc/sys/repl-test.ss
+@@ -187,20 +187,22 @@
+                  (check (repl-result-values (repl-eval-source frontend '(remote-value) mode: 'object)) => [43]))))))
+          #t))
+ 
+-      (test-case "remote heap summaries and shutdown during a slow sample"
+-        (with-repl
+-         (lambda ((session : ReplSession) server root loader logger repl)
+-           (using (frontend (new-repl-frontend session loader: loader
+-                                              repl: (Repl (delayed-repl repl: repl))
+-                                              output: (open-output-string)) : ReplFrontend)
+-             (check (assq 'gc-live (repl-command frontend 'im)) ? pair?)
+-             (repl-command frontend 'ih)
+-             (check (string-contains (get-output-string frontend.output) "timestamp:") ? integer?)
+-             (repl-command frontend '(watch-heap 60))
+-             (repl-command frontend 'stop-heap)
+-             (check frontend.watcher => #f)
+-             (check (repl-result-values (session.eval '(+ 1 1) mode: 'object)) => [2])))
+-         #t))
++      ;; the table of all objects is too large for one object of Gambit on 32 bits
++      (when (fixnum? #xffffffffff)
++        (test-case "remote heap summaries and shutdown during a slow sample"
++          (with-repl
++           (lambda ((session : ReplSession) server root loader logger repl)
++             (using (frontend (new-repl-frontend session loader: loader
++                                                repl: (Repl (delayed-repl repl: repl))
++                                                output: (open-output-string)) : ReplFrontend)
++               (check (assq 'gc-live (repl-command frontend 'im)) ? pair?)
++               (repl-command frontend 'ih)
++               (check (string-contains (get-output-string frontend.output) "timestamp:") ? integer?)
++               (repl-command frontend '(watch-heap 60))
++               (repl-command frontend 'stop-heap)
++               (check frontend.watcher => #f)
++               (check (repl-result-values (session.eval '(+ 1 1) mode: 'object)) => [2])))
++           #t)))
+ 
+       (test-case "version check defaults on and permits an explicit expert override"
+         (with-repl
 diff --git a/src/std/ffi/base.ss b/src/std/ffi/base.ss
 index 7a249b1ea..47df0df58 100644
 --- a/src/std/ffi/base.ss
@@ -652,6 +828,20 @@ index eefcbf0c3..a0ac5bfdf 100644
  
  (implement RequestHandler rate-shared-handler
    (handle-request!
+diff --git a/src/std/net/http/server/rate-limit-test.ss b/src/std/net/http/server/rate-limit-test.ss
+index b5d5b7822..b01939cd0 100644
+--- a/src/std/net/http/server/rate-limit-test.ss
++++ b/src/std/net/http/server/rate-limit-test.ss
+@@ -132,7 +132,8 @@
+        (lambda (reader writer)
+          (check (map (lambda (_) (status-of (ask reader writer "e"))) (iota 20))
+                 => (make-list 20 "200")))
+-       1000000000))
++       ;; the largest is a fixnum
++       (if (fixnum? #xffffffffff) 1000000000 500000000)))
+     (test-case "shared: copies on one memory count each client together"
+       (with-two-shared-servers
+        (lambda (ra wa rb wb)
 diff --git a/src/std/net/websocket/socket-test.ss b/src/std/net/websocket/socket-test.ss
 index 139ea9462..9d5144a1c 100644
 --- a/src/std/net/websocket/socket-test.ss
@@ -667,9 +857,18 @@ index 139ea9462..9d5144a1c 100644
                               (cut WebSocket-recv-all <> (expt 2 25))))))
  
 diff --git a/src/std/os/inotify-test.ss b/src/std/os/inotify-test.ss
-index e4c10f9f5..a7f9909b2 100644
+index e4c10f9f5..0c81d9d32 100644
 --- a/src/std/os/inotify-test.ss
 +++ b/src/std/os/inotify-test.ss
+@@ -22,7 +22,7 @@
+        (let (event (car events) :- InotifyEvent)
+          (if (and (fx= (InotifyEvent-wd event) wd)
+                   (equal? (InotifyEvent-name event) name)
+-                  (not (fxzero? (fxand (InotifyEvent-mask event) mask))))
++                  (not (zero? (bitwise-and (InotifyEvent-mask event) mask))))
+            event
+            (find-inotify-event (cdr events) wd name mask))))))
+ 
 @@ -55,7 +55,7 @@
               (create-directory (path-expand name directory))
               (def event (wait-for-inotify-event in wd name IN_CREATE))
