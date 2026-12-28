@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 18:02:43 -0700
+Date: Sun, 27 Dec 2026 18:48:01 -0700
 Subject: [PATCH] The std for Windows
 
 ---
@@ -174,7 +174,7 @@ Subject: [PATCH] The std for Windows
  src/std/string/path.ss                        |  31 +-
  src/std/text/markup/sink.ss                   |   2 +-
  src/std/time/date.ss                          |  14 +-
- src/tools/gxensemble-deploy-test.ss           |  39 +-
+ src/tools/gxensemble-deploy-test.ss           |  41 +-
  src/tools/gxensemble-test.ss                  |   6 +-
  src/tools/gxhttpd.md                          |   1 +
  src/tools/gxpkg-test.ss                       |  18 +-
@@ -187,7 +187,7 @@ Subject: [PATCH] The std for Windows
  src/tools/gxtags.ss                           |   3 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 183 files changed, 6994 insertions(+), 777 deletions(-)
+ 183 files changed, 6995 insertions(+), 778 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
@@ -11909,7 +11909,7 @@ index fa07e7cad..71a071a6c 100644
       (inexact->exact (floor (time->seconds (current-time)))))
  
 diff --git a/src/tools/gxensemble-deploy-test.ss b/src/tools/gxensemble-deploy-test.ss
-index fbc138e5a..c63f070f7 100644
+index fbc138e5a..86ccb5e03 100644
 --- a/src/tools/gxensemble-deploy-test.ss
 +++ b/src/tools/gxensemble-deploy-test.ss
 @@ -98,7 +98,9 @@ GERBIL
@@ -11945,7 +11945,14 @@ index fbc138e5a..c63f070f7 100644
              (def (home-command verb)
                (string-trim (cli [verb "--operator" operator "--secret-file" secret home])))
              ;; An older runner holds server.lock and closes unknown requests without a reply.
-@@ -208,7 +216,7 @@ GERBIL
+@@ -202,13 +210,13 @@ GERBIL
+                 (cli ["contact" "--save" home])
+                 (let (saved (cli ["list"]))
+                   (check saved ? (cut string-contains <> "site"))
+-                  (check saved ? (cut string-contains <> home)))
++                  (check saved ? (cut string-contains <> (object->string home))))
+                 (let (preview (cli ["purge" "--server" "site"]))
+                   (check preview ? (cut string-contains <> "WARNING: PERMANENT DATA LOSS"))
                    (check preview ? (cut string-contains <> did))
                    (check preview ? (cut string-contains <> home)))
                  (check-exception (cli ["purge" "--server" "site" "--force"]) process-error?)

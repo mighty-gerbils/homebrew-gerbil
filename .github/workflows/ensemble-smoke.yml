@@ -28,12 +28,29 @@ jobs:
           name: std
           run-id: 52186577121
           github-token: ${{ github.token }}
-      - run: tar -C gerbil -xzf std.tgz
+      - run: |
+          tar -C gerbil -xzf std.tgz
+          # the sources without the tests decide whether the built files are still right
+          cd gerbil; git ls-files -s src | grep -v -e '-test.ss' | sha256sum | cut -c1-40 > ../sources.txt
+      - id: built
+        uses: actions/cache/restore@v5
+        with:
+          path: built.tgz
+          key: built-${{ hashFiles('sources.txt') }}
+      - if: steps.built.outputs.cache-hit == 'true'
+        run: rm -rf gerbil/build && tar -C gerbil -xzf built.tgz
       - name: What changed since that run, and the tools
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           set -eux
           cd gerbil; . ./build-env.sh; export GERBIL_BUILD_CORES=$(nproc)
           cd src; ./build.sh stdlib; ./build.sh tools; ls ../build/bin
+          cd ../..; tar -C gerbil -czf built.tgz build
+      - if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: built.tgz
+          key: ${{ steps.built.outputs.cache-primary-key }}
       - run: |
           set -eux
           export GERBIL_BUILD_PREFIX=$(cygpath -m "$PWD")/gerbil/build
