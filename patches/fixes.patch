@@ -38,10 +38,10 @@ index 94e723c08..c260b4653 100644
 -.PHONY: all build alpine-image release install boot stage0 stage1 stdlib tools rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
 +.PHONY: all build alpine-image release install boot stage0 stage1 stdlib tools js rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
 diff --git a/src/build.sh b/src/build.sh
-index 61b7c78c5..d1e91de1f 100755
+index 0a6aa7754..e74666258 100755
 --- a/src/build.sh
 +++ b/src/build.sh
-@@ -408,6 +408,14 @@ build_tools () {
+@@ -418,6 +418,14 @@ build_tools () {
    link_tools
  }
  
@@ -56,7 +56,7 @@ index 61b7c78c5..d1e91de1f 100755
  link_tools () {
    gxi ./build/build-libgerbil.ss tools || die
    for tool in tools/gx*.ss; do
-@@ -465,6 +473,7 @@ build_gerbil() {
+@@ -475,6 +483,7 @@ build_gerbil() {
    build_libgerbil  || die
    build_lang       || die
    build_tools      || die
@@ -64,7 +64,7 @@ index 61b7c78c5..d1e91de1f 100755
  }
  
  ## handling command line
-@@ -520,6 +529,9 @@ else
+@@ -530,6 +539,9 @@ else
        "tools")
           build_tools || die
           ;;
@@ -74,7 +74,7 @@ index 61b7c78c5..d1e91de1f 100755
        "tags")
           build_tags || die
           ;;
-@@ -542,7 +554,7 @@ else
+@@ -552,7 +564,7 @@ else
        *)
           feedback_err "Unknown command."
           feedback_err \
@@ -112,7 +112,7 @@ index a38e94e68..f01847ab4 100644
  - `(execute-native-compile-job! job [run])` executes one job in its
    recorded directory. An optional runner receives the program and a
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index 911f51dec..2c360f22a 100644
+index d03607e38..d7b60e8a4 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -15,13 +15,13 @@ namespace: gxc
@@ -124,7 +124,7 @@ index 911f51dec..2c360f22a 100644
          (struct-out ModuleDependencies)
          module-build-dependencies module-dependencies->datum datum->module-dependencies
          module-source-file? module-source-changed? module-stale-source module-file-id
-         gambit-c-compiler)
+         gambit-c-compiler preserve-dyld-command)
  
 -(extern namespace: #f gerbil-path) ;; needed until bootstrap re-generated
 +(extern namespace: #f gerbil-path __modules __find-library-module) ;; needed until bootstrap re-generated
@@ -388,7 +388,7 @@ index 911f51dec..2c360f22a 100644
  (def (module-build-options (modules : List))
    ;; The first datum in a .ldd is the linker argument list. A second,
    ;; optional string holds the module's -cc-options for whole-program builds.
-@@ -544,8 +754,10 @@ namespace: gxc
+@@ -568,8 +778,10 @@ namespace: gxc
    (def (replace-extension path ext)
      (string-append (path-strip-extension path) ext))
  
@@ -400,7 +400,7 @@ index 911f51dec..2c360f22a 100644
  
    (def (replace-extension-with-object path)
      (replace-extension path compiler-obj-suffix))
-@@ -553,7 +765,7 @@ namespace: gxc
+@@ -577,7 +789,7 @@ namespace: gxc
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm?        (current-compile-keep-scm))
             (gerbil-home      (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
@@ -409,7 +409,7 @@ index 911f51dec..2c360f22a 100644
             (gerbil-staticdir (path-expand "static" gerbil-libdir))
             (modules          (resolve-link-modules ctx gerbil-libdir #t))
             (link-modules     (filter-map cdr modules))
-@@ -561,8 +773,10 @@ namespace: gxc
+@@ -585,8 +797,10 @@ namespace: gxc
             (output-scm       (path-expand output-scm))
             (output-c         (replace-extension-with-c output-scm))
             (output-o         (replace-extension-with-object output-scm))
@@ -421,7 +421,7 @@ index 911f51dec..2c360f22a 100644
             (gsc-link-opts    (gsc-link-options))
             (gambit-sharp     (path-expand "lib/_gambit#.scm" gerbil-home))
             (include-gambit-sharp (include-source gambit-sharp))
-@@ -572,7 +786,10 @@ namespace: gxc
+@@ -596,7 +810,10 @@ namespace: gxc
                (if (gerbil-runtime-smp?)
                  (cons* "-e" "(define-cond-expand-feature|enable-smp|)" base)
                  base)))
@@ -433,7 +433,7 @@ index 911f51dec..2c360f22a 100644
             (gsc-cc-opts      (gsc-cc-options static: #f))
             (gsc-static-opts  (gsc-static-include-options gerbil-staticdir))
             (output-ld-opts   (gcc-ld-options))
-@@ -613,42 +830,53 @@ namespace: gxc
+@@ -637,42 +854,53 @@ namespace: gxc
                            ["-obj" "-o" output cc ... gsc-cc-opts ... gsc-static-opts ... input]))
                        (cond
                         ;; Reuse depends on freshness, independently of who owns the ID.
@@ -503,7 +503,7 @@ index 911f51dec..2c360f22a 100644
                      (when (and private (file-exists? private))
                        (delete-directory* private))))))
            (if (current-compile-parallel)
-@@ -686,6 +914,9 @@ namespace: gxc
+@@ -710,6 +938,9 @@ namespace: gxc
      (let ((mod-main (find-runtime-symbol ctx 'main))
            (reset-decl (reset-declare))
            (user-decl (user-declare)))
@@ -513,7 +513,7 @@ index 911f51dec..2c360f22a 100644
        (for-each
          (lambda (dep)
            (write '(##namespace ("")))
-@@ -731,15 +962,16 @@ namespace: gxc
+@@ -755,15 +986,16 @@ namespace: gxc
  
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm? (current-compile-keep-scm))
@@ -533,7 +533,7 @@ index 911f51dec..2c360f22a 100644
             (output-o_ (string-append output-base (string-append "_" compiler-obj-suffix)))
             (gsc-link-opts (gsc-link-options))
             (gsc-cc-opts (gsc-cc-options static: #t))
-@@ -752,7 +984,9 @@ namespace: gxc
+@@ -776,7 +1008,9 @@ namespace: gxc
                 "-e" include-gambit-sharp]
                ["-e" include-gambit-sharp]))
             (gsc-link-opts
@@ -544,7 +544,7 @@ index 911f51dec..2c360f22a 100644
             (rpath
              (gerbil-rpath gerbil-libdir)))
        (with-driver-mutex (create-directory* (path-directory output-bin)))
-@@ -763,17 +997,21 @@ namespace: gxc
+@@ -787,17 +1021,21 @@ namespace: gxc
                (lambda ()
                  (invoke (gerbil-gsc)
                          ["-link" "-o" output-c_ gsc-link-opts ... output-scm])
@@ -576,7 +576,7 @@ index 911f51dec..2c360f22a 100644
            (if (current-compile-parallel)
              (add-compile-job! compile-it)
              (compile-it))))))
-@@ -809,7 +1047,7 @@ namespace: gxc
+@@ -833,7 +1071,7 @@ namespace: gxc
              ;; this might have changed if we programmatically set it
              ;; can happen in tests
              (if user-libpath
@@ -585,7 +585,7 @@ index 911f51dec..2c360f22a 100644
                  (if (member user-libpath dirs)
                    dirs
                    (cons user-libpath dirs)))
-@@ -826,7 +1064,17 @@ namespace: gxc
+@@ -850,7 +1088,17 @@ namespace: gxc
  ;; builtin IDs of empty re-exports, but omit them from the native inputs.
  (def (resolve-link-modules ctx libdir separate?)
    (def staticdir (path-expand "static" libdir))
@@ -604,7 +604,7 @@ index 911f51dec..2c360f22a 100644
    (def seen (make-hash-table))
    (def result [])
  
-@@ -869,7 +1117,12 @@ namespace: gxc
+@@ -893,7 +1141,12 @@ namespace: gxc
            (when (equal? (path-extension path) ".ssi")
              (let* ((owner (module-file-id (expander-context-id mod)))
                     (ssi (string-append (module-id->path-string owner) ".ssi")))
@@ -618,7 +618,7 @@ index 911f51dec..2c360f22a 100644
        (unless (hash-get seen id)
          (hash-put! seen id #t)
          (let* ((scm (resolve id))
-@@ -1119,7 +1372,10 @@ namespace: gxc
+@@ -1143,7 +1396,10 @@ namespace: gxc
            (extended-bindings)
            ,@(if inline? '((inlining-limit 200)) '())))
        (pretty-print code)))
@@ -630,7 +630,7 @@ index 911f51dec..2c360f22a 100644
      (let (job (make-native-compile-job path phi?))
        (cond
         ((current-compile-native-job-collector) => (cut <> job))
-@@ -1136,7 +1392,8 @@ namespace: gxc
+@@ -1160,7 +1416,8 @@ namespace: gxc
        ([opt . rest]
         (lp rest (cons opt opts)))
        (else
@@ -640,7 +640,7 @@ index 911f51dec..2c360f22a 100644
           ["-debug-source" "-track-scheme" (reverse opts) ...]
           (reverse opts))))))
  
-@@ -1278,7 +1535,9 @@ namespace: gxc
+@@ -1309,7 +1566,9 @@ namespace: gxc
    (cond
     ((pgetq output-file: opts))
     (else
@@ -693,7 +693,7 @@ index e3124080a..6e3837bbb 100644
      (cond
       ((pgetq dependencies: opts)
 diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
-index f39f8f3a4..161244bc7 100644
+index 08b1a9ce8..b3816ad7e 100644
 --- a/src/gerbil/js/AGENTS.md
 +++ b/src/gerbil/js/AGENTS.md
 @@ -136,6 +136,7 @@ Give it a branch for each target:
@@ -749,7 +749,7 @@ index 6f2ad1b0a..9a8fc0e13 100644
  
  `gerbil-scheme` has the version of Gerbil: `0.19.0` for v0.19, and `0.19.1` for v0.19.1.
 diff --git a/src/gerbil/js/build.sh b/src/gerbil/js/build.sh
-index e3d90b407..936e34023 100755
+index f7525135b..6192cb338 100755
 --- a/src/gerbil/js/build.sh
 +++ b/src/gerbil/js/build.sh
 @@ -23,14 +23,7 @@ cd "${here}/../.."                      # src
@@ -883,7 +883,7 @@ index 000000000..488d14b02
 +    echo "${package}"
 +}
 diff --git a/src/gerbil/js/std.ss b/src/gerbil/js/std.ss
-index 157658f14..76852098d 100644
+index e2097f501..fc4aec7d3 100644
 --- a/src/gerbil/js/std.ss
 +++ b/src/gerbil/js/std.ss
 @@ -13,8 +13,8 @@
@@ -891,17 +891,17 @@ index 157658f14..76852098d 100644
  (import :gerbil/compiler)
  
 -;; The modules that stay C only.
--(def c-only '("ffi"))
+-(def c-only '("ffi" "ffi/struct" "ffi/base" "ffi/pointer"))
 +;; The modules that stay C only. os/kqueue is only in the spec of macOS and the BSDs.
-+(def c-only '("ffi" "os/kqueue"))
++(def c-only '("ffi" "ffi/struct" "ffi/base" "ffi/pointer" "os/kqueue"))
  
  (def (module-file name) (string-append "std/" name ".ss"))
  
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index 4e897f7a9..c851b8b45 100644
+index cfb6b94d6..de624864f 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
-@@ -242,51 +242,111 @@
+@@ -301,51 +301,111 @@
                  (else #f))))
            (def (first-form path)
              (call-with-input-file path read))
@@ -1622,49 +1622,84 @@ index 8fc6cf108..c9f83cba6 100644
 +   (def-js-missing "JavaScript can't duplicate file descriptors"
 +     __dup2-syscall)))
 diff --git a/src/std/os/hostname.ss b/src/std/os/hostname.ss
-index b4dd8946e..5c826f5a2 100644
+index 5832bfdab..6e6f86efd 100644
 --- a/src/std/os/hostname.ss
 +++ b/src/std/os/hostname.ss
-@@ -1,7 +1,6 @@
+@@ -1,17 +1,9 @@
  ;;; -*- Gerbil -*-
  ;;; © vyzo
- ;;; actor server hostnames
--(import :std/ffi)
- (export hostname hostid)
+ ;;; Host identification
+-(import (only-in :std/error raise-io-error)
+-        (only-in :std/ffi C-include)
+-        (only-in :std/ffi/pointer def-C-fun))
+ (export hostname
+         hostid)
  
+-(C-include "<unistd.h>")
+-
+-(def-C-fun gethostname ((bytes char*) size_t) int)
+-(def-C-fun gethostid () long)
+-
  (def +hostname+ #f)
-@@ -25,9 +24,12 @@
+ (def +hostid+   #f)
+ 
+@@ -23,20 +15,6 @@
+       (set! +hostname+ name)
+       name)))
+ 
+-(def (read-hostname)
+-  => :string
+-  (let (buf (make-u8vector 1024 0))
+-    (unless (zero? (gethostname buf (u8vector-length buf)))
+-      (raise-io-error hostname "gethostname failed"))
+-    ;; Some systems report success even when the name was truncated.
+-    (let loop ((i 0))
+-      (cond
+-       ((= i (u8vector-length buf))
+-        (raise-io-error hostname "Hostname was truncated"))
+-       ((zero? (u8vector-ref buf i))
+-        (utf8->string buf 0 i))
+-       (else (loop (+ i 1)))))))
+-
+ (def (hostid)
+   => :string
+   (if +hostid+
+@@ -46,3 +24,37 @@
+            (hid  (string-append name "+" (number->string id))))
        (set! +hostid+ hid)
        hid)))
- 
--(C-ffi-macrology)
--(C-include "<unistd.h>")
--(C-declare #<<END-C
++
 +(cond-expand
 +  (,(compilation-target? C)
-+   (import :std/ffi)
-+   (C-ffi-macrology)
++   (import (only-in :std/error raise-io-error)
++           (only-in :std/ffi C-include)
++           (only-in :std/ffi/pointer def-C-fun))
++
 +   (C-include "<unistd.h>")
-+   (C-declare #<<END-C
- __thread char hostname_buf[1024];
- static char* ffi_gethostname() {
-   gethostname(hostname_buf, sizeof(hostname_buf));
-@@ -35,7 +37,14 @@ static char* ffi_gethostname() {
- }
- 
- END-C
--)
-+   )
- 
--(def-C-lambda gethostname () char-string "ffi_gethostname")
--(def-C-lambda gethostid () long)
-+   (def-C-lambda gethostname () char-string "ffi_gethostname")
-+   (def-C-lambda gethostid () long))
++
++   (def-C-fun gethostname ((bytes char*) size_t) int)
++   (def-C-fun gethostid () long)
++
++   (def (read-hostname)
++     => :string
++     (let (buf (make-u8vector 1024 0))
++       (unless (zero? (gethostname buf (u8vector-length buf)))
++         (raise-io-error hostname "gethostname failed"))
++       ;; Some systems report success even when the name was truncated.
++       (let loop ((i 0))
++         (cond
++          ((= i (u8vector-length buf))
++           (raise-io-error hostname "Hostname was truncated"))
++          ((zero? (u8vector-ref buf i))
++           (utf8->string buf 0 i))
++          (else (loop (+ i 1))))))))
 +  (,(compilation-target? js)
-+   (def (gethostname)
-+     (or (##inline-host-expression
-+          "@host2scm@(globalThis.process?.getBuiltinModule?.('os')?.hostname() ?? false)")
-+         (error "JavaScript has no host name here")))
++   (def (read-hostname)
++     => :string
++     (: (or (##inline-host-expression
++             "@host2scm@(globalThis.process?.getBuiltinModule?.('os')?.hostname() ?? false)")
++            (error "JavaScript has no host name here"))
++        :string))
 +   (def (gethostid)
 +     (error "JavaScript has no host id"))))
 diff --git a/src/std/os/memory-native.ss b/src/std/os/memory-native.ss
