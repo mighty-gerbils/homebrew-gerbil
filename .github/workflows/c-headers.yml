@@ -1,4 +1,4 @@
-# The branch std-libcrypto-header of Gerbil on macOS, with OpenSSL and with LibreSSL.
+# The branch std-c-library-modules of Gerbil on macOS, with OpenSSL and with LibreSSL.
 name: c-headers-macos
 on:
   push:
@@ -33,7 +33,7 @@ jobs:
           git config --global user.name build; git config --global user.email build@localhost
           mkdir gerbil; cd gerbil; git init -q
           git remote add origin https://git.cons.io/mighty-gerbils/gerbil.git
-          git fetch -q --depth 1 origin c22c5a301bed4e549e0ec1ccca61aa3b7401e7fb
+          git fetch -q --depth 1 origin a31643ac41e82463f35c9a7740604ab91ed3b699
           git checkout -q FETCH_HEAD
           git submodule init
           git config submodule.src/gambit.tagOpt --no-tags
@@ -43,7 +43,7 @@ jobs:
           make -j3 > ../make.log 2>&1 || { grep -a -m20 -n "\*\*\*\|error:" ../make.log; tail -60 ../make.log; exit 1; }
       - run: |
           cd gerbil; failed=0
-          for t in std/C/import-test.ss std/encoding/zlib-test.ss std/os/pty-test.ss std/crypto/libcrypto-test.ss std/crypto/... std/net/ssl/...; do
+          for t in std/C/import-test.ss std/C/build-test.ss std/encoding/zlib-test.ss std/os/pty-test.ss std/crypto/libcrypto-test.ss std/crypto/... std/net/ssl/...; do
             if timeout 900 ./build.sh test "$t" > t.log 2>&1; then echo "ok $t"; else echo "FAILED $t"; grep -a -A8 -i "error\|fail" t.log | head -60; tail -15 t.log; failed=1; fi
           done
           exit $failed
