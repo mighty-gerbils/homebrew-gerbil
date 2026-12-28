@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 18:48:01 -0700
+Date: Sun, 27 Dec 2026 19:51:57 -0700
 Subject: [PATCH] The std for Windows
 
 ---
@@ -52,11 +52,11 @@ Subject: [PATCH] The std for Windows
  src/std/ensemble/server/config.ss             |  29 +-
  src/std/ensemble/server/deploy.ss             |  59 +-
  src/std/ensemble/server/deployment.md         |   3 +-
- src/std/ensemble/server/local-runner.ss       |  18 +
+ src/std/ensemble/server/local-runner.ss       |  28 +-
  src/std/ensemble/server/release.ss            |  29 +-
  src/std/ensemble/server/runner-test.ss        |  79 ++-
- src/std/ensemble/server/runner.md             |   5 +
- src/std/ensemble/server/runner.ss             | 106 +++-
+ src/std/ensemble/server/runner.md             |  19 +
+ src/std/ensemble/server/runner.ss             | 109 +++-
  src/std/ensemble/server/server-test.ss        |  23 +-
  src/std/ensemble/server/util-test.ss          |   3 +-
  src/std/ensemble/svc/app/httpd.md             |   3 +
@@ -174,8 +174,9 @@ Subject: [PATCH] The std for Windows
  src/std/string/path.ss                        |  31 +-
  src/std/text/markup/sink.ss                   |   2 +-
  src/std/time/date.ss                          |  14 +-
- src/tools/gxensemble-deploy-test.ss           |  41 +-
+ src/tools/gxensemble-deploy-test.ss           |  43 +-
  src/tools/gxensemble-test.ss                  |   6 +-
+ src/tools/gxensemble/server.ss                |   7 +-
  src/tools/gxhttpd.md                          |   1 +
  src/tools/gxpkg-test.ss                       |  18 +-
  src/tools/gxpkg.md                            |   4 +
@@ -187,7 +188,7 @@ Subject: [PATCH] The std for Windows
  src/tools/gxtags.ss                           |   3 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 183 files changed, 6995 insertions(+), 778 deletions(-)
+ 184 files changed, 7024 insertions(+), 785 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
@@ -3080,21 +3081,21 @@ index 6404c0e6c..7a483768f 100644
  The target takes deployment and startup locks, rechecks the identity and
  renames the home before removing it. If removal is interrupted after the
 diff --git a/src/std/ensemble/server/local-runner.ss b/src/std/ensemble/server/local-runner.ss
-index bb107e5d2..a92308d51 100644
+index bb107e5d2..247167773 100644
 --- a/src/std/ensemble/server/local-runner.ss
 +++ b/src/std/ensemble/server/local-runner.ss
-@@ -7,7 +7,10 @@
+@@ -7,7 +7,9 @@
          :std/io
          :std/misc/ports
          :std/net/address
+-        :std/os/exec
 +        :std/os/device
-         :std/os/exec
 +        :std/os/fcntl
 +        :std/os/file
          :std/sync/threads
          :std/ensemble/agent/proto
          :std/ensemble/keystore/crypto
-@@ -99,7 +102,22 @@
+@@ -99,13 +101,30 @@
          (catch (e) (wipe-keystore-bytes! bytes) (raise e)))))
      (else (raise-io-error restart-secret "expected unlock frame"))))
  
@@ -3117,6 +3118,33 @@ index bb107e5d2..a92308d51 100644
    (let* ((ready (current-output-port))
           (path (path-expand "deploy/control" home))
           (executable (path-expand "~~bin/gxrun"))
+          (arguments ["std/ensemble/server/local-runner" home "restart" (if credential [credential] []) ...])
+          (environment (map (lambda (entry) (string-append (car entry) "=" (cdr entry)))
+-                           (get-environment-variables))))
++                           (get-environment-variables)))
++         (launch (ServerLaunch executable: executable arguments: arguments
++                               environment: environment)))
+     (check-agent-directory! path)
+     (using (peer (and (equal? mode "restart")
+                       (or (not credential) (file-exists? (path-expand "deploy/restart" home) #f))
+@@ -123,8 +142,7 @@
+                           (unwind-protect!
+                             (new-server-runner home secret
+                               check-restart: (lambda (_) (check-restart home credential))
+-                              launch: (ServerLaunch executable: executable arguments: arguments
+-                                                    environment: environment)
++                              launch: launch
+                               system: [(cons actor:/sys/cap new-cap-params)
+                                        (cons actor:/sys/fs new-fs-params)
+                                        (cons actor:/sys/loader new-loader-params)
+@@ -164,6 +182,6 @@
+               (write-agent-message peer ["failed" (exception->string e)])
+               (when (equal? (read-agent-message peer) '("retry"))
+                 (peer.close)
+-                (execve executable (cons executable arguments) environment)))
++                (runner-exec launch)))
+             (raise e))
+           (finally (when peer (peer.close)))))))))
 diff --git a/src/std/ensemble/server/release.ss b/src/std/ensemble/server/release.ss
 index 59c2cf2a8..07e758a37 100644
 --- a/src/std/ensemble/server/release.ss
@@ -3397,7 +3425,7 @@ index 83a2c8e84..5e15d49ca 100644
                => "/\n"))))))))
   (else (export)))
 diff --git a/src/std/ensemble/server/runner.md b/src/std/ensemble/server/runner.md
-index ba9479ad2..beec49938 100644
+index ba9479ad2..92f28d0b3 100644
 --- a/src/std/ensemble/server/runner.md
 +++ b/src/std/ensemble/server/runner.md
 @@ -28,6 +28,11 @@ working directory; the Server has already been closed. Successful exec does not
@@ -3412,11 +3440,36 @@ index ba9479ad2..beec49938 100644
  Logger failure, root supervisor failure, and exhausted restart intensity for a
  system service root notify the runner. Application-root exhaustion stays under
  supervision. The first accepted action or terminal failure wins the completion;
+@@ -49,6 +54,7 @@ Service-local recovery remains the supervisor's responsibility.
+ | [`ServerLaunch`](#serverlaunch) | Specify how to launch a Server process. |
+ | [`ServerRunner`](#serverrunner) | Manage a Server process and its lifetime. |
+ | [`new-server-runner`](#new-server-runner) | Create a runner for a Server launch. |
++| [`runner-exec`](#runner-exec) | Replace this process with a Server launch. |
+ 
+ ## Reference
+ 
+@@ -141,3 +147,16 @@ returns `ServerRunner` after Server startup. Service factory lists follow
+ [`new-server`](../server.md#new-server). Logger and Control are implicit.
+ The runner also forwards the optional `configure:` callback to that constructor.
+ Startup failures use the existing Server rollback path.
++
++#### runner-exec
++
++```scheme def
++(def (runner-exec (launch : ServerLaunch))
++  => :void)
++```
++
++`(runner-exec launch)` replaces this process with the one that `launch`
++describes, and only returns by raising. It's what `run` does for a restart. The
++environment is exactly `launch.environment`, which is empty by default. On
++Windows it starts a child, waits for it and exits with its exit code, as
++described in [Lifecycle](#lifecycle).
 diff --git a/src/std/ensemble/server/runner.ss b/src/std/ensemble/server/runner.ss
-index 9944071bc..f48e4373c 100644
+index 9944071bc..ffc913245 100644
 --- a/src/std/ensemble/server/runner.ss
 +++ b/src/std/ensemble/server/runner.ss
-@@ -8,11 +8,13 @@
+@@ -8,16 +8,19 @@
          :std/os/device
          :std/os/file
          :std/os/exec
@@ -3430,7 +3483,14 @@ index 9944071bc..f48e4373c 100644
          ./interface
          ./server)
  (export (struct-out ServerLaunch)
-@@ -55,9 +57,7 @@
+         (interface-out ServerRunner)
+-        new-server-runner)
++        new-server-runner
++        runner-exec)
+ 
+ (defclass ServerLaunch
+   ((executable  :  :string)
+@@ -55,9 +58,7 @@
  
  (def (check-launch-executable! (path : :string))
    => :void
@@ -3441,7 +3501,7 @@ index 9944071bc..f48e4373c 100644
      (raise-bad-argument ServerLaunch "executable regular file" path)))
  
  (def (check-launch-directory! (path : :string))
-@@ -79,7 +79,7 @@
+@@ -79,7 +80,7 @@
      (when home
        (check-launch-directory! (path-expand "lib" home))
        (check-launch-directory! (path-expand "bin" home))
@@ -3450,7 +3510,7 @@ index 9944071bc..f48e4373c 100644
          (raise-bad-argument ServerLaunch "executable inside the selected Gerbil installation" executable)))
      (if (and (equal? directory launch.directory)
               (equal? executable launch.executable)
-@@ -91,6 +91,19 @@
+@@ -91,6 +92,19 @@
          (set! copy.gerbil-home home)
          copy))))
  
@@ -3470,7 +3530,7 @@ index 9944071bc..f48e4373c 100644
  ;; Preserve the executable's relative path across installations.
  (def (relocate-launch-path (path : :string)
                             (old  : :string)
-@@ -98,8 +111,7 @@
+@@ -98,8 +112,7 @@
    => :string
    (cond
     ((string=? path old) new)
@@ -3480,7 +3540,7 @@ index 9944071bc..f48e4373c 100644
     (else path)))
  
  ;; Called by the control actor before acknowledgement. Saved launch settings
-@@ -143,19 +155,75 @@
+@@ -143,19 +156,75 @@
    (runner-owner! self)
    (when self.server (self.server.close)))
  
@@ -11909,7 +11969,7 @@ index fa07e7cad..71a071a6c 100644
       (inexact->exact (floor (time->seconds (current-time)))))
  
 diff --git a/src/tools/gxensemble-deploy-test.ss b/src/tools/gxensemble-deploy-test.ss
-index fbc138e5a..86ccb5e03 100644
+index fbc138e5a..23eef6823 100644
 --- a/src/tools/gxensemble-deploy-test.ss
 +++ b/src/tools/gxensemble-deploy-test.ss
 @@ -98,7 +98,9 @@ GERBIL
@@ -11970,7 +12030,7 @@ index fbc138e5a..86ccb5e03 100644
                  (check did => (ServerConfig-identity (read-server-config home)))
                  (check (read-file-string (path-expand "result" data)) => "first!garden")
                  (check (read-file-u8vector (www ".well-known/binary")) => #u8(0 42 255))
-@@ -253,24 +261,27 @@ GERBIL
+@@ -253,24 +261,29 @@ GERBIL
                    (check output ? (cut string-contains <> did)))
                  (check (string-trim (publish)) => did)
                  (check (read-file-string (path-expand "result" data)) => "second!greenhouse")
@@ -11999,13 +12059,15 @@ index fbc138e5a..86ccb5e03 100644
 +                   (delete-file (public "link"))))
                  (bundle "broken")
                  (check-exception (deploy "broken") process-error?)
++                ;; The previous release runs again.
++                (check (cli ["status" "--server" "site"]) ? (cut string-contains <> "running"))
                  (check (plan "second") => "")
 -                (check (pid) => original-pid)
 +                (check-pid original-pid)
                  (check (read-file-string (path-expand "result" data)) => "second!greenhouse")
                  (check (read-file-string (www "index.html")) => "greenhouse")
                  (check (read-file-u8vector (www ".well-known/binary")) => #u8(0 42 255))
-@@ -312,7 +323,7 @@ GERBIL
+@@ -312,7 +325,7 @@ GERBIL
                               => #t)
                        (let (managed-pid (pid))
                          (check (string-trim (cli ["restart" "--operator" operator home])) => did)
@@ -12014,7 +12076,7 @@ index fbc138e5a..86ccb5e03 100644
                          (check (read-file-string (path-expand "result" data)) => "second!greenhouse")))
                      (cli ["stop" home])
                      (process-status child)
-@@ -324,7 +335,9 @@ GERBIL
+@@ -324,7 +337,9 @@ GERBIL
                  (check-exception (plan "second") process-error?)
                  (check-exception (cli ["purge" "--did" mirror "--force" home]) process-error?)
                  (check-exception (cli ["purge" "--force" home]) process-error?)
@@ -12049,6 +12111,31 @@ index 94fd3a76b..131bb9c04 100644
        (test-case "profile identity aliases persist without network addresses"
          (call-with-temporary-directory "gxensemble-alias-"
            (lambda (root)
+diff --git a/src/tools/gxensemble/server.ss b/src/tools/gxensemble/server.ss
+index a2afb0ada..5ff51045d 100644
+--- a/src/tools/gxensemble/server.ss
++++ b/src/tools/gxensemble/server.ss
+@@ -37,6 +37,7 @@
+         :std/ensemble/server/definition
+         :std/ensemble/server/deploy
+         :std/ensemble/server/release
++        (only-in :std/ensemble/server/runner ServerLaunch runner-exec)
+         :std/ensemble/ucan/did
+         ./common
+         (only-in ./options SSHTarget parse-ssh-target ssh-target->string))
+@@ -479,7 +480,11 @@
+     (unless credential (raise-bad-argument server-boot "--secret-file PATH"))
+     (let (secret (read-file-u8vector credential))
+       (unwind-protect! (prepare-deployed-boot! home secret) (wipe-keystore-bytes! secret)))
+-    (execv program [program "std/ensemble/server/local-runner" home "boot" (path-expand credential)])))
++    (runner-exec
++     (ServerLaunch executable: program
++                   arguments: ["std/ensemble/server/local-runner" home "boot" (path-expand credential)]
++                   environment: (map (lambda (entry) (string-append (car entry) "=" (cdr entry)))
++                                     (get-environment-variables))))))
+ 
+ ;; Both sides use rsync's protected argument protocol. SSH aliases can supply
+ ;; the remote login, port and identity in the operator's SSH configuration.
 diff --git a/src/tools/gxhttpd.md b/src/tools/gxhttpd.md
 index 5e6d4c78f..2c543ec4d 100644
 --- a/src/tools/gxhttpd.md
