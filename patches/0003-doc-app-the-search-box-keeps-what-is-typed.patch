@@ -1,7 +1,7 @@
-From 3cf4a3ee8b8d2880f2ba4372f5cb0598ceabe943 Mon Sep 17 00:00:00 2001
+From 7a678fa8eb33d5a1346d9f97142f6afbca974260 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 18:09:49 -0700
-Subject: [PATCH 3/3] doc app: the search box keeps what is typed
+Subject: [PATCH 3/5] doc app: the search box keeps what is typed
 
 find! often runs after the input event has been dispatched, and by then
 the event's target is the <gerbil-doc>, retargeted out of its shadow

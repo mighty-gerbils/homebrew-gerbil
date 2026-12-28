@@ -1,0 +1,290 @@
+From b16d3ad4773434599c5d3340e01259e098f20018 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sun, 27 Dec 2026 19:06:21 -0700
+Subject: [PATCH 4/5] doc: an index of names, headings and words for the search
+ of the app
+
+search.json was the text of each page, 4.6 MB, fetched whole on the first
+search. It is now the names: the definitions of the signature blocks, with
+their kind, page, heading and signature line, the macros of the prelude
+from their index, and the modules (about 90 KB gzip). The text becomes
+sorted words, each with the sections that have them, in files of about
+24 KB under app/words-<hash>/, so that a query loads only the files of its
+words. The HTML pages are the same.
+---
+ doc/AGENTS.md       |   9 ++-
+ doc/make-doc.ss     |  25 +++---
+ doc/search-index.ss | 181 ++++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 202 insertions(+), 13 deletions(-)
+ create mode 100644 doc/search-index.ss
+
+diff --git a/doc/AGENTS.md b/doc/AGENTS.md
+index d1c7644d1..352994ccc 100644
+--- a/doc/AGENTS.md
++++ b/doc/AGENTS.md
+@@ -41,13 +41,20 @@ and a REPL for running examples.
+   gives each page an id like a module path (`std/format`), rewrites links
+   between Markdown files, highlights the
+   examples, and writes a static page per id, `index.json` (the pages in order, with their
+-  headings) and `search.json` (their text, taken before highlighting). It reports shadowed
++  headings) and the index of the search (`search-index.ss`, taken before highlighting). It reports shadowed
+   sources and broken links; the broken links are mistakes in the docs.
+   Under each `scheme def` block whose page has its module beside it (`std/format.md` and
+   `std/format.ss`), it links each name to the line of the form that defines it, at
+   `source-url`. The parser keeps only the language of a fence, so the blocks are matched
+   by their text; a block inside a list, or a name made by a macro such as a struct
+   accessor, gets no link.
++- `search-index.ss`: `search.json`, what the search loads on its first use: the names of the
++  `scheme def` blocks with their kind, page, heading and signature line, the macros of the
++  prelude (from `src/gerbil/core/macros.md`) and the modules; the headings come from
++  `index.json`. The text is in `app/words-<hash>/<n>.json`, the words sorted, each with its
++  sections, in files of about 24 KB: a query loads only those of its words, when the names
++  find little or the reader asks for it. A section is a number: each entry of `index.json`
++  in order, 1 + its headings long.
+ - `nav.ss`: data that `make-doc.ss` reads. `exclude` skips paths such as `src/notes`.
+   `ids` gives sources another id (the guide's README
+   is `guide/installation`); `sections` gives the order of the sections and their pages. A
+diff --git a/doc/make-doc.ss b/doc/make-doc.ss
+index c6bb420e9..0468a174b 100644
+--- a/doc/make-doc.ss
++++ b/doc/make-doc.ss
+@@ -11,8 +11,9 @@
+ ;;;   <id>.html     the page, a whole HTML document that works without JavaScript
+ ;;;   index.html    the front page, inside the index.html of the app once Vite has built it
+ ;;;   index.json    the pages in order: id, navigation path, title, source and headings
+-;;;   search.json   the text of each page, for searching
+-(import :std/text/markup/highlight
++;;;   search.json   the index of the search, and app/words-*/ its words (search-index.ss)
++(import "search-index"
++        :std/text/markup/highlight
+         :std/text/markup/md
+         :std/text/markup/md/defs
+         :std/text/markup/base/text
+@@ -624,14 +625,16 @@ END
+            (pages
+             (map (lambda (entry)
+                    (with ([id source document] entry)
+-                     ;; the text for search.json, before the examples become HTML
++                     ;; the search, before the examples become HTML
+                      (let* ((headings (document-headings document))
+                             (title (page-title id document headings))
+-                            (text (inline-string-content (markup-container-children document))))
++                            (search (page-search document source (map cadr headings))))
+                        (hash-put! links (nav-path id source) (cons id title))
+                        (highlight-examples! document (source-links source))
+-                       [id title source document (navigation-headings id headings) text])))
+-                 parsed)))
++                       [id title source document (navigation-headings id headings) search])))
++                 parsed))
++           ;; the ids of index.json
++           (listed (filter (lambda (id) (or (assoc id pages) (assoc id bare))) order)))
+       (for-each (lambda (section)
+                   (with ([id title _] section)
+                     (hash-put! links id (cons id title))))
+@@ -698,12 +701,10 @@ END
+                                (hash ("id" id) ("title" title) ("start" start)))))
+                        (else #f)))
+                     order)))
+-      (write-file (string-append output "/search.json")
+-                  (json->string
+-                   (map (lambda (page)
+-                          (with ([id title _ _ _ text] page)
+-                            (hash ("id" id) ("title" title) ("text" text))))
+-                        pages)))
++      (write-search! output
++                     (map (lambda (id) (cond ((assoc id pages) => (cut list-ref <> 5)) (else #f))) listed)
++                     (map (lambda (id) (cond ((assoc id pages) => (lambda (p) (length (list-ref p 4)))) (else 0)))
++                          listed))
+       (printf "%a pages in %a\n" (length pages) output)
+       (for-each
+         (lambda (entry) (printf "shadowed: %a by %a\n" (car entry) (cdr entry)))
+diff --git a/doc/search-index.ss b/doc/search-index.ss
+new file mode 100644
+index 000000000..27c07bdec
+--- /dev/null
++++ b/doc/search-index.ss
+@@ -0,0 +1,181 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; The index of the search of the app, from the pages that make-doc.ss parsed. A section is
++;;; a number: the entries of index.json in order, each 1 + its headings long (the text
++;;; before its first heading, then that of each heading).
++;;;   search.json   what the search loads first: the definitions of the signature blocks as
++;;;                 [name page heading kind before after], the line of their signature around
++;;;                 the name, the modules as [page name], and the first
++;;;                 word of each file of words
++;;;   app/words-<hash>/<n>.json   the words of the text, sorted, each with its sections as
++;;;                 the differences between them; the app loads only those that a query needs
++(import :std/text/markup/md
++        :std/text/markup/md/defs
++        :std/text/markup/base/text
++        :std/encoding/json
++        :std/misc/ports
++        :std/format)
++(export page-search write-search!)
++
++;; The kind of what name is, from the head of the line of its signature, else from the
++;; heading of the group it is under, as the reference pages have them.
++(def head-kinds
++  '(("defstruct" . "type") ("defclass" . "type") ("deftype" . "type") ("deftemplate" . "type")
++    ("deferror-class" . "type") ("definterface" . "interface") ("interface" . "interface")
++    ("defrule" . "macro") ("defrules" . "macro") ("defsyntax" . "macro") ("defsyntax-case" . "macro")
++    ("defsyntax-call" . "macro") ("defconst" . "constant") ("defparameter" . "parameter")
++    ("defmethod" . "method") ("def" . "procedure") ("define" . "procedure") ("definline" . "procedure") ("def*" . "procedure")))
++(def group-kinds
++  '(("Macros" . "macro") ("Procedures" . "procedure") ("Constants" . "constant")
++    ("Types and templates" . "type") ("Implemented interfaces" . "interface")))
++
++(def (kind name line group)
++  (let* ((head (and (string-prefix? "(" line)
++                    (car (string-split (substring line 1 (string-length line)) #\space))))
++         (by-head (and head (not (equal? head name)) (assoc head head-kinds))))
++    (cond
++     ((and by-head (or (not (equal? (cdr by-head) "procedure"))
++                       (string-prefix? (string-append "(" head " (") line)))
++      (cdr by-head))
++     ((assoc group group-kinds) => cdr)
++     (else ""))))
++
++;; Where name is in line as a word of Scheme, or #f.
++(def (name-index line name)
++  (let ((n (string-length line)) (k (string-length name)))
++    (def (edge? i) (or (< i 0) (>= i n) (memv (string-ref line i) '(#\space #\( #\) #\[ #\] #\{ #\}))))
++    (let loop ((i 0))
++      (cond ((> (+ i k) n) #f)
++            ((and (edge? (- i 1)) (edge? (+ i k)) (string=? (substring line i (+ i k)) name)) i)
++            (else (loop (+ i 1)))))))
++
++;; The first line of text that has name, with the next one after {T ...}, its spaces
++;; squeezed, as [before after]: what comes before name and after it.
++(def (signature-line text name)
++  (let* ((lines (string-split text #\newline))
++         (tail (let loop ((l lines)) (cond ((null? l) [""]) ((name-index (car l) name) l) (else (loop (cdr l))))))
++         (line (if (and (string-suffix? "}" (car tail)) (pair? (cdr tail)))
++                 (string-append (car tail) " " (cadr tail))
++                 (car tail)))
++         (line (string-join (filter (lambda (w) (not (string-empty? w))) (string-split line #\space)) " "))
++         (at (or (name-index line name) (string-length line))))
++    [(substring line 0 at) (substring line (min (string-length line) (+ at (string-length name))) (string-length line))]))
++
++;; The macros of the prelude, from the links of their index, src/gerbil/core/macros.md:
++;; (file . anchor) -> ((name . kind) ...)
++(def prelude-macros
++  (let (table (make-hash-table))
++    (for-each
++      (lambda (line)
++        (when (string-prefix? "| [`" line)
++          (let* ((end (string-contains line "`]("))
++                 (link (car (string-split (substring line (+ end 3) (string-length line)) #\))))
++                 (hash (string-index link #\#))
++                 (kind (if (string-contains line "| System class |") "type" "macro")))
++            (when hash
++              (let (key (cons (path-expand (path-expand (substring link 0 hash) "src/gerbil/core"))
++                              (substring link (+ hash 1) (string-length link))))
++                (hash-put! table key (cons (cons (substring line 4 end) kind) (hash-ref table key []))))))))
++      (read-file-lines "src/gerbil/core/macros.md"))
++    table))
++
++;; [sections definitions module] of a page: the text of each section, the definitions of its
++;; signature blocks as [name heading kind before after] (heading -1 is before the first) and
++;; the macros of the prelude, and the module it documents when it sits beside one,
++;; src/std/format.md with src/std/format.ss. anchors are those of its headings.
++;; Before the examples become HTML.
++(def (page-search document source anchors)
++  (let ((blocks (md-signature-blocks (read-file-string source)))
++        (sections []) (text []) (defs []) (heading -1) (group ""))
++    (def (flush!)
++      (set! sections (cons (string-join (reverse text) " ") sections))
++      (set! text []))
++    (let visit ((node document))
++      (cond
++       ((markup-heading? node)
++        (let (title (inline-string-content (markup-container-children node)))
++          (flush!)
++          (set! heading (+ heading 1))
++          (for-each (lambda (macro)
++                      (set! defs (cons [(car macro) heading (cdr macro) "" ""] defs)))
++                    (hash-ref prelude-macros (cons (path-expand source) (list-ref anchors heading)) []))
++          (when (<= (markup-heading-level node) 3) (set! group title))
++          (set! text [title])))
++       ((markup-code-block? node)
++        (let (code (markup-textual-text node))
++          (set! text (cons code text))
++          (for-each (lambda (name)
++                      (with ([before after] (signature-line code name))
++                        (set! defs (cons [name heading (kind name (string-append before name) group) before after]
++                                         defs))))
++                    (cond ((assoc code blocks) => cdr) (else [])))))
++       ((markup-textual? node) (set! text (cons (markup-textual-text node) text)))
++       ((markup-container? node) (for-each visit (markup-container-children node)))))
++    (flush!)
++    (let (module (string-append (substring source 0 (- (string-length source) 3)) ".ss"))
++      [(reverse sections) (reverse defs)
++       (and (string-prefix? "src/" source) (file-exists? module)
++            (string-append ":" (substring source 4 (- (string-length source) 3))))])))
++
++;; The words of text in lower case, of 2 characters or more: letters and digits.
++(def (words text)
++  (let ((n (string-length text)) (out []))
++    (let loop ((i 0) (start #f))
++      (let (word? (and (fx< i n) (let (c (string-ref text i)) (or (char-alphabetic? c) (char-numeric? c)))))
++        (cond
++         ((and word? (not start)) (loop (fx+ i 1) i))
++         (word? (loop (fx+ i 1) start))
++         (else
++          (when (and start (fx>= (fx- i start) 2))
++            (set! out (cons (string-downcase (substring text start i)) out)))
++          (when (fx< i n) (loop (fx+ i 1) #f))))))
++    out))
++
++;; Writes the index of the pages of index.json, given by search, the page-search of each
++;; (#f for a section without a page), and headings, the number of their headings there.
++(def (write-search! output searches headings (chunk-size 24000))
++  (let ((postings (make-hash-table)) (defs []) (modules []))
++    (let loop ((searches searches) (headings headings) (page 0) (section 0))
++      (when (pair? searches)
++        (let ((search (car searches)) (n (+ 1 (car headings))))
++          (when search
++            (with ([texts page-defs module] search)
++              (unless (= (length texts) n)
++                (printf "search: page %a has %a sections, index.json %a\n" page (length texts) n))
++              (for-each (lambda (text i)
++                          (for-each (lambda (word)
++                                      (let (l (hash-ref postings word []))
++                                        (unless (and (pair? l) (= (car l) (+ section i)))
++                                          (hash-put! postings word (cons (+ section i) l)))))
++                                    (words text)))
++                        texts (iota (length texts)))
++              (for-each (lambda (d) (set! defs (cons (cons* (car d) page (cdr d)) defs))) page-defs)
++              (when module (set! modules (cons [page module] modules)))))
++          (loop (cdr searches) (cdr headings) (+ page 1) (+ section n)))))
++    ;; the words in files of about chunk-size characters: (first-word . text) each
++    (let loop ((words (list-sort string<? (hash-keys postings))) (out #f) (size 0) (chunks []))
++      (cond
++       ((null? words)
++        (let* ((chunks (reverse (map (lambda (c) (cons (car c) (get-output-string (cdr c)))) chunks)))
++               (dir (string-append "app/words-"
++                                   (number->string (##string=?-hash (apply string-append (map cdr chunks))) 16)
++                                   "/")))
++          (for-each (lambda (chunk i)
++                      (let (path (string-append output "/" dir (number->string i) ".json"))
++                        (create-directory* (path-directory path))
++                        (write-file-string path (string-append (cdr chunk) "}"))))
++                    chunks (iota (length chunks)))
++          (write-file-string (string-append output "/search.json")
++            (json->string (hash ("words" dir) ("chunks" (map car chunks))
++                                ("modules" (reverse modules)) ("defs" (reverse defs)))))))
++       (else
++        (let* ((word (car words))
++               (sections (reverse (hash-ref postings word)))
++               (gaps (cons (car sections) (map - (cdr sections) sections)))
++               (entry (string-append (json->string word) ":" (json->string gaps)))
++               (new? (or (not out) (> size chunk-size)))
++               (out (if new? (open-output-string) out)))
++          (write-string (if new? "{" ",") out)
++          (write-string entry out)
++          (loop (cdr words) out (if new? (string-length entry) (+ size (string-length entry)))
++                (if new? (cons (cons word out) chunks) chunks))))))))
+-- 
+2.56.1
+

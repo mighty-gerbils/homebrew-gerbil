@@ -1,18 +1,18 @@
-# The doc app made lighter (branch doc-app-lighter of a Gerbil checkout, as patches/), on
-# v0.19.1-staging, which has gerbil({ trim: true }) since #1660. The full build with
-# the JavaScript target, the packages' tests, make doc; then the app again without the
-# patches, so that both sites are artifacts from the same build: doc-site-after, doc-site-before.
-name: check doc-app-lighter
+# The search of the doc app (branch doc-search of a Gerbil checkout, as patches/: the 3 of
+# doc-app-lighter, #1849, then 2 of the search), on v0.19.1-staging. The full build with the
+# JavaScript target, the packages' tests, make doc; then make doc again at the commit of
+# #1849, so that both sites are artifacts from the same build: doc-site-after, doc-site-before.
+name: check doc-search
 on:
   push:
-    branches: ["check/doc-app-lighter"]
+    branches: ["check/doc-search"]
 permissions:
   contents: read
 defaults:
   run:
     shell: bash -euo pipefail {0}
 env:
-  STAGING: 7c097183055c54a8f7f5f091ece4cc871c8115f8
+  STAGING: e1582ae144d0d447c6b174d62adf1875b44670f2
   SRC: ${{ github.workspace }}/gerbil
 jobs:
   build:
@@ -35,8 +35,9 @@ jobs:
           git clone https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
           cd "$SRC"
           git -c advice.detachedHead=false checkout -q "$STAGING"
+          git -c user.name=ci -c user.email=ci@localhost am "$GITHUB_WORKSPACE"/hb/patches/000[123]-*.patch
           git tag base
-          git -c user.name=ci -c user.email=ci@localhost am "$GITHUB_WORKSPACE"/hb/patches/*.patch
+          git -c user.name=ci -c user.email=ci@localhost am "$GITHUB_WORKSPACE"/hb/patches/000[45]-*.patch
           git log -6 --format='%H %s'
       - name: Build (configure --enable-targets=js, make)
         working-directory: gerbil
@@ -62,15 +63,17 @@ jobs:
           printf 'commit %s (staging %s + patches)\nrun %s/%s/actions/runs/%s\n' "$(git rev-parse HEAD)" "$STAGING" \
             "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build/doc/BUILD-INFO.txt
           cp -R build/doc "$RUNNER_TEMP/doc-after"
-          ls -l build/doc/app
-      - name: The app without the patches, before
+          ls -l build/doc/app build/doc/search.json
+      - name: The site at doc-app-lighter (#1849), before
         working-directory: gerbil
         run: |
-          git checkout base -- doc/app
+          git checkout base -- doc
+          git rm -q --cached doc/search-index.ss && rm doc/search-index.ss
           git diff --stat HEAD
-          rm -rf build/doc/app
+          rm -rf build/doc/app build/doc/search.json
           (cd doc/app && pnpm build)
-          sed -i 's/ + patches)/, without the patches)/' build/doc/BUILD-INFO.txt
+          make doc-pages
+          sed -i 's/ + patches)/ + the patches of #1849 only)/' build/doc/BUILD-INFO.txt
           cp -R build/doc "$RUNNER_TEMP/doc-before"
           ls -l build/doc/app
       - uses: actions/upload-artifact@v4

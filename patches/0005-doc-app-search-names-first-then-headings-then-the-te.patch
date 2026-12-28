@@ -1,0 +1,643 @@
+From 73c347bab93ab6208deb8bf81765ac74979777dd Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sun, 27 Dec 2026 19:06:26 -0700
+Subject: [PATCH 5/5] doc app: search names first, then headings, then the text
+
+A definition or a module whose name is the query comes first, then those
+whose name starts with it or has a word that does, then page titles and
+headings, then sections of the text. :std/text/rx, std/text/rx and text/rx
+are the same; case doesn't matter. A result says what it is (module,
+procedure, macro, type, page, section, text), shows the module and the
+signature line of a definition, highlights the match, and links to its
+anchor. Up and Down choose, Enter opens, Escape clears; 20 show, then
+"N more". The files of words load only when the names find little, or
+on "Search the text". Each render is for the current query.
+
+The search is an element of its own, <gerbil-search>, so a key renders only
+it, and the names are found through the items that have a word starting
+with the first two characters of the query: a key takes a few ms.
+---
+ doc/app/src/app.ss  | 180 +++++++++++++++++++-----
+ doc/app/src/site.ss | 336 ++++++++++++++++++++++++++++++++++----------
+ 2 files changed, 410 insertions(+), 106 deletions(-)
+
+diff --git a/doc/app/src/app.ss b/doc/app/src/app.ss
+index d664fdad0..f060c159e 100644
+--- a/doc/app/src/app.ss
++++ b/doc/app/src/app.ss
+@@ -12,8 +12,14 @@
+ (def pages (make-hash-table))     ; id -> the object of index.json: id title source headings start
+ (def tree [])                     ; [id label children path] ...
+ (def page #f)                     ; the page shown: a hash table, see show-page!
++(def index-entries (vector))      ; the entries of index.json, in order
+ (def query "")
+-(def results [])                  ; [id title snippet] ...
++(def results [])                  ; [href kind label detail line start end] ..., see site.ss
++(def total 0)                     ; how many there are
++(def limit 20)                    ; how many show
++(def selected 0)                  ; the one that Enter opens
++(def text? #f)                    ; search the text too, as asked
++(def text-button? #f)             ; offer to search the text
+ (def repl? #f)                    ; the REPL is open
+ (def repl-src #f)                 ; it loads the first time it opens
+ (def repl-ready? #f)              ; it has a prompt
+@@ -22,6 +28,11 @@
+ 
+ (def (update!) (when self (element-update! self)))
+ 
++;; The search is an element of its own, <gerbil-search>, so a key renders only it.
++(def search-self #f)
++(def (update-search!) (when search-self (element-update! search-self)))
++(def (search-element-query selector) \((\search-self).shadowRoot.querySelector(\selector)))
++
+ (def (page-table . keys-and-values)
+   (let (table (make-hash-table))
+     (let loop ((rest keys-and-values))
+@@ -148,7 +159,8 @@
+ ;; / goes to the search, Escape out of it
+ (def keys-filter
+   "(event) => {
+-     const search = document.querySelector('gerbil-doc')?.shadowRoot?.querySelector('input[type=search]');
++     const search = document.querySelector('gerbil-doc')?.shadowRoot?.querySelector('gerbil-search')
++       ?.shadowRoot?.querySelector('input[type=search]');
+      if (event.key === '/' && event.composedPath()[0] !== search) { event.preventDefault(); search?.focus(); return; }
+      if (event.key === 'Escape') { search?.blur(); return 'escape'; }
+    }")
+@@ -157,34 +169,99 @@
+   (unless (equal? query "")
+     (set! query "")
+     (set! results [])
+-    (js-put! (shadow-query "input[type=search]") 'value "")
+-    (update!)))
++    (set! text? #f)
++    (js-put! (search-element-query "input[type=search]") 'value "")
++    (update-search!)))
+ 
+ ;;; Search
+ 
+-;; search.json is the largest file of the site: it loads when the search is first used.
+-(def search-loaded? #f)
++;; search.json loads when the search is first used, and the files of words that a query
++;; needs when the names and headings find little, or when asked (site.ss).
++(def search-asked? #f)
++(def search-ready? #f)
++(def words-directory #f)
+ (def (load-search! . args)
+-  (unless search-loaded?
+-    (set! search-loaded? #t)
+-    (let (texts (fetch-json "search.json"))
+-      (load-index! (vector-map (lambda (p) (js-get p 'id)) texts)
+-                   (vector-map (lambda (p) (js-get p 'title)) texts)
+-                   (vector-map (lambda (p) (js-get p 'text)) texts))
+-      (unless (equal? query "")
+-        (set! results (search query))
+-        (update!)))))
++  (unless search-asked?
++    (set! search-asked? #t)
++    (let* ((names (fetch-json "search.json"))
++           (headings (vector-map (lambda (entry)
++                                   (let (hs (js-get entry 'headings))
++                                     (if (vector? hs)
++                                       (vector-map (lambda (h) (vector (js-get h 'text) (js-get h 'id))) hs)
++                                       (vector))))
++                                 index-entries)))
++      (set! words-directory (js-get names 'words))
++      (load-index! (vector-map (lambda (entry) (js-get entry 'id)) index-entries)
++                   (vector-map (lambda (entry) (js-get entry 'title)) index-entries)
++                   headings (js-get names 'defs) (js-get names 'modules) (js-get names 'chunks))
++      (set! search-ready? #t)
++      (show-results! query))))
++
++(def (load-words! chunks)
++  (let* ((urls (string-join (map (lambda (i) (site-url (string-append words-directory (number->string i) ".json")))
++                                 chunks)
++                            " "))
++         (files \(Promise.all((\urls).split(" ").map(u => fetch(u).then(r => r.json()))))))
++    (for-each (lambda (i file) (chunk-loaded! i \Object.keys(\file) \Object.values(\file)))
++              chunks (vector->list files))))
++
++(def (scroll-to-selected!)
++  \((\(search-element-query "[data-selected]"))?.scrollIntoView({block: "nearest"})))
++
++;; The results of text, if it is still the query; then those of the text when the files of
++;; its words have loaded.
++(def (show-results! text)
++  (when (and search-ready? (equal? text query) (not (equal? text "")))
++    (let* ((names (search-names text limit))
++           (found (search-text text limit))
++           ;; few names, and none that is or starts with the query
++           (want? (or text? (and (< (car names) 5) (not (memv (cadr names) '(0 1 2 3))))))
++           (missing (if want? (missing-chunks! text) []))
++           (hrefs (map car (cddr names)))
++           (texts (if found (filter (lambda (r) (not (member (car r) hrefs))) (cdr found)) [])))
++      (set! results (append (cddr names) (take texts (min (length texts) (max 0 (- limit (length (cddr names))))))))
++      (set! total (+ (car names) (if found (- (car found) (- (length (cdr found)) (length texts))) 0)))
++      (set! text-button? (and (not found) (not want?) (>= (string-length text) 2)))
++      (update-search!)
++      (when (pair? missing)
++        (load-words! missing)
++        (show-results! query)))))
+ 
+ ;; What was typed: find! runs after the event, when its target is the <gerbil-doc>.
+ (def input-filter "(event) => event.target.value")
+ 
+ (def (find! text)
+   (set! query text)
++  (set! selected 0)
++  (set! limit 20)
++  (when (equal? text "") (set! text? #f) (set! results []) (update-search!))
++  (unless search-ready? (update-search!))
+   (load-search!)
+-  (let (found (search text))
+-    (when (equal? text query)
+-      (set! results found)
+-      (update!))))
++  (show-results! text))
++
++(def (more! . args)
++  (set! limit (+ limit 50))
++  (show-results! query))
++
++(def (search-the-text! . args)
++  (set! text? #t)
++  (show-results! query))
++
++;; ↑ and ↓ choose a result, Enter opens it
++(def key-filter
++  "(event) => ['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key) ? (event.preventDefault(), event.key) : undefined")
++
++(def (search-key! key)
++  (cond
++   ((not (pair? results)))
++   ((equal? key "Enter")
++    (go! (car (list-ref results (min selected (- (length results) 1)))))
++    \((\(search-element-query "input[type=search]")).blur())
++    (clear-search!))
++   (else
++    (set! selected (max 0 (min (- (length results) 1) (+ selected (if (equal? key "ArrowDown") 1 -1)))))
++    (update-search!)
++    (scroll-to-selected!))))
+ 
+ ;;; The REPL
+ 
+@@ -310,18 +387,45 @@
+                               ,(render-tree children (+ depth 1)))))))
+           nodes)))
+ 
++(def (highlighted label start end)
++  (if start
++    [(substring label 0 start)
++     `(mark class: "rounded-sm bg-amber-200 text-inherit dark:bg-amber-700/60" ,(substring label start end))
++     (substring label end (string-length label))]
++    label))
++
++(def (render-result r i)
++  (with ([href kind label detail line start end] r)
++    (let (code? (not (member kind '("page" "section" "text"))))
++      `(a href: ,href on-click: ,clear-search! data-selected: ,(= i selected)
++          class: ,(classes "block border-b border-slate-100 px-3 py-1.5 hover:bg-amber-50 dark:border-slate-800 dark:hover:bg-slate-800"
++                           (and (= i selected) "bg-amber-50 dark:bg-slate-800"))
++          (div class: "flex items-baseline gap-2"
++               (span class: ,(classes "truncate font-medium text-slate-900 dark:text-slate-100" (and code? "font-mono text-sm"))
++                     ,(highlighted label start end))
++               (span class: "shrink-0 rounded bg-slate-100 px-1 text-[10px] uppercase tracking-wide text-slate-500 dark:bg-slate-800" ,kind)
++               (span class: ,(classes "ml-auto truncate text-xs text-slate-500" (and (string-prefix? ":" detail) "font-mono"))
++                     ,detail))
++          ,(and (not (equal? line ""))
++                `(div class: "truncate font-mono text-xs text-slate-600 dark:text-slate-400" ,line))))))
++
++(def search-button-class
++  "block w-full px-3 py-1.5 text-left text-xs text-amber-800 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-slate-800")
++
+ (def (render-results)
+   (and (not (equal? query ""))
+        `(div class: "absolute left-0 right-0 top-full z-20 mt-1 max-h-[70vh] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900"
+-         ,(if (null? results)
+-            '(div class: "px-3 py-2 text-sm text-slate-500" "Nothing found.")
+-            (map (lambda (result)
+-                   `(a href: ,(string-append "#/" (car result)) on-click: ,clear-search!
+-                       class: "block border-b border-slate-100 px-3 py-2 hover:bg-amber-50 dark:border-slate-800 dark:hover:bg-slate-800"
+-                       (div class: "font-medium text-slate-900 dark:text-slate-100" ,(cadr result)
+-                            (span class: "ml-1 text-xs text-slate-500" ,(car result)))
+-                       (div class: "truncate text-xs text-slate-600 dark:text-slate-400" ,(caddr result))))
+-                 results)))))
++         ,(cond
++           ((not search-ready?) '(div class: "px-3 py-2 text-sm text-slate-500" "Loading…"))
++           ((and (null? results) (not text-button?)) '(div class: "px-3 py-2 text-sm text-slate-500" "Nothing found."))
++           (else (let loop ((rs results) (i 0) (out []))
++                   (if (null? rs) (reverse out) (loop (cdr rs) (+ i 1) (cons (render-result (car rs) i) out))))))
++         ,(and (> total (length results))
++               `(button on-click: ,more! class: ,search-button-class
++                        ,(string-append (number->string (- total (length results))) " more")))
++         ,(and text-button?
++               `(button on-click: ,search-the-text! class: ,search-button-class
++                        ,(string-append "Search the text for “" query "”"))))))
+ 
+ (def (render-toc)
+   (let (headings (filter (lambda (h) (memv (js-get h 'level) '(2 3)))
+@@ -404,11 +508,7 @@
+         (span class: "sr-only sm:not-sr-only" "Gerbil Scheme"))
+      (nav class: "ml-4 hidden gap-4 text-sm md:flex"
+       ,(render-header-links))
+-     (div class: "relative ml-auto w-full max-w-md"
+-      (input type: "search" placeholder: "Search  /"
+-             on-input: ,(on find! input-filter) on-focus: ,load-search!
+-             class: "w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-1 text-sm dark:border-slate-700 dark:bg-slate-900")
+-      ,(render-results))
++     (gerbil-search class: "relative ml-auto block w-full max-w-md")
+      ,(theme-button)
+      (button on-click: ,toggle-repl!
+              class: ,(classes "rounded-md border px-3 py-1 text-sm"
+@@ -449,6 +549,7 @@
+     (element-listen! element window "gerbil-doc-theme" on-theme!)
+     (element-listen! element element "gerbil-doc-repl" open-repl!))
+   (let (index (fetch-json "index.json"))
++    (set! index-entries index)
+     (vector-for-each (lambda (entry) (hash-put! pages (js-get entry 'id) entry)) index)
+     (set! tree (nav-tree (vector-map (lambda (entry) (js-get entry 'id)) index)
+                          (vector-map (lambda (entry) (js-get entry 'title)) index)
+@@ -456,6 +557,19 @@
+                          (vector-map nav-path index))))
+   (navigate))
+ 
++(def (render-search element)
++  `(div class: "relative"
++    (input type: "search" placeholder: "Search  /"
++           on-input: ,(on find! input-filter) on-focus: ,load-search!
++           on-keydown: ,(on search-key! key-filter)
++           class: "w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-1 text-sm dark:border-slate-700 dark:bg-slate-900")
++    ,(render-results)))
++
++(define-element "gerbil-search"
++  render: render-search
++  connected: (lambda (element) (set! search-self element) (watch-theme! element))
++  disconnected: unwatch-theme!)
++
+ (define-element "gerbil-doc"
+   render: render
+   connected: connected
+diff --git a/doc/app/src/site.ss b/doc/app/src/site.ss
+index 621c2274f..26c96210d 100644
+--- a/doc/app/src/site.ss
++++ b/doc/app/src/site.ss
+@@ -4,7 +4,7 @@
+ ;;; search, and the input of an example for the REPL. The components call it through
+ ;;; gerbil-loader, so it uses only the core of Gerbil, and takes and gives strings,
+ ;;; vectors and lists (which become arrays).
+-(export nav-tree load-index! search example-input)
++(export nav-tree load-index! search-names search-text missing-chunks! chunk-loaded! example-input)
+ 
+ ;;; Strings
+ 
+@@ -12,27 +12,6 @@
+   (let ((n (string-length string)) (k (string-length prefix)))
+     (and (>= n k) (string=? (substring string 0 k) prefix))))
+ 
+-;; The index of pattern in string from start, or #f.
+-(def (string-find pattern string (start 0))
+-  (let ((n (string-length string)) (k (string-length pattern)))
+-    (let loop ((i start))
+-      (cond
+-       ((> (+ i k) n) #f)
+-       ((let match ((j 0))
+-          (or (= j k)
+-              (and (char=? (string-ref string (+ i j)) (string-ref pattern j))
+-                   (match (+ j 1)))))
+-        i)
+-       (else (loop (+ i 1)))))))
+-
+-(def (words string)
+-  (let loop ((chars (string->list string)) (word []) (words []))
+-    (define (flush) (if (null? word) words (cons (list->string (reverse word)) words)))
+-    (cond
+-     ((null? chars) (reverse (flush)))
+-     ((char-whitespace? (car chars)) (loop (cdr chars) [] (flush)))
+-     (else (loop (cdr chars) (cons (car chars) word) words)))))
+-
+ (def (lines string)
+   (let loop ((chars (string->list string)) (line []) (lines []))
+     (cond
+@@ -81,58 +60,269 @@
+              (if library? (list-sort string<? paths) (reverse paths)))))))
+ 
+ ;;; Search
++;; search.json has the names and the files of words (doc/search-index.ss); index.json the
++;; pages and their headings. A result is [href kind label detail line start end]: label
++;; is what was found, with the match from start to end (or #f), and line the signature.
++
++;; What the search of names and headings finds. kind: 0 a module, 1 a definition, 2 a
++;; page, 3 a heading. key is the label from offset, in lower case. A definition shows the
++;; line of its signature, before, label, after.
++(defstruct item (kind key offset label tag detail page heading before after))
++
++(def items (vector))
++(def starts (make-vector 1406 [])) ; the items with a word that starts so, by start-code
++(def page-ids (vector))
++(def page-titles (vector))
++(def page-headings (vector))   ; of each page, the [text anchor] of its headings
++(def section-starts (vector))  ; the section of each page before its first heading
++(def chunk-words (vector))     ; the first word of each file of words
++(def chunks (vector))          ; each file of words: (words . postings), 'loading or #f
++
++;; string in lower case, itself when it is
++(def (lower string)
++  (let loop ((i 0))
++    (cond ((fx= i (string-length string)) string)
++          ((char-upper-case? (string-ref string i)) (string-downcase string))
++          (else (loop (fx+ i 1))))))
++
++;; A number for the 1 or 2 characters of key at i, below 1406: a to z, 0 to 9, or another.
++(def (char-code c)
++  (cond ((and (char>=? c #\a) (char<=? c #\z)) (fx- (char->integer c) 97))
++        ((and (char>=? c #\0) (char<=? c #\9)) (fx- (char->integer c) 22))
++        (else 36)))
++(def (start-code key i k)
++  (if (fx< (fx+ i 1) k)
++    (fx+ 37 (fx* 37 (char-code (string-ref key i))) (char-code (string-ref key (fx+ i 1))))
++    (char-code (string-ref key i))))
++
++;; From the pages of index.json, as their ids, titles, and the [text anchor] of their
++;; headings, and from search.json.
++(def (load-index! ids titles headings defs modules firsts)
++  (let ((module-of (make-vector (vector-length ids) #f))
++        (defined (make-vector (vector-length ids) [])) ; of each page, (heading . name) ...
++        (all []))
++    (def (add! item) (set! all (cons item all)))
++    (set! page-ids ids)
++    (set! page-titles titles)
++    (set! page-headings headings)
++    (set! section-starts
++      (let loop ((i 0) (start 0) (out []))
++        (if (fx= i (vector-length headings)) (list->vector (reverse out))
++            (loop (fx+ i 1) (fx+ start 1 (vector-length (vector-ref headings i))) (cons start out)))))
++    (set! chunk-words firsts)
++    (set! chunks (make-vector (vector-length firsts) #f))
++    (vector-for-each
++      (lambda (m)
++        (let ((page (vector-ref m 0)) (name (vector-ref m 1)))
++          (vector-set! module-of page name)
++          (add! (make-item 0 (lower (substring name 1 (string-length name))) 1 name "module" (vector-ref titles page) page -1 #f #f))))
++      modules)
++    (vector-for-each
++      (lambda (d)
++        (let ((name (vector-ref d 0)) (page (vector-ref d 1)) (heading (vector-ref d 2)) (kind (vector-ref d 3)))
++          (vector-set! defined page (cons (cons heading name) (vector-ref defined page)))
++          (add! (make-item 1 (lower name) 0 name (if (equal? kind "") "definition" kind)
++                           (or (vector-ref module-of page) (vector-ref titles page)) page heading (vector-ref d 4) (vector-ref d 5)))))
++      defs)
++    (let loop ((page 0))
++      (when (fx< page (vector-length titles))
++        (let ((title (vector-ref titles page)) (hs (vector-ref headings page)))
++          (add! (make-item 2 (lower title) 0 title "page" (vector-ref ids page) page -1 #f #f))
++          (let headings ((heading 0))
++            (when (fx< heading (vector-length hs))
++              (let (text (vector-ref (vector-ref hs heading) 0))
++                ;; not the heading of a definition, which is found as one, or the title
++                (unless (or (equal? text title) (member (cons heading text) (vector-ref defined page)))
++                  (add! (make-item 3 (lower text) 0 text "section" title page heading #f #f))))
++              (headings (fx+ heading 1)))))
++        (loop (fx+ page 1))))
++    (set! items (list->vector (reverse all)))
++    (vector-for-each
++      (lambda (item)
++        (let* ((key (item-key item)) (n (string-length key)))
++          (let loop ((i 0))
++            (when (fx< i n)
++              (when (and (word-char? (string-ref key i))
++                         (or (fx= i 0) (not (word-char? (string-ref key (fx- i 1))))))
++                (for-each (lambda (code)
++                            (let (l (vector-ref starts code))
++                              (unless (and (pair? l) (eq? (car l) item))
++                                (vector-set! starts code (cons item l)))))
++                          [(start-code key i (fx+ i 1)) (start-code key i n)]))
++              (loop (fx+ i 1))))))
++      items)
++    (vector-length items)))
++
++(def (href page heading)
++  (if (fx< heading 0)
++    (string-append "#/" (vector-ref page-ids page))
++    (string-append "#/" (vector-ref page-ids page) "#" (vector-ref (vector-ref (vector-ref page-headings page) heading) 1))))
++
++(def (word-char? c) (or (char-alphabetic? c) (char-numeric? c)))
++
++;; What is searched for: the query in lower case, without spaces at its ends or the : of
++;; a module.
++(def (search-key query)
++  (let* ((n (string-length query))
++         (start (let loop ((i 0)) (if (and (< i n) (memv (string-ref query i) '(#\space #\:))) (loop (+ i 1)) i)))
++         (end (let loop ((i n)) (if (and (> i start) (char=? (string-ref query (- i 1)) #\space)) (loop (- i 1)) i))))
++    (string-downcase (substring query start end))))
++
++;; Where key has query at the start of a word, and how well, as (quality . position):
++;; 0 all of key, or of a module its last components (rx or text/rx of std/text/rx);
++;; 1 the start of either; 2 the start of another word. Else #f.
++(def (match-key key query module?)
++  (let ((n (string-length key)) (k (string-length query)) (c (string-ref query 0)))
++    (let loop ((i 0) (found #f))
++      (if (fx> (fx+ i k) n)
++        found
++        (if (and (char=? (string-ref key i) c)
++                 (or (fx= i 0) (not (word-char? c)) (not (word-char? (string-ref key (fx- i 1)))))
++                 (let same ((j 1))
++                   (or (fx= j k) (and (char=? (string-ref key (fx+ i j)) (string-ref query j)) (same (fx+ j 1))))))
++          (let (quality (cond ((not (or (fx= i 0) (and module? (char=? (string-ref key (fx- i 1)) #\/)))) 2)
++                              ((fx= (fx+ i k) n) 0)
++                              (else 1)))
++            (if (or (fx= quality 0) (not module?))
++              (or found (cons quality i))
++              (loop (fx+ i 1) (or found (cons quality i)))))
++          (loop (fx+ i 1) found))))))
++
++;; The rank of a match: exact names, names that start so, other names, then pages and headings.
++(def (rank item quality)
++  (if (< (item-kind item) 2)
++    (+ (* quality 2) (item-kind item))
++    (+ 6 (* quality 2) (- (item-kind item) 2))))
++
++(def (result item start end)
++  [(href (item-page item) (item-heading item)) (item-tag item) (item-label item) (item-detail item)
++   (if (and (item-before item) (not (equal? (item-before item) "")))
++     (string-append (item-before item) (item-label item) (item-after item))
++     "")
++   start end])
++
++;; The names and headings for query, best first, as (count best . the first limit results):
++;; best is the rank of the first.
++(def (search-names query limit)
++  (let (key (search-key query))
++    (if (equal? key "") [0 #f]
++        (let (found [])
++          (for-each
++            (lambda (item)
++              (let (m (match-key (item-key item) key (fx= (item-kind item) 0)))
++                (when m (set! found (cons (vector (rank item (car m)) (string-length (item-key item)) item (cdr m)) found)))))
++            ;; those with a word that starts as key does
++            (if (word-char? (string-ref key 0))
++              (reverse (vector-ref starts (start-code key 0 (fxmin 2 (string-length key)))))
++              (vector->list items)))
++          (let* ((sorted (list-sort (lambda (a b)
++                                      (or (fx< (vector-ref a 0) (vector-ref b 0))
++                                          (and (fx= (vector-ref a 0) (vector-ref b 0))
++                                               (fx< (vector-ref a 1) (vector-ref b 1)))))
++                                    (reverse found)))
++                 (best (and (pair? sorted) (vector-ref (car sorted) 0))))
++            (let loop ((sorted sorted) (n 0) (out []))
++              (if (or (null? sorted) (fx= n limit))
++                (cons* (length found) best (reverse out))
++                (let* ((item (vector-ref (car sorted) 2)) (start (fx+ (item-offset item) (vector-ref (car sorted) 3))))
++                  (loop (cdr sorted) (fx+ n 1)
++                        (cons (if (fx= (string-length (item-label item)) (fx+ (item-offset item) (string-length (item-key item))))
++                                (result item start (fx+ start (string-length key)))
++                                (result item #f #f))
++                              out))))))))))
++
++;; The words of a query for the text, as the index has them: letters and digits, 2 or more.
++(def (query-words query)
++  (let ((n (string-length query)) (key (string-downcase query)))
++    (let loop ((i 0) (start #f) (out []))
++      (if (and (< i n) (word-char? (string-ref key i)))
++        (loop (+ i 1) (or start i) out)
++        (let (out (if (and start (>= (- i start) 2)) (cons (substring key start i) out) out))
++          (if (< i n) (loop (+ i 1) #f out) (reverse out)))))))
++
++;; The files of words that have the words that start with word: from the last whose
++;; first word is not after it, to the last whose first word starts with it.
++(def (chunk-range word)
++  (let* ((n (vector-length chunk-words))
++         (first (let loop ((i (- n 1))) (if (or (<= i 0) (string<=? (vector-ref chunk-words i) word)) (max i 0) (loop (- i 1)))))
++         (last (let loop ((i first))
++                 (if (and (< (+ i 1) n) (string-starts? word (vector-ref chunk-words (+ i 1)))) (loop (+ i 1)) i))))
++    (iota (+ 1 (- last first)) first)))
++
++(def (query-chunks query)
++  (let loop ((words (query-words query)) (out []))
++    (if (null? words) out
++        (loop (cdr words) (append out (filter (lambda (i) (not (memv i out))) (chunk-range (car words))))))))
++
++;; The files of words that query needs and nobody loads: they are loading from now on.
++(def (missing-chunks! query)
++  (let (missing (filter (lambda (i) (not (vector-ref chunks i))) (query-chunks query)))
++    (for-each (lambda (i) (vector-set! chunks i 'loading)) missing)
++    missing))
++
++(def (chunk-loaded! i words postings)
++  (vector-set! chunks i (cons words postings)))
++
++;; The sections that have a word that starts with each word of query, best first: the most
++;; whole words. #f until the files of words are there.
++(def (search-text query limit)
++  (let ((words (query-words query)) (scores #f) (n (section-count)))
++    (and (pair? words)
++         (andmap (lambda (i) (pair? (vector-ref chunks i))) (query-chunks query))
++         (begin
++           ;; the score of each section: of each word, 2 when it has the word, 1 a longer one
++           (for-each
++             (lambda (word)
++               (let (found (make-vector n 0))
++                 (for-each
++                   (lambda (i)
++                     (let (chunk (vector-ref chunks i))
++                       (vector-for-each
++                         (lambda (w gaps)
++                           (when (string-starts? word w)
++                             (let ((quality (if (fx= (string-length w) (string-length word)) 2 1)))
++                               (vector-for-each*
++                                 (lambda (s) (when (fx< (vector-ref found s) quality) (vector-set! found s quality)))
++                                 gaps))))
++                         (car chunk) (cdr chunk))))
++                   (chunk-range word))
++                 (if scores
++                   (let loop ((s 0))
++                     (when (fx< s n)
++                       (vector-set! scores s (if (fx= 0 (vector-ref found s)) 0 (fx+ (vector-ref scores s) (vector-ref found s))))
++                       (loop (fx+ s 1))))
++                   (set! scores found))))
++             words)
++           (let* ((hits (let loop ((s (fx- n 1)) (out []))
++                          (cond ((fx< s 0) out)
++                                ((fx> (vector-ref scores s) 0) (loop (fx- s 1) (cons s out)))
++                                (else (loop (fx- s 1) out)))))
++                  (sorted (list-sort (lambda (a b) (fx> (vector-ref scores a) (vector-ref scores b))) hits)))
++             (let loop ((sorted sorted) (k 0) (out []))
++               (if (or (null? sorted) (fx= k limit))
++                 (cons (length hits) (reverse out))
++                 (loop (cdr sorted) (fx+ k 1) (cons (section-result (car sorted)) out)))))))))
++
++(def (section-count)
++  (let (last (fx- (vector-length section-starts) 1))
++    (fx+ (vector-ref section-starts last) 1 (vector-length (vector-ref page-headings last)))))
++
++;; each section of the differences between them
++(def (vector-for-each* proc gaps)
++  (let loop ((i 0) (section 0))
++    (when (< i (vector-length gaps))
++      (let (s (+ section (vector-ref gaps i)))
++        (proc s)
++        (loop (+ i 1) s)))))
+ 
+-(defstruct entry (id title text title-key text-key))
+-
+-(def entries [])
+-
+-;; Keeps the pages to search, from the vectors of their ids, titles and texts.
+-(def (load-index! ids titles texts)
+-  (set! entries
+-    (vector->list
+-     (vector-map (lambda (id title text)
+-                   (make-entry id title text (string-downcase title) (string-downcase text)))
+-                 ids titles texts)))
+-  (length entries))
+-
+-;; The text around position in text, on one line.
+-(def (snippet text position width)
+-  (let* ((start (max 0 (- position (quotient width 3))))
+-         (end (min (string-length text) (+ start width)))
+-         (piece (list->string
+-                 (map (lambda (c) (if (char-whitespace? c) #\space c))
+-                      (string->list (substring text start end))))))
+-    (string-append (if (> start 0) "…" "") piece (if (< end (string-length text)) "…" ""))))
+-
+-;; The pages that have all the words of query, best first, at most limit of them, as
+-;; [id title snippet]. A word in the title or the id counts most.
+-(def (search query (limit 30))
+-  (let (terms (words (string-downcase query)))
+-    (if (null? terms) []
+-        (let* ((scored
+-                (filter-map
+-                 (lambda (entry)
+-                   (let loop ((terms terms) (score 0) (first #f))
+-                     (if (null? terms)
+-                       (cons score [(entry-id entry) (entry-title entry)
+-                                    (if first (snippet (entry-text entry) first 140) "")])
+-                       (let* ((term (car terms))
+-                              (in-title (string-find term (entry-title-key entry)))
+-                              (in-id (string-find term (entry-id entry)))
+-                              (in-text (string-find term (entry-text-key entry))))
+-                         (and (or in-title in-id in-text)
+-                              (loop (cdr terms)
+-                                    (+ score
+-                                       (if in-title 10 0)
+-                                       (if (and in-title (= in-title 0)) 5 0)
+-                                       (if in-id 6 0)
+-                                       (if in-text 1 0))
+-                                    (or first in-text)))))))
+-                 entries))
+-               (sorted (list-sort (lambda (a b) (> (car a) (car b))) scored)))
+-          (let take ((results sorted) (n 0))
+-            (if (or (null? results) (= n limit)) []
+-                (cons (cdar results) (take (cdr results) (+ n 1)))))))))
++(def (section-result section)
++  (let* ((page (let search ((lo 0) (hi (- (vector-length section-starts) 1)))
++                 (if (>= lo hi) lo
++                     (let (mid (quotient (+ lo hi 1) 2))
++                       (if (<= (vector-ref section-starts mid) section) (search mid hi) (search lo (- mid 1)))))))
++         (heading (- section (vector-ref section-starts page) 1)))
++    [(href page heading) "text" (vector-ref page-titles page)
++     (if (< heading 0) "" (vector-ref (vector-ref (vector-ref page-headings page) heading) 0)) "" #f #f]))
+ 
+ ;;; Examples
+ 
+-- 
+2.56.1
+

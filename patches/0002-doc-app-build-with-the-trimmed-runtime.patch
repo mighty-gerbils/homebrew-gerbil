@@ -1,7 +1,7 @@
-From f07b73d91dd1c92721b3e3c93c79ed5c266aefb7 Mon Sep 17 00:00:00 2001
+From d117b7ccf38386841a939a26679b84d31601fd41 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sat, 26 Dec 2026 18:03:32 -0700
-Subject: [PATCH 2/3] doc app: build with the trimmed runtime
+Subject: [PATCH 2/5] doc app: build with the trimmed runtime
 
 gerbil({ trim: true }) keeps in the bundle the part of the runtime that
 the app's code uses and moves the rest to gerbil-rest.js, which loads
