@@ -41,6 +41,16 @@ jobs:
           mkdir -p /d/home
           gxi.exe -e '(import "probe.ss")' -e "(main \"$GERBIL_BUILD_PREFIX/bin/gxi.exe\")" < /dev/null || true
           gxi.exe -e '(import "smoke.ss")' -e "(main \"$GERBIL_BUILD_PREFIX/bin/gxensemble.exe\" \"D:/home\")" < /dev/null
+      - name: The tests of gxensemble
+        if: always()
+        run: |
+          set -ux
+          export HERE=$(cygpath -m "$PWD") OUT=$PWD/logs/tests; mkdir -p "$OUT"
+          export SRC=$HERE/gerbil/src GERBIL_BUILD_PREFIX=$HERE/gerbil/build
+          export PATH=$PWD/gerbil/build/bin:$PATH
+          for t in tools/gxensemble-test.ss tools/gxensemble-deploy-test.ss; do ./test1.sh $t; done | tee logs/tests.txt
+          for t in $(grep -v '^ok' logs/tests.txt | cut -d' ' -f2); do echo "=== $t"; tail -60 "$OUT/${t//\//_}.log"; done
+          ! grep -v '^ok' logs/tests.txt
       - if: always()
         run: |
           find /d/home -type f | head -60
