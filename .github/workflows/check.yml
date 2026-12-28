@@ -1,0 +1,120 @@
+# The reuse test of the raw descriptor release (#1908, mighty-gerbils/gambit#38),
+# with the other pipe made before the first one is closed, and the follow-up that
+# closes the raw port, not the fd, when a device wrapper fails. patches/ are
+# device-release (0001, 0002) and device-wrapper-close (0003) on v0.19.1-staging;
+# they pin Gambit 25d8b564 on device-release-fd.
+#   after           all patches: Gambit's test, std/os/pipe-test, make check
+#   release         0001-0002: Gambit's test, std/os/pipe-test; Gambit's test without
+#                   the release must fail its reuse check
+#   release-before  0001-0002 with std/os/device.ss of staging: the cases of #1908 must fail
+#   wrapper-before  all patches with the old cleanup in __close-device/fd: the new case must fail
+name: check
+on:
+  push:
+    branches: ["check/device-wrapper-close"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  STAGING: c2071326a5c6299490ff82068777db840fcdc8a0
+  GAMBIT: 25d8b56423aa4b76f645417e7221614bbaad79bd
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [after, release, release-before, wrapper-before]
+    name: ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v4
+      - name: Prepare
+        run: |
+          git clone https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git config --global user.name check
+          git config --global user.email check@localhost
+          git -c advice.detachedHead=false checkout -q "$STAGING"
+          git submodule update --init
+          case "${{ matrix.version }}" in
+            release*) patches="0001 0002" ;;
+            *) patches="0001 0002 0003" ;;
+          esac
+          for p in $patches; do git am "$GITHUB_WORKSPACE"/patches/$p-*.patch; done
+          git -C src/gambit fetch -q origin device-release-fd
+          git -C src/gambit -c advice.detachedHead=false checkout -q "$GAMBIT"
+          git -C src/gambit log --oneline -2
+          git log --oneline -4
+          test "$(git rev-parse HEAD:src/gambit)" = "$GAMBIT"
+          grep -F "default_gambit_tag=$GAMBIT" configure
+      - name: std/os/device.ss of staging
+        if: matrix.version == 'release-before'
+        working-directory: /var/tmp/gerbil
+        run: |
+          git checkout "$STAGING" -- src/std/os/device.ss
+          git diff --stat HEAD
+      - name: the old cleanup in __close-device/fd
+        if: matrix.version == 'wrapper-before'
+        working-directory: /var/tmp/gerbil
+        run: |
+          perl -0pi -e 's/\(cond\n   \(\(OSDevice\? dev\) \(device-close dev\)\)\n   \(dev \(close-port dev\)\)\n   \(else \(__close-fd fd\)\)\)\)/(if (OSDevice? dev) (device-close dev) (__close-fd fd)))/' src/std/os/device.ss
+          git diff HEAD
+          test -n "$(git diff HEAD)"
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --with-gambit="$GAMBIT"
+          make -j4
+      - name: Gambit's test of ##os-device-release-fd!
+        if: matrix.version == 'after' || matrix.version == 'release'
+        working-directory: /var/tmp/gerbil/src/gambit
+        run: GAMBOPT="~~=$PWD" ./gambit-patches/test-raw-release.sh
+      - name: Gambit's test fails its reuse check without the release
+        if: ${{ !cancelled() && matrix.version == 'release' }}
+        working-directory: /var/tmp/gerbil/src/gambit
+        run: |
+          # the release does nothing, and a failed check goes on
+          sed -e 's/(##os-device-release-fd! dev)))/0))/' \
+              -e 's/(if release? (##os-device-release-fd! dev))/(if release? #f)/' \
+              -e 's/(exit 1))))/#f)))/' \
+            gambit-patches/test-raw-release.sh > /tmp/test-no-release.sh
+          diff gambit-patches/test-raw-release.sh /tmp/test-no-release.sh || true
+          code=0
+          GAMBOPT="~~=$PWD" sh /tmp/test-no-release.sh > /tmp/no-release.log 2>&1 || code=$?
+          cat /tmp/no-release.log
+          echo "exit: $code"
+          for d in 1 2 3; do grep -F "FAIL: (reused fd stays open $d)" /tmp/no-release.log; done
+      - name: std/os/pipe-test.ss
+        if: ${{ !cancelled() && (matrix.version == 'after' || matrix.version == 'release') }}
+        working-directory: /var/tmp/gerbil
+        run: ./build.sh test std/os/pipe-test.ss
+      - name: std/os/pipe-test.ss fails without the change
+        if: matrix.version == 'release-before' || matrix.version == 'wrapper-before'
+        working-directory: /var/tmp/gerbil
+        run: |
+          code=0
+          ./build.sh test std/os/pipe-test.ss > /tmp/pipe-test.log 2>&1 || code=$?
+          grep -a -E '^(ERROR|FAIL|MODULE|HARNESS)|^\*\*\* ' /tmp/pipe-test.log || true
+          echo "pipe-test exit: $code"
+          test $code -ne 0
+          if [ "${{ matrix.version }}" = release-before ]; then
+            grep -a -F 'ERROR CHECK (fcntl-getfd input)' /tmp/pipe-test.log
+            grep -a -F 'a failed raw device port does not close a reused descriptor' /tmp/pipe-test.log
+          else
+            grep -a -F 'ERROR CASE a failed device wrapper does not close a reused descriptor' /tmp/pipe-test.log
+          fi
+      - name: make check
+        if: ${{ !cancelled() && matrix.version == 'after' }}
+        working-directory: /var/tmp/gerbil
+        run: make check

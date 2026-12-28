@@ -1,0 +1,90 @@
+From b6ac69e1a1463d896fe2316ff7ca55bc596b6ac3 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Mon, 28 Dec 2026 03:25:13 -0700
+Subject: [PATCH 2/3] std/os/pipe-test: make the other pipe of the reuse test
+ before closing the first one
+
+The test closed both ends of the first pipe before making the other
+pipe, so when a lower descriptor was free, the other pipe's write end
+could take the released number and dup2 would replace it, while the
+usual run skipped dup2 altogether. Make the other pipe while both ends
+are open, so neither of its ends has the number, close the released
+descriptor and dup2 the other read end onto it every time.
+
+Pin src/gambit and the configure default to mighty-gerbils/gambit
+25d8b564, which makes the same change in its test of
+##os-device-release-fd!.
+---
+ configure               |  2 +-
+ src/gambit              |  2 +-
+ src/std/os/pipe-test.ss | 31 ++++++++++++++++---------------
+ 3 files changed, 18 insertions(+), 17 deletions(-)
+
+diff --git a/configure b/configure
+index bcd7828f5..945f099df 100755
+--- a/configure
++++ b/configure
+@@ -132,7 +132,7 @@ package_out_of_tree() {
+ }
+ 
+ readonly gerbil_targets=""
+-readonly default_gambit_tag=d1c67f00354956d3241c37ce85e4d3cc9b32c585
++readonly default_gambit_tag=25d8b56423aa4b76f645417e7221614bbaad79bd
+ readonly default_gambit_config="--enable-targets=${gerbil_targets} --enable-dynamic-clib --enable-default-runtime-options=tE8,f8,-8 --enable-trust-c-tco --enable-inline-jumps --enable-structure-tag"
+ prefix="/opt/gerbil"
+ # Keep the host calling convention consistent in Gambit and generated C.
+diff --git a/src/gambit b/src/gambit
+index d1c67f003..25d8b5642 160000
+--- a/src/gambit
++++ b/src/gambit
+@@ -1 +1 @@
+-Subproject commit d1c67f00354956d3241c37ce85e4d3cc9b32c585
++Subproject commit 25d8b56423aa4b76f645417e7221614bbaad79bd
+diff --git a/src/std/os/pipe-test.ss b/src/std/os/pipe-test.ss
+index 4d230cf12..b1c01dd1f 100644
+--- a/src/std/os/pipe-test.ss
++++ b/src/std/os/pipe-test.ss
+@@ -40,24 +40,25 @@
+         (check (__close-fd input) => 0)
+         (__close-fd output)))
+     (test-case "a failed raw device port does not close a reused descriptor"
+-      (let-values (((input output) (pipe 'none)))
++      ;; the other pipe is made while both ends are open, so neither of its
++      ;; ends has the number of input
++      (let*-values (((input output) (pipe 'none))
++                    ((other-input other-output) (pipe 'none)))
+         (open-raw-device/failing-port input)
+-        ;; the caller closes fd, and another pipe takes the same number
++        ;; the caller closes fd, and the other pipe's input takes its number
+         (__close-fd input)
++        (dup2 other-input input) ; raises if it fails
++        (__close-fd other-input)
+         (__close-fd output)
+-        (let-values (((other-input output) (pipe 'none)))
+-          (unless (fx= other-input input)
+-            (dup2 other-input input)
+-            (__close-fd other-input))
+-          (try
+-           (##gc) (##gc)
+-           (def buffer (make-u8vector 3 0))
+-           (check (__write output #u8(1 2 3) 0 3) => 3)
+-           (check (__read input buffer 0 3) => 3)
+-           (check buffer => #u8(1 2 3))
+-           (finally
+-            (__close-fd input)
+-            (__close-fd output))))))
++        (try
++         (##gc) (##gc)
++         (def buffer (make-u8vector 3 0))
++         (check (__write other-output #u8(1 2 3) 0 3) => 3)
++         (check (__read input buffer 0 3) => 3)
++         (check buffer => #u8(1 2 3))
++         (finally
++          (__close-fd input)
++          (__close-fd other-output)))))
+     (test-case "close-on-exec is configurable for both ends in every direction"
+       (for-each
+        (lambda (direction)
+-- 
+2.56.1
+
