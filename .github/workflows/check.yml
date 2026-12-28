@@ -1,42 +1,37 @@
-# Build Gerbil with target js and the patches, and test what gxc makes of modules for js.
+# Build Gerbil with the fallbacks for old versions of macOS: as it is, and as if the system had none of the newer names.
 name: check
 on:
   push:
-    branches: ["check/js-merge"]
+    branches: ["check/old-macos"]
 permissions:
   contents: read
 defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  COMMIT: 7c097183055c54a8f7f5f091ece4cc871c8115f8
+  COMMIT: 7eb9c9ec2dda528dac7e0515b5a872dbb9fb7cc1
   GERBIL_BUILD_CORES: 3
 jobs:
-  gxc:
+  build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            # orphans need an init that waits for them, and the tests of exec a UTF-8 locale
-            container: {image: "ubuntu:26.04", options: "--init"}
-            locale: C.UTF-8
-          - os: macos-15
-            locale: en_US.UTF-8
-    name: ${{ matrix.os }}
+          - {os: ubuntu-24.04, system: new}
+          - {os: ubuntu-24.04, system: old}
+          - {os: macos-15, system: old}
+    name: ${{ matrix.os }} ${{ matrix.system }}
     runs-on: ${{ matrix.os }}
-    container: ${{ matrix.container }}
     timeout-minutes: 350
     env:
-      LANG: ${{ matrix.locale }}
+      LANG: ${{ startsWith(matrix.os, 'macos') && 'en_US.UTF-8' || 'C.UTF-8' }}
     steps:
       - uses: actions/checkout@v4
       - name: Packages for Linux
         if: runner.os == 'Linux'
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates file gcc g++ git libc6-dev \
-            libsqlite3-dev libssl-dev make nodejs pkg-config procps zlib1g-dev
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev libssl-dev pkg-config zlib1g-dev
       - name: Packages for macOS
         if: runner.os == 'macOS'
         run: |
@@ -50,83 +45,19 @@ jobs:
           git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$HOME/gerbil"
           cd "$HOME/gerbil"
           git checkout -q "$COMMIT"
-          for patch in "$top"/patches/*.patch; do git apply "$patch"; done
+          git apply "$top"/patches/*.patch
+          if [ "${{ matrix.system }}" = old ]; then python3 "$top/old.py"; fi
           git diff --stat
-          node --version
       - name: Build
         run: |
           cd "$HOME/gerbil"
-          ./configure --prefix="$HOME/prefix" --enable-march= --enable-targets=js
+          ./configure --prefix="$HOME/prefix" --enable-march=
           make
-      - name: gxc-test
-        if: ${{ !cancelled() }}
+      - name: Tests
         run: |
           cd "$HOME/gerbil"
-          ./build.sh test -r '^gxc-test$' gerbil/test/gxc-test.ss
-      - name: All of gxc-test.ss
-        if: ${{ !cancelled() }}
-        run: |
-          cd "$HOME/gerbil"
-          ./build.sh test gerbil/test/gxc-test.ss
-      - name: compiler-test and make-test
-        if: ${{ !cancelled() }}
-        run: |
-          cd "$HOME/gerbil"
-          ./build.sh test gerbil/test/compiler-test.ss
-          ./build.sh test std/make-test.ss
-      - name: A module and a program for each target
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir "$HOME/try"
-          cd "$HOME/try"
-          cat > lib.ss <<'EOF'
-          (export #t)
-          (begin-syntax (def (twice x) (* 2 x)))
-          (defsyntax (double stx)
-            (syntax-case stx () ((_ n) (twice (stx-e #'n)))))
-          (defstruct Point (x y))
-          (def (norm p) (+ (Point-x p) (Point-y p)))
-          EOF
-          cat > hello.ss <<'EOF'
-          (import ./lib :std/format)
-          (export main)
-          (def (main . args) (displayln (format "%d %d %s" (double 21) (norm (Point 1 2)) args)))
-          EOF
-          for target in js C; do
-              GERBIL_LOADPATH= "$HOME/gerbil/run.sh" sh -c '
-                export GERBIL_LOADPATH="$PWD/$1:$GERBIL_LOADPATH"
-                gxc -target $1 -d $1 lib.ss
-                gxc -target $1 -d $1 -exe -o hello-$1 hello.ss' sh $target
-              find $target -type f | sort
-              [ "$(./hello-$target a)" = '42 3 ("a")' ] || { ./hello-$target a; exit 1; }
+          failed=
+          for t in os/time os/shared-memory os/pipe os/process os/pty os/exec misc/process net/ssl/authority time/date net/http/server/ban net/http/server/rate-limit; do
+            if ./build.sh test std/$t-test.ss > test.log 2>&1; then echo "ok $t"; else echo "FAILED $t"; tail -40 test.log; failed="$failed $t"; fi
           done
-          file hello-js hello-C C/*.o1
-          [ -z "$(find js -name '*.o[0-9]*')" ]
-          [ -n "$(find C -name '*.o[0-9]*')" ]
-      - name: Modules of std in macros
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir "$HOME/macros"
-          cd "$HOME/macros"
-          for module in crypto/hmac os/sockaddr os/socket log/interface io/msg/writer format encoding/json; do
-              echo "(import (for-syntax :std/$module)) (export x) (def x 1)" > m.ss
-              "$HOME/gerbil/run.sh" gxc -target js -S -d out m.ss
-          done
-      - name: Programs of std for JavaScript
-        if: ${{ !cancelled() }}
-        run: |
-          top=$PWD
-          cd "$HOME/gerbil"
-          ./run.sh sh "$top/test/run.sh" "$top/test" "$HOME/js"
-      - name: Tests of std that the branch changes
-        if: ${{ !cancelled() }}
-        run: |
-          cd "$HOME/gerbil"
-          ./build.sh test -D enable-signal-test std/os/... std/debug/... std/net/mime/... std/net/websocket/...
-      # last: it changes the sources
-      - name: The build of lib/js
-        if: ${{ !cancelled() }}
-        run: |
-          top=$PWD
-          cd "$HOME/gerbil"
-          bash "$top/lib-test.sh"
+          [ -z "$failed" ]

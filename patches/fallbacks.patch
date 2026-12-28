@@ -1,0 +1,179 @@
+diff --git a/src/std/net/ssl/authority.ss b/src/std/net/ssl/authority.ss
+index 90cd097b7..aea73f16e 100644
+--- a/src/std/net/ssl/authority.ss
++++ b/src/std/net/ssl/authority.ss
+@@ -94,10 +94,27 @@ static const EVP_MD *ffi_ca_digest(EVP_PKEY *key)
+  return EVP_sha256();
+ }
+ 
++/* macOS has O_CLOEXEC since 10.7. Without it, a process that starts between the two calls gets the descriptor. */
++static int ffi_ca_open (const char *path, int flags, mode_t mode)
++{
++#ifdef O_CLOEXEC
++  return open (path, flags | O_CLOEXEC, mode);
++#else
++  int fd = open (path, flags, mode);
++  if (fd >= 0 && fcntl (fd, F_SETFD, FD_CLOEXEC) < 0) {
++    int error = errno;
++    close (fd);
++    errno = error;
++    return -1;
++  }
++  return fd;
++#endif
++}
++
+ /* write a key or a certificate to a file that must not exist yet; 0 when it fails, and then no file is left */
+ static int ffi_ca_write(const char *path, mode_t mode, EVP_PKEY *key, X509 *cert)
+ {
+- int ok, err, fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
++ int ok, err, fd = ffi_ca_open(path, O_WRONLY | O_CREAT | O_EXCL, mode);
+  FILE *file;
+  if (fd < 0) {
+   ffi_ca_fail("cannot make", path, strerror(errno));
+diff --git a/src/std/os/process-native.h b/src/std/os/process-native.h
+index 6832b443b..1a711b111 100644
+--- a/src/std/os/process-native.h
++++ b/src/std/os/process-native.h
+@@ -9,6 +9,18 @@
+ #include <fcntl.h>
+ #include <errno.h>
+ struct process_fds { int fd[5], child[5]; };
++/* A copy of fd from 10 on, closed by exec. macOS has F_DUPFD_CLOEXEC since 10.7. */
++static int gerbil_dup_high(int fd) {
++#ifdef F_DUPFD_CLOEXEC
++  return fcntl(fd, F_DUPFD_CLOEXEC, 10);
++#else
++  int copy = fcntl(fd, F_DUPFD, 10);
++  if (copy >= 0 && fcntl(copy, F_SETFD, FD_CLOEXEC) < 0) {
++    int error = errno; close(copy); errno = error; return -1;
++  }
++  return copy;
++#endif
++}
+ static int gerbil_process_pipe(int fd[2]) {
+ #if !defined(__APPLE__)
+   return pipe2(fd, O_CLOEXEC);
+@@ -27,7 +39,7 @@ static int gerbil_prepare_process(struct process_fds *result, int monitored,
+   for (int i = 0; i < 5; ++i) { result->fd[i] = result->child[i] = -1; channels[i][0] = channels[i][1] = high[i] = -1; }
+   /* Snapshot inherited stdin before pipe() can reuse a closed descriptor 0. */
+   if (!terminal && !pipe_stdin) {
+-    high[0] = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 10);
++    high[0] = gerbil_dup_high(STDIN_FILENO);
+     if (high[0] < 0) return -errno;
+   }
+   /* 0: owner command; 1: events; 2: stdin; 3: stdout; 4: stderr. */
+@@ -43,12 +55,12 @@ static int gerbil_prepare_process(struct process_fds *result, int monitored,
+   /* Relocate before dup2 actions: source fds must not alias target slots. */
+   for (int i = 0; i < 5; ++i) {
+     if (child[i] < 0) continue;
+-    high[i] = fcntl(child[i], F_DUPFD_CLOEXEC, 10);
++    high[i] = gerbil_dup_high(child[i]);
+     if (high[i] < 0) { error = errno; goto done; }
+   }
+   /* Prepare parent endpoints before spawning, so failure cannot orphan a child. */
+   if (terminal) {
+-    channels[2][1] = fcntl(pty.master, F_DUPFD_CLOEXEC, 10);
++    channels[2][1] = gerbil_dup_high(pty.master);
+     if (channels[2][1] < 0) { error = errno; goto done; }
+     channels[3][0] = pty.master; pty.master = -1;
+   }
+diff --git a/src/std/os/shared-memory.ss b/src/std/os/shared-memory.ss
+index d9000a7b7..272a9f90e 100644
+--- a/src/std/os/shared-memory.ss
++++ b/src/std/os/shared-memory.ss
+@@ -29,6 +29,23 @@ static size_t gerbil_shm_cells[GERBIL_SHM_MAX];
+ static int gerbil_shm_fd[GERBIL_SHM_MAX];
+ static char gerbil_shm_new[GERBIL_SHM_MAX];
+ 
++/* macOS has O_CLOEXEC since 10.7. Without it, a process that starts between the two calls gets the descriptor. */
++static int gerbil_shm_open_file (const char *path, int flags, mode_t mode)
++{
++#ifdef O_CLOEXEC
++  return open (path, flags | O_CLOEXEC, mode);
++#else
++  int fd = open (path, flags, mode);
++  if (fd >= 0 && fcntl (fd, F_SETFD, FD_CLOEXEC) < 0) {
++    int error = errno;
++    close (fd);
++    errno = error;
++    return -1;
++  }
++  return fd;
++#endif
++}
++
+ /* the handle (>= 0), or -errno. cells > 0 creates the file when missing; when it has fewer cells, grow > 0
+    grows it to that many (new cells are 0), and grow = 0 maps it as it is. A file is never shrunk. cells = 0
+    maps the file as it is. The file is locked (flock, exclusive) from before its size is read until
+@@ -41,7 +58,7 @@ static int gerbil_shm_open (const char *path, int64_t cells, int grow)
+   size_t size;
+   for (h = 0; h < GERBIL_SHM_MAX && gerbil_shm_base[h]; h++);
+   if (h == GERBIL_SHM_MAX) return -EMFILE;
+-  fd = open (path, O_RDWR | O_CLOEXEC | (cells > 0 ? O_CREAT : 0), 0600);
++  fd = gerbil_shm_open_file (path, O_RDWR | (cells > 0 ? O_CREAT : 0), 0600);
+   if (fd < 0) return -errno;
+   while (flock (fd, LOCK_EX) < 0)
+     if (errno != EINTR) goto fail;
+diff --git a/src/std/os/time-test.ss b/src/std/os/time-test.ss
+new file mode 100644
+index 000000000..1d9968fde
+--- /dev/null
++++ b/src/std/os/time-test.ss
+@@ -0,0 +1,20 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; tests for std/os/time
++(import :std/test
++        ./time)
++(export time-test)
++
++(def time-test
++  (test-suite "test :std/os/time"
++    (test-case "both clocks give the time of day"
++      (let* ((before  (##current-time-point))
++             (coarse  (current-system-time-coarse))
++             (precise (current-system-time-precise))
++             (after   (##current-time-point))
++             ;; a second more on both sides, for a clock that is set or rounded
++             (now?    (lambda (seconds) (<= (- before 1) seconds (+ after 1)))))
++        (check (timeval-tv_sec coarse) ? now?)
++        (check (timespec-tv_sec precise) ? now?)
++        (check (timeval-tv_usec coarse) ? (lambda (n) (<= 0 n 999999)))
++        (check (timespec-tv_nsec precise) ? (lambda (n) (<= 0 n 999999999)))))))
+diff --git a/src/std/os/time.ss b/src/std/os/time.ss
+index 6b0ba6ec8..b453421df 100644
+--- a/src/std/os/time.ss
++++ b/src/std/os/time.ss
+@@ -22,6 +22,22 @@
+    (C-include "<errno.h>"
+               "<time.h>"
+               "<sys/time.h>")
++   (C-declare #<<END-C
++/* macOS has clock_gettime since 10.12, and its headers define CLOCK_REALTIME since then */
++static int gerbil_realtime (struct timespec *ts)
++{
++#ifdef CLOCK_REALTIME
++  return clock_gettime (CLOCK_REALTIME, ts);
++#else
++  struct timeval tv;
++  if (gettimeofday (&tv, NULL) < 0) return -1;
++  ts->tv_sec = tv.tv_sec;
++  ts->tv_nsec = tv.tv_usec * 1000;
++  return 0;
++#endif
++}
++END-C
++)
+ 
+    (def-C-struct timespec)
+    (def-C-struct timeval)
+@@ -62,7 +78,7 @@
+      "gettimeofday(___arg1, NULL)")
+ 
+    (def-C-syscall (__clock_getrealtime (result :- timespec))
+-     "clock_gettime(CLOCK_REALTIME, ___arg1)"))
++     "gerbil_realtime(___arg1)"))
+   (,(compilation-target? js)
+    (defstruct timespec ((tv_sec :- :integer) (tv_nsec :- :integer))
+      final: #t
