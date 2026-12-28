@@ -1,4 +1,4 @@
-# smoke.ss with the zip of a run of the branch windows/std.
+# smoke.ss with the std of a run of the branch windows/std.
 name: windows-ensemble-smoke
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
 jobs:
   smoke:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 90
     defaults:
       run:
         shell: msys2 {0}
@@ -20,22 +20,26 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          install: unzip
+          install: git make
           pacboy: gcc:p pkgconf:p openssl:p zlib:p sqlite3:p
+      - run: mkdir -p logs && ./fetch.sh 2>&1 | tee logs/fetch.log
       - uses: actions/download-artifact@v7
         with:
-          name: gerbil-windows-x86_64
+          name: std
           run-id: 52186577121
           github-token: ${{ github.token }}
-          path: zip
+      - run: tar -C gerbil -xzf std.tgz
+      - name: The tools again, with gxensemble
+        run: |
+          set -eux
+          cd gerbil; . ./build-env.sh; export GERBIL_BUILD_CORES=$(nproc)
+          cd src; ./build.sh tools; ls ../build/bin
       - run: |
           set -eux
-          mkdir -p /d/g /d/home
-          cd /d/g; unzip -q "$(cygpath -u "$GITHUB_WORKSPACE")"/zip/*.zip; mv gerbil-*-windows-x86_64 gerbil
-          ls gerbil/bin
-          export PATH=/d/g/gerbil/bin:$PATH
-          cd "$(cygpath -u "$GITHUB_WORKSPACE")"
-          gxi.exe -e '(import "smoke.ss")' -e '(main "D:/g/gerbil/bin/gxensemble.exe" "D:/home")' < /dev/null
+          export GERBIL_BUILD_PREFIX=$(cygpath -m "$PWD")/gerbil/build
+          export PATH=$PWD/gerbil/build/bin:$PATH
+          mkdir -p /d/home
+          gxi.exe -e '(import "smoke.ss")' -e "(main \"$GERBIL_BUILD_PREFIX/bin/gxensemble.exe\" \"D:/home\")" < /dev/null
       - if: always()
         run: |
           find /d/home -type f | head -60
