@@ -1,79 +1,36 @@
-# gerbil#1860: generated names, and written names that look like them
+# gerbil: make doc-check with the names of #1860
 name: tests
 on:
   push:
-    branches: ["check/generated-names-2"]
+    branches: ["check/doc-names"]
 permissions:
   contents: read
 defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  BASE: c2071326a5c6299490ff82068777db840fcdc8a0
   GERBIL_BUILD_CORES: 4
   LANG: C.UTF-8
-  PREPARE: |
-    apt-get update
-    apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev libsqlite3-dev libssl-dev make nodejs pkg-config procps zlib1g-dev
-    git config --global --add safe.directory '*'
-    git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
-    git -C /var/tmp/gerbil checkout -q "$BASE"
-    git -C /var/tmp/gerbil apply "$GITHUB_WORKSPACE/patches/generated-names.patch"
-    cd /var/tmp/gerbil
-    ./configure --prefix=/var/tmp/prefix --enable-march= --enable-targets=js
 jobs:
-  quick:
-    strategy:
-      fail-fast: false
-      matrix:
-        names: [new, old]
+  doc-check:
     runs-on: ubuntu-24.04-arm
     container: { image: "ubuntu:26.04", options: --init }
-    timeout-minutes: 350
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
-      - run: eval "$PREPARE"
-      - working-directory: /var/tmp/gerbil
-        run: |
-          run() { "$@" > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }; }
-          if [ ${{ matrix.names }} = old ]; then git apply "$GITHUB_WORKSPACE/patches/old.patch"; fi
-          run make -j4 boot; run make -j4 stage0; run make -j4 stage1
-          ./check-syntax.sh src/gerbil/expander/stx.ss src/gerbil/expander/core.ss src/gerbil/expander/top.ss src/gerbil/core/mop.ss src/gerbil/core/contract.ss
-          echo "RESULT stage1"
-          run make -j4
-          [ ${{ matrix.names }} = old ] || bash "$GITHUB_WORKSPACE/diag.sh" 2>&1 | cut -c1-300
-          ./build.sh test gerbil/test/compiler-test.ss > /tmp/log 2>&1 && echo "RESULT ${{ matrix.names }} passed" || { echo "RESULT ${{ matrix.names }} FAILED"; grep -v ' OK$' /tmp/log | tail -80; [ ${{ matrix.names }} = old ]; }
-  tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    container: { image: "ubuntu:26.04", options: --init }
-    timeout-minutes: 350
-    steps:
-      - uses: actions/checkout@v4
-      - run: eval "$PREPARE"
-      - working-directory: /var/tmp/gerbil
-        run: |
-          run() { "$@" > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }; }
-          run make -j4 boot; run make -j4 stage0; run make -j4 stage1
-          run make rebootstrap
-          run make boot-clean; run make -j4 stage0; run make -j4 stage1
-          run make -j4
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev libsqlite3-dev libssl-dev make nodejs pkg-config procps zlib1g-dev
+          git config --global --add safe.directory '*'
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git checkout -q 41f50494981886d71b536575108def2c32dcc1b7
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j4 > /tmp/log 2>&1 || { tail -80 /tmp/log; exit 1; }
           echo "RESULT built"
-          find build/lib -name '*~0.scm' | xargs grep -ho '(define [^ ()]*_%[^ ()]*%_' | sort > /tmp/names
-          echo "RESULT $(wc -l < /tmp/names) hidden definitions, $(uniq -d /tmp/names | wc -l) twice"; uniq -d /tmp/names | head -20; head -5 /tmp/names
-      - name: Test the compiler and std/make
-        working-directory: /var/tmp/gerbil
+      - working-directory: /var/tmp/gerbil
         run: |
-          ./build.sh test gerbil/test/...
-          ./build.sh test std/make-test.ss
-      - name: Test the stdlib
-        if: ${{ !cancelled() }}
-        working-directory: /var/tmp/gerbil
-        run: |
-          for d in iter serde text format list string crypto encoding ensemble/network os; do
-            timeout 1500 ./build.sh test std/$d/... > /tmp/log 2>&1 && echo "RESULT std/$d passed" || { echo "RESULT std/$d FAILED"; tail -60 /tmp/log; bad=1; }
-          done
-          [ -z "${bad:-}" ]
+          make doc-check > /tmp/before 2>&1 && echo "RESULT before: passed" || echo "RESULT before: failed, $(grep -c MISMATCH /tmp/before) mismatches"
+          git apply "$GITHUB_WORKSPACE/patches/fix.patch"
+          make doc-check > /tmp/after 2>&1 && echo "RESULT after: passed" || { echo "RESULT after: FAILED"; tail -60 /tmp/after; exit 1; }
+          grep 'PASS\|FAIL' /tmp/after; tail -3 /tmp/after
