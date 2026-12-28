@@ -36,9 +36,10 @@ jobs:
           for try in 1 2 3; do git fetch -q --depth 1 --no-tags origin 500b4a4e583511cb72654cb02bad2f0d645012fd && break; sleep 10; done
           git checkout -q FETCH_HEAD
           if [ ${{ matrix.tree }} = changed ]; then git apply -v ../change.patch; fi
-          ./configure --enable-c-opt=-O0 --enable-c-opt-rts=-O0 --disable-multiple-threaded-vms > ../build.log 2>&1
+          ./configure --enable-c-opt=-O0 --enable-c-opt-rts=-O0 --disable-multiple-threaded-vms --enable-debug > ../build.log 2>&1
           echo "#undef HAVE_CLOCK_GETTIME" >> include/config.h
-          make -j$(nproc) RC=: core >> ../build.log 2>&1 || { tail -50 ../build.log; exit 1; }
+          make clean > /dev/null 2>&1 || true
+          make -j$(nproc) RC=: core > ../make.log 2>&1 || { grep -m5 -i -B3 -A3 'error' ../make.log || true; tail -30 ../make.log; exit 1; }
           ls -l gsi
       # Gerbil's std starts gsi with a console of its own. This is not the Gambit that is tested.
       - uses: actions/download-artifact@v7
