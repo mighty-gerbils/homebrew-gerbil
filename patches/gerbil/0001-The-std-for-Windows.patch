@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 19:51:57 -0700
+Date: Sun, 27 Dec 2026 20:16:59 -0700
 Subject: [PATCH] The std for Windows
 
 ---
@@ -52,7 +52,7 @@ Subject: [PATCH] The std for Windows
  src/std/ensemble/server/config.ss             |  29 +-
  src/std/ensemble/server/deploy.ss             |  59 +-
  src/std/ensemble/server/deployment.md         |   3 +-
- src/std/ensemble/server/local-runner.ss       |  28 +-
+ src/std/ensemble/server/local-runner.ss       |  29 +-
  src/std/ensemble/server/release.ss            |  29 +-
  src/std/ensemble/server/runner-test.ss        |  79 ++-
  src/std/ensemble/server/runner.md             |  19 +
@@ -188,7 +188,7 @@ Subject: [PATCH] The std for Windows
  src/tools/gxtags.ss                           |   3 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 184 files changed, 7024 insertions(+), 785 deletions(-)
+ 184 files changed, 7025 insertions(+), 785 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
@@ -3081,21 +3081,22 @@ index 6404c0e6c..7a483768f 100644
  The target takes deployment and startup locks, rechecks the identity and
  renames the home before removing it. If removal is interrupted after the
 diff --git a/src/std/ensemble/server/local-runner.ss b/src/std/ensemble/server/local-runner.ss
-index bb107e5d2..247167773 100644
+index bb107e5d2..6a7f605b5 100644
 --- a/src/std/ensemble/server/local-runner.ss
 +++ b/src/std/ensemble/server/local-runner.ss
-@@ -7,7 +7,9 @@
+@@ -7,7 +7,10 @@
          :std/io
          :std/misc/ports
          :std/net/address
 -        :std/os/exec
 +        :std/os/device
++        (only-in :std/os/exec dup2)
 +        :std/os/fcntl
 +        :std/os/file
          :std/sync/threads
          :std/ensemble/agent/proto
          :std/ensemble/keystore/crypto
-@@ -99,13 +101,30 @@
+@@ -99,13 +102,30 @@
          (catch (e) (wipe-keystore-bytes! bytes) (raise e)))))
      (else (raise-io-error restart-secret "expected unlock frame"))))
  
@@ -3127,7 +3128,7 @@ index bb107e5d2..247167773 100644
      (check-agent-directory! path)
      (using (peer (and (equal? mode "restart")
                        (or (not credential) (file-exists? (path-expand "deploy/restart" home) #f))
-@@ -123,8 +142,7 @@
+@@ -123,8 +143,7 @@
                            (unwind-protect!
                              (new-server-runner home secret
                                check-restart: (lambda (_) (check-restart home credential))
@@ -3137,7 +3138,7 @@ index bb107e5d2..247167773 100644
                                system: [(cons actor:/sys/cap new-cap-params)
                                         (cons actor:/sys/fs new-fs-params)
                                         (cons actor:/sys/loader new-loader-params)
-@@ -164,6 +182,6 @@
+@@ -164,6 +183,6 @@
                (write-agent-message peer ["failed" (exception->string e)])
                (when (equal? (read-agent-message peer) '("retry"))
                  (peer.close)
