@@ -1,0 +1,65 @@
+From d3a6d3ec3db4d01f952f4d568f3117deb496ed66 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Mon, 28 Dec 2026 11:33:02 -0700
+Subject: [js] Keep epoll off on the universal targets
+
+Since epoll came (#34), the scheduler for one processor asks
+##os-epoll-state at each wait for devices, and ##io-epoll-set! calls
+##os-epoll-enable!. Both are C only, so on the universal targets they were
+unbound, and each program in js stopped at its start with "pc is not a
+function". Here ##os-epoll-state is always 0 (off), which keeps the
+scheduler on ##os-condvar-select!, and ##os-epoll-enable! returns #f.
+gambit-patches/test-js-end-of-program.sh passes again.
+---
+ gambit-patches/README.md |  6 ++++++
+ lib/_univlib.scm         | 10 ++++++++++
+ 2 files changed, 16 insertions(+)
+
+diff --git a/gambit-patches/README.md b/gambit-patches/README.md
+index 40d3a937..8162b07a 100644
+--- a/gambit-patches/README.md
++++ b/gambit-patches/README.md
+@@ -44,6 +44,7 @@ Gambit and the changes we maintain in this fork.
+ | [`928c5aa5`](https://git.cons.io/mighty-gerbils/gambit/commit/928c5aa540ef905f447bf2c8287f69adf168501f) | End processes with [`##os-device-process-signal`](#small-faults-on-windows) on Windows | Gerbil fork only |
+ | [C UTF-8 results](#c-utf-8-results) | Preserve the suffix after malformed bytes in UTF-8 strings returned from C | Gerbil fork only |
+ | [I/O waiters](#io-waiters) | Grow the scheduler's scratch arrays for large wait sets | Gerbil fork only |
++| [epoll in js](#waiting-for-devices-with-epoll) | [js] Keep epoll off on the universal targets: since it came, a program in js stopped at its start | Gerbil fork only |
+ 
+ When you add a fix, commit it with its tests, and then add it to this table. When Gambit merges one,
+ write that here too: the next merge of upstream may conflict with our version, and then upstream's
+@@ -267,6 +268,11 @@ A file descriptor of an open port that is closed, or replaced with `dup2`, by
+ other code than the runtime system isn't noticed. With `select` a closed one
+ was an error.
+ 
++The other targets have no epoll: in js, `##os-epoll-state` is always 0 and
++`##io-epoll-set!` returns `#f`. Without these each program in js stopped at
++its start, in the first wait for devices; `test-js-end-of-program.sh` shows
++it.
++
+ `tests/unit-tests/11-network/epoll.scm` runs with and without it, and changes
+ from one to the other while threads wait. To run all tests with it, set
+ `GAMBOPT=epoll=yes`.
+diff --git a/lib/_univlib.scm b/lib/_univlib.scm
+index 1d101441..8fbde519 100644
+--- a/lib/_univlib.scm
++++ b/lib/_univlib.scm
+@@ -4163,6 +4163,16 @@ def @os_port_encode_chars@(port_scm):
+     (println "unimplemented ##os-port-encode-chars! called")
+     -5555)))
+ 
++;; Waiting for devices with epoll is only in the runtime of C (see
++;; lib/os_io.c), so it stays off here and the scheduler uses
++;; ##os-condvar-select!.
++
++(define-prim (##os-epoll-enable! enable?)
++  #f)
++
++(define-prim (##os-epoll-state)
++  0) ;; ___EPOLL_OFF
++
+ (define-prim (##os-condvar-select! devices timeout)
+   (##declare (not interrupts-enabled))
+   (##first-argument #f ##feature-port-fields)
+-- 
+2.56.1
+

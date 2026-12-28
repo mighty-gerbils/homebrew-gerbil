@@ -1,0 +1,180 @@
+From 9ca1615607ea0d770fc0ececcf8ebcf9173a55f3 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Mon, 28 Dec 2026 12:19:16 -0700
+Subject: [PATCH 2/2] runtime/loader: find and run the modules gerbil-scheme
+ has without a search
+
+gerbil-scheme's load adds each compiled module as /gerbil/lib/<path>.o1, in
+RTS.modules. load-module still searched the load path for it, looking for
+.o1, .o2 and .scm and normalizing paths, and then load did its own work on
+the path: 8 file lookups for each module.
+
+In js, __find-library-module now takes the .o1 of RTS.modules when the
+directory is the library's, where nothing else puts a module, and checks
+the other directories of the load path as before. A module of RTS.modules
+that isn't linked runs as load runs an object file, without the work on
+its path. __load-linked-module normalizes the directory of the library
+once. The search and load are as before for everything else, and in C.
+
+A page importing :std/format, :std/iter and :std/encoding/json (216
+modules), with Gambit's new module index: 3.14 M -> 2.38 M calls of the
+runtime at its start, and no file looked at for its modules. The test in
+gerbil-scheme checks that load-module looks at no file of a module that
+load added.
+---
+ src/gerbil/js/AGENTS.md                   |  3 ++
+ src/gerbil/js/gerbil-scheme/test/test.mjs | 13 +++++++
+ src/gerbil/runtime/js/loader.ss           | 42 ++++++++++++++++++++---
+ src/gerbil/runtime/loader.ss              | 23 +++++++------
+ 4 files changed, 67 insertions(+), 14 deletions(-)
+
+diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
+index 08b1a9ce8..b2ade95d6 100644
+--- a/src/gerbil/js/AGENTS.md
++++ b/src/gerbil/js/AGENTS.md
+@@ -42,6 +42,9 @@ Don't reopen these without asking.
+ - `gerbil.compile` gives `{ id, exports, files, modules }`. `files` are the `.ssi` and `.ssxi`
+   files by path, and `modules` the functions. `gerbil.load` writes the files to `/gerbil/lib`
+   and adds the functions as `<path>.o1`; then `(import :x)` runs them when needed.
++  `load-module` finds such a module in `RTS.modules` (`runtime/js/loader.ss`), and runs it
++  without looking at any file. For a page with 216 modules that, and Gambit's module index,
++  is a quarter fewer calls at its start.
+ - Code with a suffix `~1` to `~9` is for macros, and isn't needed at run time. Neither are the
+   types for the expander, `~0~types`, which run in phase 1 (`phaseOf` in `gerbil-scheme/src/modules.js`).
+ - Scheme lists become arrays, and arrays become vectors.
+diff --git a/src/gerbil/js/gerbil-scheme/test/test.mjs b/src/gerbil/js/gerbil-scheme/test/test.mjs
+index 76e15edcb..b961accbe 100644
+--- a/src/gerbil/js/gerbil-scheme/test/test.mjs
++++ b/src/gerbil/js/gerbil-scheme/test/test.mjs
+@@ -142,6 +142,19 @@ await test('library without the expander', 'YWJj', async () => {
+     '(load-module "std/encoding/base64") (std/encoding/base64#u8vector->base64-string (string->utf8 "abc"))');
+ });
+ await test('runtime error', Error, () => runtime.eval('(car 1)'));
++// A module that load added runs from memory, without looking at its files or for others
++await test('a loaded module is found without a search', [[], 'YWJj'], async () => {
++  const other = await createRuntime();
++  await other.load((await import('gerbil-scheme/std/encoding/base64')).default);
++  const looked = [];
++  for (const name of ['existsSync', 'statSync', 'lstatSync']) {
++    const look = other.fs[name];
++    other.fs[name] = (file, ...args) => { looked.push(String(file)); return look(file, ...args); };
++  }
++  const result = await other.eval(
++    '(load-module "std/encoding/base64") (std/encoding/base64#u8vector->base64-string (string->utf8 "abc"))');
++  return [looked.filter((file) => file.includes('encoding/base64')), result];
++});
+ // the types of a module are for the expander, as its macros: in <path>.macros.js only
+ await test('types with the macros', [false, true], async () => [
+   'std/encoding/base64~0~types' in (await import('gerbil-scheme/std/encoding/base64')).default.modules,
+diff --git a/src/gerbil/runtime/js/loader.ss b/src/gerbil/runtime/js/loader.ss
+index ed29c3a08..8785c84df 100644
+--- a/src/gerbil/runtime/js/loader.ss
++++ b/src/gerbil/runtime/js/loader.ss
+@@ -4,15 +4,21 @@
+ ;; the directory of the library that the linked modules come from
+ (def __linked-libdir #f
+   : (Maybe :string))
++;; it normalized, with a / at the end, once it is needed
++(def __linked-prefix #f
++  : (Maybe :string))
+ (def (set-linked-libdir! (dir : :string))
+-  (set! __linked-libdir dir))
++  (set! __linked-libdir dir)
++  (set! __linked-prefix #f))
+ 
+ (def (__load-linked-module path)
+   (unless __linked-libdir
+     (set! __linked-libdir (path-expand "lib" (gerbil-home))))
+-  (let (prefix (string-append (path-strip-trailing-directory-separator
+-                               (path-normalize __linked-libdir))
+-                              "/"))
++  (unless __linked-prefix
++    (set! __linked-prefix (string-append (path-strip-trailing-directory-separator
++                                          (path-normalize __linked-libdir))
++                                         "/")))
++  (let (prefix __linked-prefix)
+     (and (string-prefix? prefix path)
+          (let* ((modpath (path-strip-extension
+                           (substring path (string-length prefix) (string-length path))))
+@@ -21,3 +27,31 @@
+                 (begin
+                   (##load-module name)
+                   #t))))))
++
++;; whether gerbil-scheme has the compiled module of a file in memory, in RTS.modules
++;; (addModule in host.js)
++(def (__bundled? path)
++  (##inline-host-expression "RTS.modules.has(@scm2host@(@1@))" path))
++
++;; The path of the module that gerbil-scheme has as <dir>/<modpath>.o1, when dir is the
++;; directory of the library. Nothing else puts a module there, so that file is what the
++;; search of the load path would find, without looking at any.
++(def (__bundled-module dir modpath)
++  (and (equal? dir __linked-libdir)
++       (let (path (string-append dir "/" modpath ".o1"))
++         (and (__bundled? path) path))))
++
++;; Run a module that gerbil-scheme has in memory as load runs a compiled file, without the
++;; work that load does on its path: _os_load_object_file in loader.js runs it and gives the
++;; descriptions of the modules that it has, which are registered and loaded.
++(def (__load-bundled-module path)
++  (and (__bundled? path)
++       (let (result (##load-object-file path #f #t)) ; loader.js needs no entry point
++         (unless (and (vector? result) (fx= (vector-length result) 3))
++           (error "cannot load module" path result))
++         (let (descrs (vector-ref result 0))
++           (##register-module-descrs descrs)
++           (##load-modules
++            (map (lambda (descr) (##vector-last (##vector-ref descr 0))) ; its supply-modules
++                 (vector->list descrs)))
++           #t))))
+diff --git a/src/gerbil/runtime/loader.ss b/src/gerbil/runtime/loader.ss
+index 2c7dd49b7..a5ec87930 100644
+--- a/src/gerbil/runtime/loader.ss
++++ b/src/gerbil/runtime/loader.ss
+@@ -17,14 +17,16 @@ namespace: #f
+ ;; much faster than interpreting the file.
+ (cond-expand
+   (,(compilation-target? C)
+-   (defrule (__load-linked-module path) #f))
++   (defrule (__load-linked-module path) #f)
++   (defrule (__bundled-module dir modpath) #f)
++   (defrule (__load-bundled-module path) #f))
+   (,(compilation-target? js)
+    (include "js/loader.ss"))
+   (else
+    (syntax-error "unsupported compilation target")))
+ 
+ (def (load-scheme path)
+-  (if (__load-linked-module path)
++  (if (or (__load-linked-module path) (__load-bundled-module path))
+     path
+     (parameterize ((__scheme-source path))
+       (load path))))
+@@ -190,14 +192,15 @@ namespace: #f
+   (let lp ((rest (load-path)))
+     (match rest
+       ([dir . rest]
+-       (let* ((npath (path-expand modpath (path-expand dir)))
+-              (native (find-compiled-file npath))
+-              (source (find-source-file npath)))
+-         (cond
+-          ((and source (or (not native) (file-newer? source native)))
+-           (path-normalize source))
+-          (native (path-normalize native))
+-          (else (lp rest)))))
++       (or (__bundled-module dir modpath)
++           (let* ((npath (path-expand modpath (path-expand dir)))
++                  (native (find-compiled-file npath))
++                  (source (find-source-file npath)))
++             (cond
++              ((and source (or (not native) (file-newer? source native)))
++               (path-normalize source))
++              (native (path-normalize native))
++              (else (lp rest))))))
+       (else #f))))
+ 
+ (def (list-modules)
+-- 
+2.56.1
+

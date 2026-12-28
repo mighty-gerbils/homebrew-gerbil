@@ -1,0 +1,43 @@
+From d0cb5c5e564cb40bfc2039b8694086c9fc8b43f4 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Mon, 28 Dec 2026 11:55:28 -0700
+Subject: [PATCH 1/2] Advance Gambit for js: epoll off, a Latin-1 runtime and a
+ module index
+
+Keep the configure default and the submodule at 0ebc6e3c, on gerbil-patches
+906ef1b7 with three commits for the JavaScript target:
+
+- keep epoll off on the universal targets: since #34 every program in js
+  stopped at its start;
+- keep the runtime's JavaScript in Latin-1 once minified, which halves the
+  memory its source takes in V8;
+- find registered modules by the hash of their reference, not by a walk of
+  all of them.
+---
+ configure  | 2 +-
+ src/gambit | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/configure b/configure
+index dd7d6496d..a737c2e07 100755
+--- a/configure
++++ b/configure
+@@ -132,7 +132,7 @@ package_out_of_tree() {
+ }
+ 
+ readonly gerbil_targets=""
+-readonly default_gambit_tag=1cf0dcfaf4ff69777708c133e9a0e78b1ede66cb
++readonly default_gambit_tag=0ebc6e3cc66de9cdf6b0fd5f6f0f93890e2a5f80
+ readonly default_gambit_config="--enable-targets=${gerbil_targets} --enable-dynamic-clib --enable-default-runtime-options=tE8,f8,-8 --enable-trust-c-tco --enable-inline-jumps --enable-structure-tag"
+ prefix="/opt/gerbil"
+ # Keep the host calling convention consistent in Gambit and generated C.
+diff --git a/src/gambit b/src/gambit
+index 1cf0dcfaf..0ebc6e3cc 160000
+--- a/src/gambit
++++ b/src/gambit
+@@ -1 +1 @@
+-Subproject commit 1cf0dcfaf4ff69777708c133e9a0e78b1ede66cb
++Subproject commit 0ebc6e3cc66de9cdf6b0fd5f6f0f93890e2a5f80
+-- 
+2.56.1
+

@@ -1,0 +1,108 @@
+From 22e92ae89508728b038fc76498bbca0e786a3f84 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Mon, 28 Dec 2026 11:06:50 -0700
+Subject: [js] Keep the runtime's JavaScript in Latin-1 once minified
+
+The console of a web page shows the cursor U+258B in its prompt. The source
+had the escape '\u258b', but minifiers (swc, rolldown/oxc) write it as the
+character, and a single character above U+00FF makes V8 store the whole
+script as a string of 16-bit characters: the runtime of a Gerbil web page
+took 26 MB of external string data instead of 13, and node's heap 7 MB
+more. The cursor now comes from JSON.parse('"\\u258b"'), which they leave
+alone. It looks the same, and no longer depends on the charset of the page.
+
+gambit-patches/test-js-latin1.sh checks lib/_gambit.js, or a given file,
+for characters and escapes above U+00FF.
+---
+ gambit-patches/README.md         | 16 ++++++++++++++++
+ gambit-patches/test-js-latin1.sh | 29 +++++++++++++++++++++++++++++
+ lib/_univlib.scm                 |  6 +++++-
+ 3 files changed, 50 insertions(+), 1 deletion(-)
+ create mode 100755 gambit-patches/test-js-latin1.sh
+
+diff --git a/gambit-patches/README.md b/gambit-patches/README.md
+index 8162b07a..93b2cfa8 100644
+--- a/gambit-patches/README.md
++++ b/gambit-patches/README.md
+@@ -45,6 +45,7 @@ Gambit and the changes we maintain in this fork.
+ | [C UTF-8 results](#c-utf-8-results) | Preserve the suffix after malformed bytes in UTF-8 strings returned from C | Gerbil fork only |
+ | [I/O waiters](#io-waiters) | Grow the scheduler's scratch arrays for large wait sets | Gerbil fork only |
+ | [epoll in js](#waiting-for-devices-with-epoll) | [js] Keep epoll off on the universal targets: since it came, a program in js stopped at its start | Gerbil fork only |
++| [Latin-1 runtime](#a-latin-1-runtime) | [js] Keep the runtime's JavaScript in Latin-1 once minified: the `prompt` cursor U+258B is parsed when it's needed | no PR yet |
+ 
+ When you add a fix, commit it with its tests, and then add it to this table. When Gambit merges one,
+ write that here too: the next merge of upstream may conflict with our version, and then upstream's
+@@ -276,3 +277,18 @@ it.
+ `tests/unit-tests/11-network/epoll.scm` runs with and without it, and changes
+ from one to the other while threads wait. To run all tests with it, set
+ `GAMBOPT=epoll=yes`.
++
++## A Latin-1 runtime
++
++V8 stores the source of a script as a string of 8-bit characters, unless one
++of them is above U+00FF; then the whole string has 16 bits a character. The
++runtime had one: the cursor that the console of a web page shows in its
++`prompt`. The source said `'\u258b'`, but minifiers write that, and
++`String.fromCharCode(0x258b)` or `parseInt` of it, as the character, so the
++runtime of a Gerbil web page took 26 MB instead of 13. The console now gets
++the cursor from `JSON.parse`, which they leave alone; it looks the same, and
++it no longer depends on the charset of the page.
++
++From the root of a Gambit build, run `make _gambit.js` and then
++`./gambit-patches/test-js-latin1.sh`, or give it a file to check. It needs
++node, and it fails on a character above U+00FF and on an escape of one.
+diff --git a/gambit-patches/test-js-latin1.sh b/gambit-patches/test-js-latin1.sh
+new file mode 100755
+index 00000000..a13c2692
+--- /dev/null
++++ b/gambit-patches/test-js-latin1.sh
+@@ -0,0 +1,29 @@
++#!/bin/sh
++# © Gerbil contributors
++# Run from the root of a Gambit build, after `make _gambit.js`, or give the
++# file to check. The JavaScript of the runtime must stay in Latin-1, also once
++# minified: a single character above U+00FF makes V8 store the whole source
++# as a string of 16-bit characters, twice the memory. Minifiers turn an escape
++# such as \u258b into the character, so an escape above \u00ff fails too.
++set -eu
++if ! command -v node > /dev/null; then
++    echo "node not found, skipping the test"
++    exit 0
++fi
++node - "${1:-lib/_gambit.js}" <<'JS'
++const fs = require('fs');
++const file = process.argv[2];
++const text = fs.readFileSync(file, 'utf8');
++const found = [];
++for (const m of text.matchAll(/[^\x00-\xff]/gu)) found.push([m.index, m[0]]);
++// an escape that isn't itself escaped: an even number of backslashes before it
++for (const m of text.matchAll(/(?<!\\)(?:\\\\)*(\\u(?!00)[0-9a-fA-F]{4}|\\u\{0*[1-9a-fA-F][0-9a-fA-F]{2,}\})/g)) {
++  found.push([m.index, m[1]]);
++}
++for (const [at, what] of found) {
++  const line = text.slice(0, at).split('\n').length;
++  console.log(`FAILED: ${file}:${line}: ${JSON.stringify(what)} is above U+00FF`);
++}
++if (found.length) process.exit(1);
++console.log('latin-1 test passed');
++JS
+diff --git a/lib/_univlib.scm b/lib/_univlib.scm
+index 8fbde519..48722592 100644
+--- a/lib/_univlib.scm
++++ b/lib/_univlib.scm
+@@ -524,7 +524,11 @@ if (@os_web@) {
+ 
+       } else {
+ 
+-        var input = prompt(dev.decoder.decode(dev.wbuf) + '\\u258b                                                                                ');
++        // The cursor U+258B is parsed when it's needed: minifiers turn an escape or a call of
++        // String.fromCharCode into the character, and a character above U+00FF makes the
++        // engine store the whole runtime's source as a string of 16-bit characters.
++        var cursor = JSON.parse('\"\\\\u258b\"');
++        var input = prompt(dev.decoder.decode(dev.wbuf) + cursor + '                                                                                ');
+         dev.wbuf = new Uint8Array(0);
+         if (input === null) return 0; // cancel button gives EOF
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,109 @@
+# A faster start of Gerbil in JavaScript, on v0.19.1-staging with Gambit 906ef1b7 and
+# patches/gambit-*.patch (gerbil-patches: epoll off in js, a Latin-1 runtime, a hashed module
+# index) and patches/gerbil-*.patch (the pin, and finding modules gerbil-scheme has without a
+# search). "after" builds it with the JavaScript target and runs Gambit's tests of the patches,
+# the loader's test, the JavaScript packages' tests and make check; "before" builds staging as
+# it is. Both upload the packages' dist, to measure the start of a page with each.
+name: check
+on:
+  push:
+    branches: ["check/js-start"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  STAGING: 7eb9c9ec2dda528dac7e0515b5a872dbb9fb7cc1
+  GAMBIT_BASE: 906ef1b7b1a35deb679785bc8d6ed456ea0a581c
+  SRC: /var/tmp/gerbil
+  PREPARE: |
+    git clone https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
+    cd "$SRC"
+    git config --global user.name check
+    git config --global user.email check@localhost
+    git -c advice.detachedHead=false checkout -q "$STAGING"
+    git submodule update --init
+    if [ "$VERSION" = after ]; then
+      git -C src/gambit fetch -q origin gerbil-patches
+      git -C src/gambit -c advice.detachedHead=false checkout -q "$GAMBIT_BASE"
+      # the committer of the original, so that the commit is the one the patch of Gerbil pins
+      git -C src/gambit -c user.name="Drew Crampsie" -c user.email=me@drewc.ca \
+        am -k --committer-date-is-author-date "$GITHUB_WORKSPACE"/patches/gambit-*.patch
+      git am "$GITHUB_WORKSPACE"/patches/gerbil-*.patch
+      test "$(git rev-parse HEAD:src/gambit)" = "$(git -C src/gambit rev-parse HEAD)"
+      grep -F "default_gambit_tag=$(git -C src/gambit rev-parse HEAD)" configure
+    fi
+    git -C src/gambit log --oneline -4
+    git log --oneline -3
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [before, after]
+    name: ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 12.4.1 }
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
+          sudo mkdir -p "$SRC" && sudo chown "$USER" "$SRC" && rmdir "$SRC"
+      - uses: actions/checkout@v4
+      - run: eval "$PREPARE"
+      - name: Build (configure --enable-targets=js, make)
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= --enable-targets=js \
+            --with-gambit="$(git -C src/gambit rev-parse HEAD)"
+          git -C src/gambit log --oneline -1
+          make -j"$(nproc)"
+      - name: Gambit's tests of the patches
+        if: matrix.version == 'after'
+        working-directory: /var/tmp/gerbil/src/gambit
+        run: |
+          ./gambit-patches/test-js-end-of-program.sh
+          ./gambit-patches/test-js-latin1.sh
+          ./gambit-patches/test-module-index.sh
+      - name: The loader's test in C
+        working-directory: /var/tmp/gerbil
+        run: ./build.sh test gerbil/test/loader-test.ss
+      - name: Gerbil in JavaScript (build.sh build-js)
+        working-directory: /var/tmp/gerbil
+        run: ./run.sh src/gerbil/js/build.sh "$PWD/build-js"
+      - name: JavaScript packages (pnpm install, build)
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: |
+          pnpm install --no-frozen-lockfile
+          BUILD_DIR="$SRC/build-js" pnpm build
+      - name: The runtime in Latin-1
+        if: matrix.version == 'after'
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./src/gambit/gambit-patches/test-js-latin1.sh build-js/gerbil-scheme/gerbil.js
+          ./src/gambit/gambit-patches/test-js-latin1.sh src/gerbil/js/gerbil-scheme/dist/gerbil.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: js-dist-${{ matrix.version }}
+          path: |
+            /var/tmp/gerbil/src/gerbil/js/gerbil-*/dist
+            /var/tmp/gerbil/src/gerbil/js/gambit/*/dist
+          if-no-files-found: error
+          retention-days: 14
+      - name: JavaScript packages (pnpm test)
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil/src/gerbil/js
+        run: pnpm test
+      - name: make check
+        if: ${{ !cancelled() && matrix.version == 'after' }}
+        working-directory: /var/tmp/gerbil
+        run: make check

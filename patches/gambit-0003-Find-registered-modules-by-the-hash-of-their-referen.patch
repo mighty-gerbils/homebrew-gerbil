@@ -1,0 +1,206 @@
+From 0ebc6e3cc66de9cdf6b0fd5f6f0f93890e2a5f80 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Mon, 28 Dec 2026 11:29:58 -0700
+Subject: Find registered modules by the hash of their reference
+
+##lookup-registered-module and ##register-module-descr! went through the
+list of all the registered modules each time, so loading many modules at
+run time took time quadratic in their number: a web page of Gerbil in
+JavaScript with 216 modules of its library did 689 lookups through 170000
+cells. The cells of ##registered-modules are now also in 512 buckets by
+##symbol-hash of the reference. The list stays as it was, a removed module
+still leaves its cell with #f, and ##lookup-module still takes any list.
+
+gambit-patches/test-module-index.sh tests registering, registering again,
+removing and uninterned and other references, in gsi and in js.
+---
+ gambit-patches/README.md            | 15 ++++++
+ gambit-patches/test-module-index.sh | 80 +++++++++++++++++++++++++++++
+ lib/_kernel.scm                     | 40 ++++++++++++---
+ 3 files changed, 128 insertions(+), 7 deletions(-)
+ create mode 100755 gambit-patches/test-module-index.sh
+
+diff --git a/gambit-patches/README.md b/gambit-patches/README.md
+index 93b2cfa8..2434f954 100644
+--- a/gambit-patches/README.md
++++ b/gambit-patches/README.md
+@@ -46,6 +46,7 @@ Gambit and the changes we maintain in this fork.
+ | [I/O waiters](#io-waiters) | Grow the scheduler's scratch arrays for large wait sets | Gerbil fork only |
+ | [epoll in js](#waiting-for-devices-with-epoll) | [js] Keep epoll off on the universal targets: since it came, a program in js stopped at its start | Gerbil fork only |
+ | [Latin-1 runtime](#a-latin-1-runtime) | [js] Keep the runtime's JavaScript in Latin-1 once minified: the `prompt` cursor U+258B is parsed when it's needed | no PR yet |
++| [Module index](#finding-registered-modules) | Find a registered module by the hash of its reference, not by going through all of them | no PR yet |
+ 
+ When you add a fix, commit it with its tests, and then add it to this table. When Gambit merges one,
+ write that here too: the next merge of upstream may conflict with our version, and then upstream's
+@@ -292,3 +293,17 @@ it no longer depends on the charset of the page.
+ From the root of a Gambit build, run `make _gambit.js` and then
+ `./gambit-patches/test-js-latin1.sh`, or give it a file to check. It needs
+ node, and it fails on a character above U+00FF and on an escape of one.
++
++## Finding registered modules
++
++`##lookup-registered-module` went through the list of all the registered
++modules, and so did each registration, as it looks for the module first. A
++program that loads many modules at run time, as Gerbil's do in JavaScript,
++took time quadratic in their number: 689 lookups went through 170000 cells
++for a web page with 216 modules of Gerbil's library. The cells of
++`##registered-modules` are now also in 512 buckets by `##symbol-hash` of the
++reference. The list stays as it was, with a removed module's cell holding
++`#f`, and `##lookup-module` still takes any list.
++
++From the root of a Gambit build, run `./gambit-patches/test-module-index.sh`.
++It runs in gsi, and with node also in js, after `make _gambit.js`.
+diff --git a/gambit-patches/test-module-index.sh b/gambit-patches/test-module-index.sh
+new file mode 100755
+index 00000000..aac6e74f
+--- /dev/null
++++ b/gambit-patches/test-module-index.sh
+@@ -0,0 +1,80 @@
++#!/bin/sh
++# © Gerbil contributors
++# Run from the root of a Gambit build; for the js target, after `make _gambit.js`.
++# The registered modules are found by their reference, also after they are
++# registered again, removed and registered once more, and the old list stays
++# as it was. It runs in gsi, and compiled to js when node is there.
++set -eu
++root=$PWD
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT
++cat > "$work/index.scm" <<'SCM'
++(define failures 0)
++(define (check what ok)
++  (if (not ok)
++      (begin
++        (set! failures (+ failures 1))
++        (display "FAILED: ") (display what) (newline))))
++
++(define (ref i)
++  (string->symbol (string-append "test-module-index-" (number->string i))))
++(define n 3000)
++(define before (length ##registered-modules))
++(define modules
++  (let loop ((i 0) (acc '()))
++    (if (< i n)
++        (loop (+ i 1) (cons (##register-module-descr! (ref i) (vector 'descr i)) acc))
++        (reverse acc))))
++
++(check "each is found"
++       (let loop ((i 0) (lst modules))
++         (or (null? lst)
++             (and (eq? (##lookup-registered-module (ref i)) (car lst))
++                  (loop (+ i 1) (cdr lst))))))
++(check "the list has them" (= (length ##registered-modules) (+ before n)))
++(check "an unknown one isn't" (not (##lookup-registered-module 'test-module-index-none)))
++(check "the old way finds the same"
++       (eq? (car (##lookup-module (ref 7) ##registered-modules)) (list-ref modules 7)))
++
++(define again (##register-module-descr! (ref 1) (vector 'descr 'again)))
++(check "registered again" (eq? (##lookup-registered-module (ref 1)) again))
++(check "in the same cell" (= (length ##registered-modules) (+ before n)))
++
++(##remove-registered-module (ref 2))
++(check "removed" (not (##lookup-registered-module (ref 2))))
++(check "the others stay" (eq? (##lookup-registered-module (ref 3)) (list-ref modules 3)))
++(define back (##register-module-descr! (ref 2) (vector 'descr 'back)))
++(check "registered after it was removed" (eq? (##lookup-registered-module (ref 2)) back))
++(check "in a new cell" (= (length ##registered-modules) (+ before n 1)))
++
++(define other (string->uninterned-symbol (symbol->string (ref 4))))
++(check "an uninterned symbol of the same name isn't it"
++       (not (##lookup-registered-module other)))
++(define other-module (##register-module-descr! other (vector 'descr 'other)))
++(check "it is another module" (eq? (##lookup-registered-module other) other-module))
++(check "and the first stays" (eq? (##lookup-registered-module (ref 4)) (list-ref modules 4)))
++
++(define key (list 'not 'a 'symbol))
++(define key-module (##register-module-descr! key (vector 'descr 'key)))
++(check "a reference that isn't a symbol" (eq? (##lookup-registered-module key) key-module))
++(check "is compared with eq?" (not (##lookup-registered-module (list 'not 'a 'symbol))))
++
++(check "the runtime's own modules are there"
++       (or (##lookup-registered-module '_kernel) (##lookup-registered-module '_gambit)))
++
++(if (= failures 0)
++    (begin (display "module index tests passed") (newline))
++    (exit 1))
++SCM
++
++status=0
++"$root/gsi/gsi" -:~~bin="$root/bin",~~lib="$root/lib",~~include="$root/include" \
++    "$work/index.scm" || status=1
++if command -v node > /dev/null; then
++    "$root/gsc/gsc" -:~~bin="$root/bin",~~lib="$root/lib",~~include="$root/include" \
++        -f -target js -exe -o "$work/index.js" "$work/index.scm"
++    node "$work/index.js" || status=1
++else
++    echo "node not found, skipping the test in js"
++fi
++exit $status
+diff --git a/lib/_kernel.scm b/lib/_kernel.scm
+index a344b8d4..1d857910 100644
+--- a/lib/_kernel.scm
++++ b/lib/_kernel.scm
+@@ -5213,14 +5213,36 @@ end-of-code
+  (lambda ()
+    (##exit-cleanup)))
+ 
+-(define ##registered-modules '()) ;; collection of modules registered in the system
++;; Collection of modules registered in the system.  A module removed with
++;; ##remove-registered-module leaves its cell, with #f in it.
++(define ##registered-modules '())
++
++;; The cells of ##registered-modules, in buckets by the hash of their module
++;; reference: a program with many modules looks them up often, and going
++;; through the list each time takes time quadratic in their number.
++(define ##registered-modules-index (##make-vector 512 '()))
++
++(define-prim (##registered-modules-bucket module-ref)
++  (if (##symbol? module-ref)
++      (##fxand (##symbol-hash module-ref) 511)
++      0))
++
++(define-prim (##lookup-registered-module-cell module-ref)
++  (let loop ((lst (##vector-ref ##registered-modules-index
++                                (##registered-modules-bucket module-ref))))
++    (if (##pair? lst)
++        (let ((module (##car (##car lst))))
++          (if (and module (##eq? module-ref (macro-module-module-ref module)))
++              (##car lst)
++              (loop (##cdr lst))))
++        #f)))
+ 
+ (define-prim (##lookup-registered-module module-ref)
+-  (let ((x (##lookup-module module-ref ##registered-modules)))
++  (let ((x (##lookup-registered-module-cell module-ref)))
+     (and x (##car x))))
+ 
+ (define-prim (##remove-registered-module module-ref)
+-  (let ((x (##lookup-module module-ref ##registered-modules)))
++  (let ((x (##lookup-registered-module-cell module-ref)))
+     (and x (##set-car! x #f))))
+ 
+ (define-prim (##lookup-module module-ref modules)
+@@ -5237,12 +5259,16 @@ end-of-code
+   (let* ((module
+           (macro-make-module module-ref module-descr))
+          (x
+-          (##lookup-module module-ref ##registered-modules)))
++          (##lookup-registered-module-cell module-ref)))
+     (if x
+         (##set-car! x module)
+-        (set! ##registered-modules
+-              (##cons module
+-                      ##registered-modules)))
++        (let ((cell (##cons module ##registered-modules))
++              (i (##registered-modules-bucket module-ref)))
++          (set! ##registered-modules cell)
++          (##vector-set! ##registered-modules-index
++                         i
++                         (##cons cell
++                                 (##vector-ref ##registered-modules-index i)))))
+     module))
+ 
+ (define-prim (##register-module-descrs module-descrs)
+-- 
+2.56.1
+
