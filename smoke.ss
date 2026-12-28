@@ -97,7 +97,8 @@
          (waiter (spawn (lambda () (Process-wait (job-child job)))))
          (status (thread-join! waiter seconds 'timeout)))
     (when (eq? status 'timeout) (fail job "timeout"))
-    (thread-join! (job-thread job) 10 #f)
+    ;; A server that keeps the output open would let every reader wait, such as SSH.
+    (when (eq? (thread-join! (job-thread job) 10 'timeout) 'timeout) (fail job "its output stays open"))
     (show job)
     (displayln "status " status)
     (unless (eqv? (ProcessExit-code status) 0) (fail job ["exit status" status]))

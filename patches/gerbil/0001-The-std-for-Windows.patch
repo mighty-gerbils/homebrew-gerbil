@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 17:42:12 -0700
+Date: Sun, 27 Dec 2026 18:02:43 -0700
 Subject: [PATCH] The std for Windows
 
 ---
@@ -50,7 +50,7 @@ Subject: [PATCH] The std for Windows
  src/std/ensemble/server/bundle.ss             |   7 +-
  src/std/ensemble/server/config-test.ss        |  45 +-
  src/std/ensemble/server/config.ss             |  29 +-
- src/std/ensemble/server/deploy.ss             |  40 +-
+ src/std/ensemble/server/deploy.ss             |  59 +-
  src/std/ensemble/server/deployment.md         |   3 +-
  src/std/ensemble/server/local-runner.ss       |  18 +
  src/std/ensemble/server/release.ss            |  29 +-
@@ -117,8 +117,8 @@ Subject: [PATCH] The std for Windows
  src/std/os/exec-test.ss                       |   4 +-
  src/std/os/exec.md                            |   3 +
  src/std/os/exec.ss                            |   9 +
- src/std/os/fcntl.md                           |   4 +
- src/std/os/fcntl.ss                           | 118 +++-
+ src/std/os/fcntl.md                           |  16 +-
+ src/std/os/fcntl.ss                           | 123 +++-
  src/std/os/file.md                            |   9 +
  src/std/os/file.ss                            | 271 +++++++-
  src/std/os/flock.md                           |   4 +
@@ -134,6 +134,7 @@ Subject: [PATCH] The std for Windows
  src/std/os/memory.md                          |   7 +-
  src/std/os/pid.md                             |   2 +
  src/std/os/pid.ss                             |  25 +-
+ src/std/os/pipe-test.ss                       |   4 +
  src/std/os/pipe.md                            |   2 +
  src/std/os/pipe.ss                            |  13 +-
  src/std/os/private-test.ss                    | 129 ++++
@@ -186,7 +187,7 @@ Subject: [PATCH] The std for Windows
  src/tools/gxtags.ss                           |   3 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 182 files changed, 6955 insertions(+), 776 deletions(-)
+ 183 files changed, 6994 insertions(+), 777 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
@@ -2918,7 +2919,7 @@ index 4ed8f542c..53a4c34c4 100644
                    (walk child (string-append name "/" entry) names))
                   ((regular)
 diff --git a/src/std/ensemble/server/deploy.ss b/src/std/ensemble/server/deploy.ss
-index 6acef9034..b8bb149da 100644
+index 6acef9034..9907257ed 100644
 --- a/src/std/ensemble/server/deploy.ss
 +++ b/src/std/ensemble/server/deploy.ss
 @@ -2,6 +2,7 @@
@@ -2929,15 +2930,17 @@ index 6acef9034..b8bb149da 100644
          :std/encoding/hex
          :std/error
          :std/io
-@@ -13,6 +14,7 @@
+@@ -12,7 +13,9 @@
+         (only-in :std/ensemble/host/interface Resolver Resolver-add-host!)
          (only-in :std/ensemble/host/resolver/interface actor:/ensemble/resolver)
          :std/os/device
++        (only-in :std/os/fcntl fcntl-getfd fcntl-setfd! fcntl-clearfd! FD_CLOEXEC)
          (only-in :std/os/file same-file-mount?)
 +        (only-in :std/os/link path-type delete-link)
          :std/os/flock
          :std/serde/interface
          :std/serde/deserialize
-@@ -57,7 +59,7 @@
+@@ -57,7 +60,7 @@
  (def (file-hash path)
    (and (file-exists? path #f)
         (begin
@@ -2946,7 +2949,7 @@ index 6acef9034..b8bb149da 100644
             (raise-context-error deploy-server! "expected a regular managed file" path))
           (release-file-digest path))))
  
-@@ -84,9 +86,9 @@
+@@ -84,9 +87,9 @@
  ;; Verify the whole tree before detaching it. Check mount boundaries again
  ;; during removal. Symbolic links are unlinked as directory entries.
  (def (walk-purge-tree! path home-mount remove? mounted!)
@@ -2958,7 +2961,7 @@ index 6acef9034..b8bb149da 100644
       ((not (same-file-mount? home-mount path)) (mounted! path))
       ((eq? kind 'directory)
        (for (name (directory-files [path: path ignore-hidden: 'dot-and-dot-dot]))
-@@ -100,13 +102,13 @@
+@@ -100,13 +103,13 @@
    (let* ((path (path-strip-trailing-directory-separator (path-expand directory)))
           (home (path-strip-trailing-directory-separator (path-normalize path #f)))
           (parent (path-directory home)))
@@ -2974,7 +2977,25 @@ index 6acef9034..b8bb149da 100644
            (raise-context-error purge-deployed-server! "expected a regular deployment file" file))))
      (with-home-lock home "deploy/lock"
        (lambda ()
-@@ -143,11 +145,19 @@
+@@ -140,14 +143,40 @@
+                       (raise-context-error purge-deployed-server! "mounted storage in detached home" path)))))))))))
+   (void))
+ 
++(cond-expand
++  (windows
++   ;; Gambit's child gets every handle that can be inherited, also the standard output of this
++   ;; command. The runner would keep it open, and who reads it would wait for its end forever.
++   (def (call-without-inherited-output (thunk : :procedure))
++     (let (fds (filter (lambda (fd)
++                         (try (fxzero? (fcntl-getfd fd))
++                              (catch (_) #f))) ; it can be closed
++                       '(0 1)))
++       (dynamic-wind
++         (lambda () (for-each (cut fcntl-setfd! <> FD_CLOEXEC) fds))
++         thunk
++         (lambda () (for-each fcntl-clearfd! fds))))))
++  (else))
++
  (def (start! home passphrase (started close-port))
    ;; The runner outlives the deploying command. Redirect fd 2 before exec so
    ;; SSH can deliver EOF at readiness and startup diagnostics stay in the home.
@@ -2984,13 +3005,16 @@ index 6acef9034..b8bb149da 100644
 -                                         (path-expand home)]
 -                             stdin-redirection: #t stdout-redirection: #t stderr-redirection: #f]))
 +  ;; There is no shell on Windows: the runner redirects fd 2 when it starts.
-+  (let (child (open-process
-+               (cond-expand
-+                 (windows
-+                  [path: (path-expand "~~bin/gxrun") directory: home
-+                   arguments: ["std/ensemble/server/local-runner" (path-expand home)]
-+                   stdin-redirection: #t stdout-redirection: #t stderr-redirection: #f])
-+                 (else
++  (let (child (cond-expand
++                (windows
++                 (call-without-inherited-output
++                  (lambda ()
++                    (open-process
++                     [path: (path-expand "~~bin/gxrun") directory: home
++                      arguments: ["std/ensemble/server/local-runner" (path-expand home)]
++                      stdin-redirection: #t stdout-redirection: #t stderr-redirection: #f]))))
++                (else
++                 (open-process
 +                  [path: "/bin/sh" directory: home
 +                   arguments: ["-c" "exec \"$@\" 2>>deploy/runner.log" "ensemble-runner"
 +                               (path-expand "~~bin/gxrun") "std/ensemble/server/local-runner"
@@ -2999,7 +3023,7 @@ index 6acef9034..b8bb149da 100644
      (try
        (begin
          (write-subu8vector passphrase 0 (u8vector-length passphrase) child)
-@@ -194,7 +204,7 @@
+@@ -194,7 +223,7 @@
                     (map (match <> ([name bytes]
                                      (unless (or (string-prefix? "/app/" name) (string-prefix? "/sys/" name))
                                        (raise-bad-argument deploy-server! "service name" name))
@@ -3008,7 +3032,7 @@ index 6acef9034..b8bb149da 100644
                          release.configs))))
          (values (Revision did: did operator: operator aliases: aliases registries: registries
                            files: (map (match <> ([path bytes] (cons path (checksum bytes)))) files)
-@@ -262,7 +272,7 @@
+@@ -262,7 +291,7 @@
    (unless (file-exists? path) (write-config-bytes! home path bytes)))
  
  (def (write-config-bytes! home path bytes)
@@ -3017,7 +3041,7 @@ index 6acef9034..b8bb149da 100644
    (call-with-temporary-file-name (path-expand ".deploy-" home)
      (lambda (tmp)
        (write-file-u8vector [path: tmp permissions: #o600] bytes)
-@@ -285,12 +295,12 @@
+@@ -285,12 +314,12 @@
    (if live? (install!) (with-home-lock home "server.lock" install!)))
  
  (def (initialize! home (release : ServerRelease) operator secret)
@@ -3032,7 +3056,7 @@ index 6acef9034..b8bb149da 100644
          (let* ((bytes (read-file-u8vector (server-config-path tmp))) (digest (checksum bytes)))
            (save-blob! tmp (blob-path tmp digest) bytes)
            (write-config-object! tmp (state-path tmp)
-@@ -554,7 +564,7 @@
+@@ -554,7 +583,7 @@
                  (if (file-exists? root)
                    (verify-server-release! root release)
                    (begin
@@ -6817,10 +6841,27 @@ index 8fc6cf108..32f1eaa5c 100644
  ;; Suspend Gambit's process heartbeat so it cannot kill the replacement with
  ;; SIGVTALRM (SIGALRM on platforms using a real-time heartbeat). On failure,
 diff --git a/src/std/os/fcntl.md b/src/std/os/fcntl.md
-index ca0eaad88..b4c836ce4 100644
+index ca0eaad88..db1ed4432 100644
 --- a/src/std/os/fcntl.md
 +++ b/src/std/os/fcntl.md
-@@ -43,6 +43,10 @@ Pass `FD_CLOEXEC` to `fcntl-setfd!` to close the descriptor on exec.
+@@ -2,7 +2,7 @@
+ 
+ ## Overview
+ 
+-Inspect or add flags to a native file descriptor. Both setters read the current flags and combine them with the supplied mask using bitwise OR. They cannot clear a flag.
++Inspect or add flags to a native file descriptor. Both setters read the current flags and combine them with the supplied mask using bitwise OR. They cannot clear a flag; `fcntl-clearfd!` clears all descriptor flags.
+ 
+ Two sets of flags matter when launching a child. Close-on-exec belongs to the
+ descriptor. Nonblocking I/O belongs to the open file description and is
+@@ -23,6 +23,7 @@ visible through duplicated descriptors.
+ | Binding | Purpose |
+ | --- | --- |
+ | [`FD_CLOEXEC`](#fd_cloexec), [`O_NONBLOCK`](#fd_cloexec) | Identify flags. |
++| [`fcntl-clearfd!`](#fcntl-clearfd) | Clear the descriptor flags. |
+ | [`fcntl-getfd`](#fcntl-getfd) | Read descriptor flags. |
+ | [`fcntl-getfl`](#fcntl-getfl) | Read file status flags. |
+ | [`fcntl-setfd!`](#fcntl-setfd) | Add descriptor flags. |
+@@ -43,8 +44,21 @@ Pass `FD_CLOEXEC` to `fcntl-setfd!` to close the descriptor on exec.
  Pass `O_NONBLOCK` to `fcntl-setfl!` to enable nonblocking I/O.
  On the JavaScript target the accessors return zero and setters have no effect.
  
@@ -6830,9 +6871,20 @@ index ca0eaad88..b4c836ce4 100644
 +
  ### Procedures
  
++#### fcntl-clearfd!
++
++```scheme def
++(def (fcntl-clearfd! (fd : :fixnum))
++  => :void)
++```
++
++Clears all descriptor flags, so that a child inherits the descriptor again.
++
  #### fcntl-getfd
+ 
+ ```scheme def
 diff --git a/src/std/os/fcntl.ss b/src/std/os/fcntl.ss
-index 101171919..b1fcc1753 100644
+index 101171919..43d5044f8 100644
 --- a/src/std/os/fcntl.ss
 +++ b/src/std/os/fcntl.ss
 @@ -11,9 +11,15 @@
@@ -6854,7 +6906,16 @@ index 101171919..b1fcc1753 100644
  
  (def (fcntl-getfd (fd : :fixnum))
    => :fixnum
-@@ -29,18 +35,100 @@
+@@ -25,22 +31,109 @@
+          (flags   (fxior flags current)))
+     (do-syscall (__fcntl2 fd F_SETFD flags))))
+ 
++;; Clear all descriptor flags, so that a child inherits the descriptor again.
++(def (fcntl-clearfd! (fd : :fixnum))
++  => :void
++  (do-syscall (__fcntl2 fd F_SETFD 0)))
++
+ (cond-expand
    (,(compilation-target? C)
     (import :std/ffi)
     (C-ffi-macrology)
@@ -8083,6 +8144,21 @@ index ab85cc059..b405717fd 100644
 +   (def-C-lambda getppid () int "gerbil_getppid"))
 +  (else
 +   (def-C-lambda getppid () int)))
+diff --git a/src/std/os/pipe-test.ss b/src/std/os/pipe-test.ss
+index 35fb02d01..6e44a6e4a 100644
+--- a/src/std/os/pipe-test.ss
++++ b/src/std/os/pipe-test.ss
+@@ -78,6 +78,10 @@
+          (check (FileDevice? output) => #t)
+          (check (fxzero? (fxand (fcntl-getfl (OSDevice-fd output)) O_NONBLOCK)) => #f)
+          (check (fxzero? (fxand (fcntl-getfd input-fd) FD_CLOEXEC)) => #t)
++         (fcntl-setfd! input-fd FD_CLOEXEC)
++         (check (fxzero? (fxand (fcntl-getfd input-fd) FD_CLOEXEC)) => #f)
++         (fcntl-clearfd! input-fd)
++         (check (fxzero? (fxand (fcntl-getfd input-fd) FD_CLOEXEC)) => #t)
+          (check (fxzero? (fxand (fcntl-getfd (OSDevice-fd output)) FD_CLOEXEC)) => #t)
+          (finally
+           (close-pipe-end input-fd)
 diff --git a/src/std/os/pipe.md b/src/std/os/pipe.md
 index 7959c697e..e950354e2 100644
 --- a/src/std/os/pipe.md
