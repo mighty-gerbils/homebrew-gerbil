@@ -898,7 +898,7 @@ index e2097f501..fc4aec7d3 100644
  (def (module-file name) (string-append "std/" name ".ss"))
  
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index cfb6b94d6..de624864f 100644
+index cfb6b94d6..d184d965c 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
 @@ -301,51 +301,111 @@
@@ -1057,6 +1057,37 @@ index cfb6b94d6..de624864f 100644
  
  (def (must-compile-and-execute path (dependencies []) (inspect-source #f))
    (let ((output-dir (make-temporary-file-name "compiler.out"))
+@@ -540,22 +600,25 @@
+       (call-with-temporary-directory "gxc-phase-data"
+         (lambda (dir)
+           (def src (path-expand "compiler-test-support/phase-data-provider.ss" (this-source-directory)))
+-          (def (data-forms compile name opts)
++          (def (data-forms compile name)
+             (let (out (path-expand name dir))
+               (parameterize ((current-expander-context (make-top-context)))
+-                (compile src [output-dir: out opts ...]))
++                (compile out))
+               (map (lambda (section)
+                      (let (code (call-with-input-file
+                                     (path-expand (string-append "test/phase-data-provider~" section ".scm") out)
+                                   read-all))
+                        (length (append (forms 'gx#phase-quotes code) (forms 'gx#phase-value code)))))
+                    '("0" "1" "0~types"))))
+-          (with ([runtime syntax types] (data-forms compile-module-source "native" []))
++          (with ([runtime syntax types] (data-forms (lambda (out) (compile-module-source src [output-dir: out])) "native"))
+             (check runtime => 0)
+             (check syntax ? positive?)
+             (check types ? positive?))
+-          (check (data-forms compile-module "scheme" [keep-scm: #t]) => '(0 0 0))
+-          (check (data-forms compile-module-source "js" [target: 'js]) => '(0 0 0)))))
++          (check (data-forms (lambda (out) (compile-module src [output-dir: out keep-scm: #t])) "scheme")
++                 => '(0 0 0))
++          ;; a process can't use a module for two targets
++          (check (data-forms (lambda (out) (run-process ["gxc" "-target" "js" "-S" "-d" out src])) "js")
++                 => '(0 0 0)))))
+     (test-case "types, interfaces, marks and phases across modules"
+       (must-compile-and-execute "compiler-test-support/phase-data-client.ss"
+         ["compiler-test-support/phase-data-provider.ss"]))))
 diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
 index bb137d6a4..ed38a8569 100644
 --- a/src/gerbil/test/gxc-test.ss
@@ -1622,86 +1653,28 @@ index 8fc6cf108..c9f83cba6 100644
 +   (def-js-missing "JavaScript can't duplicate file descriptors"
 +     __dup2-syscall)))
 diff --git a/src/std/os/hostname.ss b/src/std/os/hostname.ss
-index 5832bfdab..6e6f86efd 100644
+index 209bba33d..ec32c4171 100644
 --- a/src/std/os/hostname.ss
 +++ b/src/std/os/hostname.ss
-@@ -1,17 +1,9 @@
+@@ -1,8 +1,6 @@
  ;;; -*- Gerbil -*-
  ;;; © vyzo
  ;;; Host identification
 -(import (only-in :std/error raise-io-error)
--        (only-in :std/ffi C-include)
--        (only-in :std/ffi/pointer def-C-fun))
+-        (only-in :std/C/import def-C-header))
  (export hostname
          hostid)
  
--(C-include "<unistd.h>")
--
--(def-C-fun gethostname ((bytes char*) size_t) int)
--(def-C-fun gethostid () long)
--
- (def +hostname+ #f)
- (def +hostid+   #f)
+@@ -29,6 +27,9 @@
  
-@@ -23,20 +15,6 @@
-       (set! +hostname+ name)
-       name)))
- 
--(def (read-hostname)
--  => :string
--  (let (buf (make-u8vector 1024 0))
--    (unless (zero? (gethostname buf (u8vector-length buf)))
--      (raise-io-error hostname "gethostname failed"))
--    ;; Some systems report success even when the name was truncated.
--    (let loop ((i 0))
--      (cond
--       ((= i (u8vector-length buf))
--        (raise-io-error hostname "Hostname was truncated"))
--       ((zero? (u8vector-ref buf i))
--        (utf8->string buf 0 i))
--       (else (loop (+ i 1)))))))
--
- (def (hostid)
-   => :string
-   (if +hostid+
-@@ -46,3 +24,37 @@
-            (hid  (string-append name "+" (number->string id))))
-       (set! +hostid+ hid)
-       hid)))
-+
-+(cond-expand
-+  (,(compilation-target? C)
+ (cond-expand
+   (,(compilation-target? C)
 +   (import (only-in :std/error raise-io-error)
-+           (only-in :std/ffi C-include)
-+           (only-in :std/ffi/pointer def-C-fun))
++           (only-in :std/C/import def-C-header))
 +
-+   (C-include "<unistd.h>")
-+
-+   (def-C-fun gethostname ((bytes char*) size_t) int)
-+   (def-C-fun gethostid () long)
-+
-+   (def (read-hostname)
-+     => :string
-+     (let (buf (make-u8vector 1024 0))
-+       (unless (zero? (gethostname buf (u8vector-length buf)))
-+         (raise-io-error hostname "gethostname failed"))
-+       ;; Some systems report success even when the name was truncated.
-+       (let loop ((i 0))
-+         (cond
-+          ((= i (u8vector-length buf))
-+           (raise-io-error hostname "Hostname was truncated"))
-+          ((zero? (u8vector-ref buf i))
-+           (utf8->string buf 0 i))
-+          (else (loop (+ i 1))))))))
-+  (,(compilation-target? js)
-+   (def (read-hostname)
-+     => :string
-+     (: (or (##inline-host-expression
-+             "@host2scm@(globalThis.process?.getBuiltinModule?.('os')?.hostname() ?? false)")
-+            (error "JavaScript has no host name here"))
-+        :string))
-+   (def (gethostid)
-+     (error "JavaScript has no host id"))))
+    (def-C-header "unistd.h" only: (gethostname gethostid))
+ 
+    (def (read-hostname)
 diff --git a/src/std/os/memory-native.ss b/src/std/os/memory-native.ss
 index 125e4cbba..f198a7723 100644
 --- a/src/std/os/memory-native.ss
