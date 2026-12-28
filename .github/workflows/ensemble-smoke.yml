@@ -1,0 +1,43 @@
+# smoke.ss with the zip of a run of the branch windows/std.
+name: windows-ensemble-smoke
+on:
+  push:
+    branches: [windows/ensemble-smoke]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: unzip
+          pacboy: gcc:p pkgconf:p openssl:p zlib:p sqlite3:p
+      - uses: actions/download-artifact@v7
+        with:
+          name: gerbil-windows-x86_64
+          run-id: 52186577121
+          github-token: ${{ github.token }}
+          path: zip
+      - run: |
+          set -eux
+          mkdir -p /d/g /d/home
+          cd /d/g; unzip -q "$(cygpath -u "$GITHUB_WORKSPACE")"/zip/*.zip; mv gerbil-*-windows-x86_64 gerbil
+          ls gerbil/bin
+          export PATH=/d/g/gerbil/bin:$PATH
+          cd "$(cygpath -u "$GITHUB_WORKSPACE")"
+          gxi.exe -e '(import "smoke.ss")' -e '(main "D:/g/gerbil/bin/gxensemble.exe" "D:/home")' < /dev/null
+      - if: always()
+        run: |
+          find /d/home -type f | head -60
+          for f in $(find /d/home -name '*.log'); do echo "== $f"; tail -40 "$f"; done
+          tasklist | grep -i gx || true
