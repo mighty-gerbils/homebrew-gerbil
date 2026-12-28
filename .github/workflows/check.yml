@@ -1,0 +1,58 @@
+# #1908 and #1914 merged with v0.19.1-staging, pinning Gambit 906ef1b7
+# (gerbil-patches with #30 and #38): the build, Gambit's tests, pipe-test, make check.
+name: check
+on:
+  push:
+    branches: ["check/device-merged"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  GAMBIT: 906ef1b7b1a35deb679785bc8d6ed456ea0a581c
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "1908", ref: ffb4d9250e312fc3895c5546c81b3adfd85c27d2 }
+          - { name: "1914", ref: 734568567d1c8ffb9da3de349705b51f5658a6b6 }
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+          git config --global --add safe.directory '*'
+      - name: Source
+        run: |
+          git clone https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git -c advice.detachedHead=false checkout -q ${{ matrix.ref }}
+          git log --oneline -3
+          test "$(git rev-parse HEAD:src/gambit)" = "$GAMBIT"
+          grep -F "default_gambit_tag=$GAMBIT" configure
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --with-gambit="$GAMBIT"
+          make -j4
+      - name: Gambit's raw device tests
+        working-directory: /var/tmp/gerbil/src/gambit
+        run: |
+          GAMBOPT="~~=$PWD" ./gambit-patches/test-raw-release.sh
+          GAMBOPT="~~=$PWD" ./gambit-patches/test-raw-ownership.sh
+      - name: std/os/pipe-test.ss
+        working-directory: /var/tmp/gerbil
+        run: ./build.sh test std/os/pipe-test.ss
+      - name: make check
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: make check
