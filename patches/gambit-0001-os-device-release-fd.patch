@@ -1,0 +1,259 @@
+From d1c67f00354956d3241c37ce85e4d3cc9b32c585 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Sun, 27 Dec 2026 23:33:04 -0700
+Subject: [PATCH] Add ##os-device-release-fd! to give a device's descriptor
+ back to its caller
+
+When making the port of a raw device fails after
+##os-device-open-raw-from-fd, the caller still owns the descriptor and
+closes it, but the device closes it again when it is collected or at
+exit, perhaps after the number went to another descriptor.
+
+##os-device-release-fd! clears the device's close direction and closes
+both of its stages, so no close, cleanup or finalization of the device
+closes the descriptor. The device stays in its group and keeps its
+finalizer: releasing it right away would mean invalidating the foreign
+wrapper too, or the finalizer would release it a second time, while
+___device_cleanup returns early for a device out of its group and
+would never free it. The finalizer, or the cleanup at exit, releases
+it once, as for any other device.
+
+gambit-patches/test-raw-release.sh checks the descriptor after a
+collection, after its number is reused, and at exit, with the control
+case of a device that keeps it.
+---
+ gambit-patches/README.md           |   1 +
+ gambit-patches/test-raw-release.sh | 142 +++++++++++++++++++++++++++++
+ lib/_kernel.scm                    |   5 +
+ lib/os_io.c                        |  22 +++++
+ lib/os_io.h                        |   4 +
+ 5 files changed, 174 insertions(+)
+ create mode 100755 gambit-patches/test-raw-release.sh
+
+diff --git a/gambit-patches/README.md b/gambit-patches/README.md
+index f4876604..0d04e619 100644
+--- a/gambit-patches/README.md
++++ b/gambit-patches/README.md
+@@ -37,6 +37,7 @@ Gambit and the changes we maintain in this fork.
+ | [End of program](#testing-the-end-of-a-program) | [js, python] Force the output of stdout and stderr when a program ends without calling `exit` | no PR yet |
+ | [File timestamps](#file-timestamps) | Preserve subsecond access, modification and change times in POSIX file-info | Gerbil fork only |
+ | [Raw descriptor ownership](test-raw-ownership.sh) | Leave the descriptor open for the caller when allocating the Scheme wrapper fails | Gerbil fork only |
++| [Releasing a raw descriptor](test-raw-release.sh) | `##os-device-release-fd!` gives the descriptor of a device back to the caller when making its port fails | Gerbil fork only |
+ | [#26](https://git.cons.io/mighty-gerbils/gambit/pulls/26) | Add a new top-level macro without copying the environment, which interpreted code kept alive | no PR yet |
+ | [`c7336750`](https://git.cons.io/mighty-gerbils/gambit/commit/c73367504afc57f02b5e0347e98cf2db07b03857) | Report the failure of the C compiler on Windows: [`gambuild-C.bat`](#small-faults-on-windows) always exited with 0 | no PR yet |
+ | [`73224ae9`](https://git.cons.io/mighty-gerbils/gambit/commit/73224ae96760d0ec941ab564dbc26482b54f1602) | Pass empty arguments, and arguments with a tab, to [processes on Windows](#small-faults-on-windows) | no PR yet |
+diff --git a/gambit-patches/test-raw-release.sh b/gambit-patches/test-raw-release.sh
+new file mode 100755
+index 00000000..7b3c115a
+--- /dev/null
++++ b/gambit-patches/test-raw-release.sh
+@@ -0,0 +1,142 @@
++#!/bin/sh
++# Run from a Gambit build directory after `make bootstrap`.
++# A raw device whose descriptor went back to the caller must not close it.
++set -eu
++gsc=${GSC:-./gsc/gsc}
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT
++
++cat > "$work/release.scm" <<'SCM'
++(##include "~~lib/_gambit#.scm")
++(c-declare #<<c-end
++#include <fcntl.h>
++#include <stdlib.h>
++#include <unistd.h>
++
++static int fds[2];
++static int released_fd, kept_fd;
++
++static void check_at_exit (void)
++{
++  if (fcntl (released_fd, F_GETFD) == -1)
++    _exit (3);
++  if (fcntl (kept_fd, F_GETFD) != -1)
++    _exit (4);
++}
++c-end
++)
++
++(define open-pipe (c-lambda () int "___return(pipe (fds));"))
++(define pipe-end (c-lambda (int) int "___return(fds[___arg1]);"))
++(define fd-open? (c-lambda (int) bool "___return(fcntl (___arg1, F_GETFD) != -1);"))
++(define close-fd (c-lambda (int) int "close"))
++(define dup2-fd (c-lambda (int int) int "dup2"))
++(define transfer (c-lambda (int int) bool #<<c-end
++char c = 'x';
++___return(write (___arg2, &c, 1) == 1 && read (___arg1, &c, 1) == 1 && c == 'x');
++c-end
++))
++
++(define (new-pipe)
++  (if (##fx= (open-pipe) 0)
++      (cons (pipe-end 0) (pipe-end 1))
++      (error "cannot make a pipe")))
++
++;; Open a device for fd, give its descriptor back to us when release?,
++;; and drop the device.
++(define (drop-device fd direction release?)
++  (let* ((flags (##make-psettings direction '() '()
++                                  (lambda () (error "bad settings"))
++                                  ##psettings->device-flags))
++         (dev (##os-device-open-raw-from-fd fd flags)))
++    (if (##fixnum? dev)
++        (error "cannot open a raw device" dev))
++    (if release?
++        (let ((e (##os-device-release-fd! dev)))
++          (if (##not (##eq? e 0))
++              (error "##os-device-release-fd! failed" e))))
++    #f))
++
++(define (collect)
++  (##gc)
++  (##gc))
++
++(define (check what ok)
++  (if (##not ok)
++      (begin
++        (display "FAIL: ")
++        (display what)
++        (newline)
++        (exit 1))))
++
++(for-each
++ (lambda (direction)
++   ;; a device that keeps its descriptor closes it when it is collected
++   (let ((p (new-pipe)))
++     (drop-device (car p) direction #f)
++     (collect)
++     (check (list "collected device closes its fd" direction)
++            (##not (fd-open? (car p))))
++     (close-fd (cdr p)))
++
++   ;; a released one leaves the open descriptor alone
++   (let ((p (new-pipe)))
++     (drop-device (car p) direction #t)
++     (collect)
++     (check (list "released fd stays open" direction) (fd-open? (car p)))
++     (check (list "released fd transfers" direction)
++            (transfer (car p) (cdr p)))
++     (close-fd (car p))
++     (close-fd (cdr p)))
++
++   ;; and the descriptor that reuses its number
++   (let ((p (new-pipe)))
++     (drop-device (car p) direction #t)
++     (close-fd (car p))
++     (close-fd (cdr p))
++     (let ((q (new-pipe)))
++       (if (##not (##fx= (car q) (car p)))
++           (begin
++             (dup2-fd (car q) (car p))
++             (close-fd (car q))))
++       (collect)
++       (check (list "reused fd stays open" direction) (fd-open? (car p)))
++       (check (list "reused fd transfers" direction)
++              (transfer (car p) (cdr q)))
++       (close-fd (car p))
++       (close-fd (cdr q)))))
++ '(1 2 3))
++
++;; The cleanup of the devices at exit closes the descriptor of a device
++;; that is still reachable, but not one that was released.
++(define kept-devices
++  (map (lambda (release?)
++         (let* ((p (new-pipe))
++                (flags (##make-psettings 1 '() '()
++                                         (lambda () (error "bad settings"))
++                                         ##psettings->device-flags))
++                (dev (##os-device-open-raw-from-fd (car p) flags)))
++           (if release? (##os-device-release-fd! dev))
++           (cons dev (car p))))
++       '(#t #f)))
++
++(check "the check at exit is registered"
++       ((c-lambda (int int) bool #<<c-end
++released_fd = ___arg1;
++kept_fd = ___arg2;
++___return(atexit (check_at_exit) == 0);
++c-end
++)
++        (cdr (car kept-devices))
++        (cdr (cadr kept-devices))))
++SCM
++
++"$gsc" -f -exe -o "$work/release" "$work/release.scm"
++status=0
++"$work/release" -:dq || status=$?
++case $status in
++  0) ;;
++  3) echo "FAIL: the cleanup at exit closed a released fd"; exit 1 ;;
++  4) echo "FAIL: the check at exit ran before the cleanup of the devices"; exit 1 ;;
++  *) exit $status ;;
++esac
+diff --git a/lib/_kernel.scm b/lib/_kernel.scm
+index b6bba36b..ad49aa11 100644
+--- a/lib/_kernel.scm
++++ b/lib/_kernel.scm
+@@ -4259,6 +4259,11 @@ end-of-code
+             scheme-object   ;; error code (fixnum)
+    "___os_device_close"))
+ 
++(define-prim ##os-device-release-fd!
++  (c-lambda (scheme-object) ;; dev
++            scheme-object   ;; error code (fixnum)
++   "___os_device_release_fd"))
++
+ (define-prim ##os-device-stream-seek
+   (c-lambda (scheme-object  ;; dev_condvar
+              scheme-object  ;; pos
+diff --git a/lib/os_io.c b/lib/os_io.c
+index ee71e36d..f75dd9d7 100644
+--- a/lib/os_io.c
++++ b/lib/os_io.c
+@@ -9868,6 +9868,28 @@ ___SCMOBJ direction;)
+ }
+ 
+ 
++/*
++ * Give the descriptor of a device that was never handed out back to
++ * the caller, after making the Scheme port for it failed.  The device
++ * stays in its group and its finalizer releases it as usual, but
++ * neither the finalizer nor the cleanup at exit closes the descriptor.
++ */
++
++___SCMOBJ ___os_device_release_fd
++   ___P((___SCMOBJ dev),
++        (dev)
++___SCMOBJ dev;)
++{
++  ___device *d = ___CAST(___device*,___FOREIGN_PTR_FIELD(dev));
++
++  d->close_direction = 0;
++  d->read_stage = ___STAGE_CLOSED;
++  d->write_stage = ___STAGE_CLOSED;
++
++  return ___FIX(___NO_ERR);
++}
++
++
+ /*   -   -   -   -   -   -   -   -   -   -   -   -   -   -   -   -   -   -   */
+ 
+ /* Stream device operations. */
+diff --git a/lib/os_io.h b/lib/os_io.h
+index ab23d259..e8a263d1 100644
+--- a/lib/os_io.h
++++ b/lib/os_io.h
+@@ -687,6 +687,10 @@ extern ___SCMOBJ ___os_device_close
+          ___SCMOBJ direction),
+         ());
+ 
++extern ___SCMOBJ ___os_device_release_fd
++   ___P((___SCMOBJ dev),
++        ());
++
+ /*   -   -   -   -   -   -   -   -   -   -   -   -   -   -   -   -   -   -   */
+ 
+ /* Stream device operations. */
+-- 
+2.56.1
+

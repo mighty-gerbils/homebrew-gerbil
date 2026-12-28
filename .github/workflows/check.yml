@@ -1,0 +1,89 @@
+# The release of a raw device's descriptor after its port failed: Gambit's
+# ##os-device-release-fd! (patches/gambit-*.patch, on fix-raw-descriptor-ownership,
+# mighty-gerbils/gambit#30) and its use in std/os/device (patches/gerbil-*.patch,
+# on v0.19.1-staging). "after" builds both and runs Gambit's test, std/os/pipe-test
+# and make check; "before" builds the same tree with std/os/device.ss of staging,
+# where the new cases of std/os/pipe-test must fail.
+name: check
+on:
+  push:
+    branches: ["check/device-release-fd"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  STAGING: e1582ae144d0d447c6b174d62adf1875b44670f2
+  GAMBIT_BASE: e74b20f9f2a327ace1e208c245cf3765461a7ecb
+  PREPARE: |
+    git clone https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+    cd /var/tmp/gerbil
+    git config --global user.name check
+    git config --global user.email check@localhost
+    git -c advice.detachedHead=false checkout -q "$STAGING"
+    git submodule update --init
+    git -C src/gambit fetch -q origin fix-raw-descriptor-ownership
+    git -C src/gambit -c advice.detachedHead=false checkout -q "$GAMBIT_BASE"
+    # the committer of the original, so that the commit is the one the patch of Gerbil pins
+    git -C src/gambit -c user.name="Drew Crampsie" -c user.email=me@drewc.ca \
+      am --committer-date-is-author-date "$GITHUB_WORKSPACE"/patches/gambit-*.patch
+    git am "$GITHUB_WORKSPACE"/patches/gerbil-*.patch
+    git -C src/gambit log --oneline -3
+    git log --oneline -2
+    test "$(git rev-parse HEAD:src/gambit)" = "$(git -C src/gambit rev-parse HEAD)"
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [after, before]
+    name: ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v4
+      - run: eval "$PREPARE"
+      - name: std/os/device.ss of staging
+        if: matrix.version == 'before'
+        working-directory: /var/tmp/gerbil
+        run: |
+          git checkout "$STAGING" -- src/std/os/device.ss
+          git diff --stat HEAD
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --with-gambit="$(git -C src/gambit rev-parse HEAD)"
+          git -C src/gambit log --oneline -1
+          make -j4
+      - name: Gambit's test of ##os-device-release-fd!
+        if: matrix.version == 'after'
+        working-directory: /var/tmp/gerbil/src/gambit
+        run: ./gambit-patches/test-raw-release.sh
+      - name: std/os/pipe-test.ss
+        if: matrix.version == 'after'
+        working-directory: /var/tmp/gerbil
+        run: ./build.sh test std/os/pipe-test.ss
+      - name: std/os/pipe-test.ss fails without the change
+        if: matrix.version == 'before'
+        working-directory: /var/tmp/gerbil
+        run: |
+          code=0
+          ./build.sh test std/os/pipe-test.ss > /tmp/pipe-test.log 2>&1 || code=$?
+          grep -a -E '^(ERROR|FAIL|MODULE|HARNESS)|^\*\*\* ' /tmp/pipe-test.log || true
+          echo "pipe-test exit: $code"
+          test $code -ne 0
+          grep -a -F 'ERROR CHECK (fcntl-getfd input)' /tmp/pipe-test.log
+          grep -a -F 'a failed raw device port does not close a reused descriptor' /tmp/pipe-test.log
+      - name: make check
+        if: matrix.version == 'after'
+        working-directory: /var/tmp/gerbil
+        run: make check
