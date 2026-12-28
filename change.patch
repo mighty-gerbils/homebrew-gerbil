@@ -1,3 +1,41 @@
+diff --git a/gambit-patches/README.md b/gambit-patches/README.md
+index 691e3a0e..4de264a9 100644
+--- a/gambit-patches/README.md
++++ b/gambit-patches/README.md
+@@ -40,6 +40,8 @@ Gambit and the changes we maintain in this fork.
+ | [`c7336750`](https://git.cons.io/mighty-gerbils/gambit/commit/c73367504afc57f02b5e0347e98cf2db07b03857) | Report the failure of the C compiler on Windows: [`gambuild-C.bat`](#small-faults-on-windows) always exited with 0 | no PR yet |
+ | [`73224ae9`](https://git.cons.io/mighty-gerbils/gambit/commit/73224ae96760d0ec941ab564dbc26482b54f1602) | Pass empty arguments, and arguments with a tab, to [processes on Windows](#small-faults-on-windows) | no PR yet |
+ | [`928c5aa5`](https://git.cons.io/mighty-gerbils/gambit/commit/928c5aa540ef905f447bf2c8287f69adf168501f) | End processes with [`##os-device-process-signal`](#small-faults-on-windows) on Windows | Gerbil fork only |
++| [Split UTF-16 characters](#characters-above-uffff-in-utf-16) | Wait for the second half of a UTF-16 surrogate pair | no PR yet |
++| [Windows console](#characters-above-uffff-in-utf-16) | Write and read all characters on a Windows console | no PR yet |
+ 
+ When you add a fix, commit it with its tests, and then add it to this table. When Gambit merges one,
+ write that here too: the next merge of upstream may conflict with our version, and then upstream's
+@@ -220,3 +222,24 @@ The third one needs a bootstrapped Gambit (`make bootstrap`, `make bootclean`,
+ twice, then `make core`, as in Gerbil's `build.sh`). The C files in the
+ repository are older than `_io.scm`, and a first `make core` uses them as they
+ are.
++
++## Characters above U+FFFF in UTF-16
++
++UTF-16 has two units for a character above U+FFFF, such as an emoji. When a
++port got the first unit alone, reading raised an error instead of waiting
++for the second. This is for all systems, and `make ut` runs
++`tests/unit-tests/09-io/split_char.scm` for it. An input that ends after the
++first unit is still an error.
++
++On a Windows console:
++
++- Output was UCS-2, so writing such a character raised an error, "Can't
++  convert to C char-string". It is UTF-16 now, as the wide functions of
++  Windows have it.
++- Input dropped each character that isn't on the keyboard, such as `→`.
++  Windows sends it with the release of the Alt key, and releases were
++  ignored.
++
++There is no unit test for the console, as Gambit can't start a program with
++a console of its own on Windows. To see it, type or paste such a character
++in `gsi`.
 diff --git a/lib/c_intf.c b/lib/c_intf.c
 index 5f882b8f..3b87f00e 100644
 --- a/lib/c_intf.c
@@ -73,10 +111,10 @@ index 7adb5a48..a6368a96 100644
  
 diff --git a/tests/unit-tests/09-io/split_char.scm b/tests/unit-tests/09-io/split_char.scm
 new file mode 100644
-index 00000000..9ea9bd67
+index 00000000..82ba7573
 --- /dev/null
 +++ b/tests/unit-tests/09-io/split_char.scm
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,49 @@
 +;;; A character whose bytes arrive in two parts is read like any other.
 +
 +(include "#.scm")
@@ -119,4 +157,10 @@ index 00000000..9ea9bd67
 +
 +   ;; and with something else there
 +
-+   (test-equal 'error (read-split 'UTF-16LE '#u8(#x3d #xd8) '#u8(#x41 #x00)))))
++   (test-equal 'error (read-split 'UTF-16LE '#u8(#x3d #xd8) '#u8(#x41 #x00)))
++   (test-equal 'error (read-split 'UTF-16BE '#u8(#xd8 #x3d) '#u8(#x00 #x41)))
++
++   ;; the second half alone doesn't wait for more
++
++   (test-equal 'error (read-split 'UTF-16LE '#u8(#x11 #xdd) '#u8(#x41 #x00)))
++   (test-equal 'error (read-split 'UTF-16BE '#u8(#xdd #x11) '#u8(#x00 #x41)))))
