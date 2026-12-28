@@ -18,7 +18,7 @@ done | tee "$logs/results.txt"
 
 # the tests of processes, more often; they fail on Windows before the change
 cd tests; failed=0
-for t1 in process_wait process_signal; do
+for t1 in process_wait process_signal rename_file unicode_above_bmp; do
   f=unit-tests/12-os/$t1.scm; [ -f $f ] || continue
   bad=0
   for i in 1 2 3 4 5 6 7 8 9 10; do

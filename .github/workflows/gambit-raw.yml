@@ -1,11 +1,11 @@
-# Raw devices for Windows in Gambit. The change is for https://git.cons.io/mighty-gerbils/gambit
+# Four changes to Gambit for Windows together. The change is for https://git.cons.io/mighty-gerbils/gambit
 # and upstream; GitHub only runs the builds and the tests.
-name: gambit-raw
+name: gambit-four
 
 on:
   push:
     branches:
-      - windows/gambit-raw
+      - windows/gambit-four
 
 permissions:
   contents: read
