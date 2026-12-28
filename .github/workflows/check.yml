@@ -1,63 +1,22 @@
-# Build Gerbil with the fallbacks for old versions of macOS: as it is, and as if the system had none of the newer names.
+# Which openssl a test finds on the Mac, and what a certificate authority made with it looks like to OpenSSL 3.
 name: check
 on:
   push:
-    branches: ["check/old-macos"]
+    branches: ["check/openssl-macos"]
 permissions:
   contents: read
-defaults:
-  run:
-    shell: bash -xeuo pipefail {0}
-env:
-  COMMIT: 7eb9c9ec2dda528dac7e0515b5a872dbb9fb7cc1
-  GERBIL_BUILD_CORES: 3
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: ubuntu-24.04, system: new}
-          - {os: ubuntu-24.04, system: old}
-          - {os: macos-15, system: old}
-    name: ${{ matrix.os }} ${{ matrix.system }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 350
-    env:
-      LANG: ${{ startsWith(matrix.os, 'macos') && 'en_US.UTF-8' || 'C.UTF-8' }}
+  look:
+    runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Packages for Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libsqlite3-dev libssl-dev pkg-config zlib1g-dev
-      - name: Packages for macOS
-        if: runner.os == 'macOS'
-        run: |
-          brew list pkgconf || brew install pkgconf
-          brew list openssl@3 || brew install openssl@3
-          brew list coreutils || brew install coreutils
-          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig" >> "$GITHUB_ENV"
-      - name: Source
-        run: |
-          top=$PWD
-          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$HOME/gerbil"
-          cd "$HOME/gerbil"
-          git checkout -q "$COMMIT"
-          git apply "$top"/patches/*.patch
-          if [ "${{ matrix.system }}" = old ]; then python3 "$top/old.py"; fi
-          git diff --stat
-      - name: Build
-        run: |
-          cd "$HOME/gerbil"
-          ./configure --prefix="$HOME/prefix" --enable-march=
-          make
-      - name: Tests
-        run: |
-          cd "$HOME/gerbil"
-          failed=
-          for t in os/time os/shared-memory os/pipe os/process os/pty os/exec misc/process net/ssl/authority time/date net/http/server/ban net/http/server/rate-limit; do
-            if ./build.sh test std/$t-test.ss > test.log 2>&1; then echo "ok $t"; else echo "FAILED $t"; tail -40 test.log; failed="$failed $t"; fi
+      - run: |
+          which -a openssl
+          P=$(brew --prefix openssl@3)
+          clang c.c -I$P/include -L$P/lib -lcrypto -o c
+          for o in $(which -a openssl | sort -u) $P/bin/openssl; do
+            echo "== $o $($o version -a | grep -E 'SSL|DIR')"
+            $o req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout k.pem -out c.pem -days 1 -subj /CN=Existing -addext basicConstraints=critical,CA:TRUE 2>&1 | tail -2
+            ./c c.pem
           done
-          [ -z "$failed" ]
