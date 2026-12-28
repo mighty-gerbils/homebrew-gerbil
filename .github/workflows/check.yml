@@ -41,6 +41,11 @@ jobs:
           run make -j"$(nproc)" stage1
           run make -j"$(nproc)"
           echo "RESULT built"
+      - name: Pack the build
+        run: tar cf - gerbil | zstd -q -T0 > gerbil.tar.zst; ls -la gerbil.tar.zst
+        shell: bash -eo pipefail {0}
+      - uses: actions/upload-artifact@v4
+        with: { name: build, path: gerbil.tar.zst, retention-days: 3, compression-level: 0 }
       - name: Tests
         working-directory: gerbil
         run: |

@@ -385,10 +385,10 @@ index 000000000..490ff50d0
 +  (list (util-version) (show (scale (b-point) 10 100)) (show-scaled (b-point) 3)))
 diff --git a/src/gerbil/test/import-map/demo.sh b/src/gerbil/test/import-map/demo.sh
 new file mode 100755
-index 000000000..9c7189ee5
+index 000000000..666a992a6
 --- /dev/null
 +++ b/src/gerbil/test/import-map/demo.sh
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,41 @@
 +#!/bin/sh
 +# Two versions of one package in one program: a needs util v1, b needs util v2.
 +# usage: demo.sh [work directory]    with gxi and gxc in the PATH
@@ -397,6 +397,8 @@ index 000000000..9c7189ee5
 +work=${1:-$(mktemp -d)}
 +mkdir -p "$work/src"
 +export GERBIL_PATH="$work/gerbil"
++# in the build tree, GERBIL_PATH isn't in the load path
++export GERBIL_LOADPATH="$GERBIL_PATH/lib"
 +
 +# util v1 becomes util@v1, and a's import map says that :util/core means :util@v1/core
 +gxi "$here/private-copy.ss" "$here/util-v1" util@v1 "$work/src/util@v1" "$here/a" "$work/src/a"
@@ -718,7 +720,7 @@ index 1ec684775..addfc26f5 100644
  
  See [how Gerbil derives library names](./module-system.md#how-gerbilpkg-determines-a-library-name)
 diff --git a/src/std/make-test.ss b/src/std/make-test.ss
-index d26c15efe..858e69501 100644
+index d26c15efe..ce7f9a7dc 100644
 --- a/src/std/make-test.ss
 +++ b/src/std/make-test.ss
 @@ -5,6 +5,7 @@
@@ -729,7 +731,15 @@ index d26c15efe..858e69501 100644
          (only-in :gerbil/expander/ast syntax-error?)
          (only-in :gerbil/compiler/base
            add-compile-job! execute-pending-compile-jobs!)
-@@ -234,6 +235,69 @@
+@@ -12,6 +13,7 @@
+           ModuleDependencies-id ModuleDependencies-imports
+           module-build-dependencies module-dependencies->datum datum->module-dependencies
+           dependency-graph-modules)
++        :std/iter
+         ./build-script
+         ./make)
+ (export make-test)
+@@ -234,6 +236,69 @@
         (finally (set-load-path! saved-load-path)))
        directory)))
  
@@ -799,7 +809,7 @@ index d26c15efe..858e69501 100644
  ;; Discovery runs in a child, but serial compilation uses the same parent
  ;; expander across builds. The primary source is an input even without includes.
  (def (test-module-link-options)
-@@ -937,6 +1001,8 @@
+@@ -937,6 +1002,8 @@
        (test-changed-source))
      (test-case "a module's -ld-options are recorded for executables that link it"
        (test-module-link-options))
