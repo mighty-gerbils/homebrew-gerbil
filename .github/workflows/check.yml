@@ -37,7 +37,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [after, before]
+        # before failed as it should in run 52240427439
+        version: [after]
     name: ${{ matrix.version }}
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
@@ -67,9 +68,9 @@ jobs:
       - name: Gambit's test of ##os-device-release-fd!
         if: matrix.version == 'after'
         working-directory: /var/tmp/gerbil/src/gambit
-        run: ./gambit-patches/test-raw-release.sh
+        run: GAMBOPT="~~=$PWD" ./gambit-patches/test-raw-release.sh
       - name: std/os/pipe-test.ss
-        if: matrix.version == 'after'
+        if: ${{ !cancelled() && matrix.version == 'after' }}
         working-directory: /var/tmp/gerbil
         run: ./build.sh test std/os/pipe-test.ss
       - name: std/os/pipe-test.ss fails without the change
@@ -84,6 +85,6 @@ jobs:
           grep -a -F 'ERROR CHECK (fcntl-getfd input)' /tmp/pipe-test.log
           grep -a -F 'a failed raw device port does not close a reused descriptor' /tmp/pipe-test.log
       - name: make check
-        if: matrix.version == 'after'
+        if: ${{ !cancelled() && matrix.version == 'after' }}
         working-directory: /var/tmp/gerbil
         run: make check
