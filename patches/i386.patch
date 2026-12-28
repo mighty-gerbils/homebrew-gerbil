@@ -1,0 +1,874 @@
+diff --git a/src/lang/c/memory.ss b/src/lang/c/memory.ss
+index 92bd8dee7..0186dc2dd 100644
+--- a/src/lang/c/memory.ss
++++ b/src/lang/c/memory.ss
+@@ -166,13 +166,20 @@
+             (type (stx-e #'c-type)))
+        (with-syntax ((read (string-append "{ " type " v; memcpy(&v, " address ", sizeof(v)); ___RESULT = ___FIX(v); }"))
+                      (write (string-append "{ " type " v = (" type ")___INT(___ARG3); memcpy(" address ", &v, sizeof(v)); ___RESULT = ___ARG3; }")))
+-         #'(begin
++         ;; a fixnum on a 32-bit processor hasn't room for these
++         (if (and (= (stx-e #'size) 4) (not (fixnum? #xffffffffff)))
++           #'(begin
++               (def (load m i)
++                 (checked m i size (bytes) (load-bytes bytes i size signed?)))
++               (def (store! m i x)
++                 (checked m i size (bytes) (store-bytes bytes i size x))))
++           #'(begin
+              (def (load m i)
+                (checked m i size (bytes)
+                  (native (##c-code read bytes i) (load-bytes bytes i size signed?))))
+              (def (store! m i x)
+                (checked m i size (bytes)
+-                 (native (##c-code write bytes i x) (store-bytes bytes i size x))))))))))
++                 (native (##c-code write bytes i x) (store-bytes bytes i size x)))))))))))
+ 
+ (deffixnum-access load-schar store-schar! 1 "signed char" #t)
+ (deffixnum-access load-uchar store-uchar! 1 "unsigned char" #f)
+@@ -186,20 +193,31 @@
+ (defalias load-bool load-uchar)
+ (defalias store-bool! store-uchar!)
+ 
++;; the upper and lower 32 bits of an integer, where a fixnum may have only 30 bits or many more
++(cond-expand
++  (,(fixnum? #xffffffffff)
++   (defrules lower-half () ((_ x) (fxand x #xffffffff)))
++   (defrules halves->integer ()
++     ((_ hi lo)
++      (if (and (fx< hi #x10000000) (fx>= hi #x-10000000))
++        (fx+ (fxarithmetic-shift-left hi 32) lo)
++        (+ (* hi #x100000000) lo)))))
++  (else
++   (defrules lower-half () ((_ x) (bitwise-and x #xffffffff)))
++   (defrules halves->integer () ((_ hi lo) (+ (* hi #x100000000) lo)))))
++
+ ;; most are fixnums, for which two halves are enough
+ (defrules defwide-access ()
+   ((_ load store! high signed?)
+    (begin
+      (def (load m i)
+        (let ((lo (load-uint m i)) (hi (high m (fx+ i 4))))
+-         (if (and (fx< hi #x10000000) (fx>= hi #x-10000000))
+-           (fx+ (fxarithmetic-shift-left hi 32) lo)
+-           (+ (* hi #x100000000) lo))))
++         (halves->integer hi lo)))
+      (def (store! m i x)
+        (checked m i 8 (bytes)
+          (if (fixnum? x)
+            (begin
+-             (store-uint! m i (fxand x #xffffffff))
++             (store-uint! m i (lower-half x))
+              (store-int! m (fx+ i 4) (fxarithmetic-shift-right x 32))
+              x)
+            (store-bytes bytes i 8 x)))))))
+diff --git a/src/lang/c/runtime.ss b/src/lang/c/runtime.ss
+index 632179885..cad44fc5c 100644
+--- a/src/lang/c/runtime.ss
++++ b/src/lang/c/runtime.ss
+@@ -16,10 +16,11 @@
+ (defrules po ()
+   ((_ p) (if (pointer? p) (&pointer-offset p) 0)))
+ 
+-;;; the operators on small integers. Fixnums have 62 bits when this is for C, but not in JavaScript
++;;; the operators on small integers. Fixnums have 62 bits when this is for C on a 64-bit processor, but 30 on
++;;; 32 bits and in JavaScript
+ 
+ (cond-expand
+-  (,(compilation-target? C)
++  (,(and (compilation-target? C) (fixnum? #xffffffffff))
+    (defrules small+ () ((_ a b) (##fx+ a b)))
+    (defrules small- () ((_ a b) (##fx- a b)))
+    (defrules small* () ((_ a b) (let ((x a) (y b)) (or (##fx*? x y) (* x y)))))
+@@ -34,11 +35,7 @@
+    (defrules small= () ((_ a b) (##fx= a b)))
+    (defrules small->float () ((_ x) (##fixnum->flonum x)))
+    (defrules wrap-int () ((_ x) (##fx- (##fxand (##fx+ x #x80000000) #xffffffff) #x80000000)))
+-   (defrules wrap-uint () ((_ x) (##fxand x #xffffffff)))
+-   (defrules ->f32 () ((_ x) (round-to-float x)))
+-   (def (round-to-float x)
+-     (declare (not safe))
+-     (##c-code "___RESULT = ___F64BOX(___CAST(double, ___CAST(float, ___F64UNBOX(___ARG1))));" x)))
++   (defrules wrap-uint () ((_ x) (##fxand x #xffffffff))))
+   (else
+    (defrules small+ () ((_ a b) (+ a b)))
+    (defrules small- () ((_ a b) (- a b)))
+@@ -54,7 +51,15 @@
+    (defrules small= () ((_ a b) (= a b)))
+    (defrules small->float () ((_ x) (exact->inexact x)))
+    (defrules wrap-int () ((_ x) (- (bitwise-and (+ x #x80000000) #xffffffff) #x80000000)))
+-   (defrules wrap-uint () ((_ x) (bitwise-and x #xffffffff)))
++   (defrules wrap-uint () ((_ x) (bitwise-and x #xffffffff)))))
++
++(cond-expand
++  (,(compilation-target? C)
++   (defrules ->f32 () ((_ x) (round-to-float x)))
++   (def (round-to-float x)
++     (declare (not safe))
++     (##c-code "___RESULT = ___F64BOX(___CAST(double, ___CAST(float, ___F64UNBOX(___ARG1))));" x)))
++  (else
+    (def (->f32 x)
+      (let (m (new-memory 4))
+        (store-float! m 0 x)
+diff --git a/src/lang/javascript/builtins/binary.ss b/src/lang/javascript/builtins/binary.ss
+index d6bc1710f..b13f757ee 100644
+--- a/src/lang/javascript/builtins/binary.ss
++++ b/src/lang/javascript/builtins/binary.ss
+@@ -28,7 +28,7 @@
+ ;; 7.1.22 ToIndex
+ (def (to-index x)
+   (let (n (to-integer x))
+-    (unless (and (fixnum? n) (fx<= 0 n max-integer))
++    (unless (and (fixnum? n) (<= 0 n max-integer))
+       (throw-range-error "this is not a valid length or position"))
+     n))
+ 
+@@ -209,32 +209,33 @@
+             (set! (Kind-write! kind) general-write!))
+           kinds)
+ 
+-(def (use-native-access!)
+-  (def int8 (kind-named 'Int8Array)) (def uint8 (kind-named 'Uint8Array))
+-  (def int16 (kind-named 'Int16Array)) (def uint16 (kind-named 'Uint16Array))
+-  (def int32 (kind-named 'Int32Array)) (def uint32 (kind-named 'Uint32Array))
+-  (def-kind-access int8 0 (bytes j) (##s8vector-ref bytes j) (value k)
+-    (integer-value int8 value #xff) (##u8vector-set! bytes j k))
+-  (def-kind-access uint8 0 (bytes j) (##u8vector-ref bytes j) (value k)
+-    (integer-value uint8 value #xff) (##u8vector-set! bytes j k))
+-  (def-kind-access clamped-kind 0 (bytes j) (##u8vector-ref bytes j) (value k)
+-    ((Kind-convert clamped-kind) value) (##u8vector-set! bytes j k))
+-  (def-kind-access int16 1 (bytes j) (##s16vector-ref bytes j) (value k)
+-    (integer-value int16 value #xffff) (##u16vector-set! bytes j k))
+-  (def-kind-access uint16 1 (bytes j) (##u16vector-ref bytes j) (value k)
+-    (integer-value uint16 value #xffff) (##u16vector-set! bytes j k))
+-  (def-kind-access int32 2 (bytes j) (##s32vector-ref bytes j) (value k)
+-    (integer-value int32 value #xffffffff) (##u32vector-set! bytes j k))
+-  (def-kind-access uint32 2 (bytes j) (##u32vector-ref bytes j) (value k)
+-    (integer-value uint32 value #xffffffff) (##u32vector-set! bytes j k))
+-  (def-kind-access (kind-named 'Float32Array) 2 (bytes j) (##f32vector-ref bytes j) (value k)
+-    (float-value value) (##f32vector-set! bytes j k))
+-  (def-kind-access (kind-named 'Float64Array) 3 (bytes j) (##f64vector-ref bytes j) (value k)
+-    (float-value value) (##f64vector-set! bytes j k)))
+-
+-;; also not on a machine that's big-endian, as the arrays are little-endian here
++;; not with fixnums of 30 bits, and also not on a machine that's big-endian, as the arrays are
++;; little-endian here
+ (cond-expand
+-  (,(compilation-target? C)
++  (,(and (compilation-target? C) (fixnum? #xffffffffff))
++   (def (use-native-access!)
++     (def int8 (kind-named 'Int8Array)) (def uint8 (kind-named 'Uint8Array))
++     (def int16 (kind-named 'Int16Array)) (def uint16 (kind-named 'Uint16Array))
++     (def int32 (kind-named 'Int32Array)) (def uint32 (kind-named 'Uint32Array))
++     (def-kind-access int8 0 (bytes j) (##s8vector-ref bytes j) (value k)
++       (integer-value int8 value #xff) (##u8vector-set! bytes j k))
++     (def-kind-access uint8 0 (bytes j) (##u8vector-ref bytes j) (value k)
++       (integer-value uint8 value #xff) (##u8vector-set! bytes j k))
++     (def-kind-access clamped-kind 0 (bytes j) (##u8vector-ref bytes j) (value k)
++       ((Kind-convert clamped-kind) value) (##u8vector-set! bytes j k))
++     (def-kind-access int16 1 (bytes j) (##s16vector-ref bytes j) (value k)
++       (integer-value int16 value #xffff) (##u16vector-set! bytes j k))
++     (def-kind-access uint16 1 (bytes j) (##u16vector-ref bytes j) (value k)
++       (integer-value uint16 value #xffff) (##u16vector-set! bytes j k))
++     (def-kind-access int32 2 (bytes j) (##s32vector-ref bytes j) (value k)
++       (integer-value int32 value #xffffffff) (##u32vector-set! bytes j k))
++     (def-kind-access uint32 2 (bytes j) (##u32vector-ref bytes j) (value k)
++       (integer-value uint32 value #xffffffff) (##u32vector-set! bytes j k))
++     (def-kind-access (kind-named 'Float32Array) 2 (bytes j) (##f32vector-ref bytes j) (value k)
++       (float-value value) (##f32vector-set! bytes j k))
++     (def-kind-access (kind-named 'Float64Array) 3 (bytes j) (##f64vector-ref bytes j) (value k)
++       (float-value value) (##f64vector-set! bytes j k)))
++
+    (when (and (wide?) (fx= (##u16vector-ref (:- (u8vector 1 0) :t) 0) 1))
+      (use-native-access!)))
+   (else))
+diff --git a/src/lang/javascript/operator.ss b/src/lang/javascript/operator.ss
+index aa252df11..788c027fd 100644
+--- a/src/lang/javascript/operator.ss
++++ b/src/lang/javascript/operator.ss
+@@ -20,12 +20,20 @@
+ 
+ ;; whether a fixnum is one
+ (defrule (in-range? r)
+-  (or (not (fixnum? 9007199254740991))
+-      (and (##fx<= -9007199254740991 r) (##fx<= r 9007199254740991))))
++  (if-wide (and (##fx<= -9007199254740991 r) (##fx<= r 9007199254740991))
++           #t))
+ 
+ ;; Whether a fixnum has more than 32 bits, as it does in C. The operators on fixnums need no more than
+ ;; that for all but the largest shifts, and `<<` drops those bits first.
+ (defrule (wide?) (fixnum? 9007199254740991))
++;; `wide` can have numbers that aren't fixnums with 30 bits, which the compiler refuses in what is
++;; for fixnums. So a Gerbil with such fixnums only expands `narrow`.
++(defsyntax (if-wide stx)
++  (syntax-case stx ()
++    ((_ wide narrow)
++     (if (fixnum? 9007199254740991)
++       #'(if (wide?) wide narrow)
++       #'narrow))))
+ 
+ ;; 7.1.6 ToInt32 and 7.1.7 ToUint32 for a fixnum
+ (defrule (fixnum->uint32 n) (##fxand n #xffffffff))
+@@ -40,7 +48,7 @@
+ 
+ ;; a flonum as a fixnum, if it can be one
+ (def (normalize x)
+-  (if (and (flonum? x) (fl= x (flfloor x)) (fl< (flabs x) (if (wide?) 9007199254740991. 1e9))
++  (if (and (flonum? x) (fl= x (flfloor x)) (fl< (flabs x) (if (wide?) 9007199254740991. 536870912.))
+            (not (and (fl= x 0.) (fl< (fl/ 1. x) 0.))))
+     (inexact->exact x)
+     x))
+@@ -275,7 +283,7 @@
+ (def (to-key x)
+   (cond
+    ((fixnum? x)
+-    (if (fx<= 0 x max-index) x (string->symbol (number->string x))))
++    (if (<= 0 x max-index) x (string->symbol (number->string x))))
+    ((string? x) (string->key x))
+    ((JSSymbol? x) x)
+    ((flonum? x)
+@@ -302,7 +310,8 @@
+   (let (x (to-number x))
+     (cond
+      ((and (fixnum? x) (<= -2147483648 x 2147483647)) x)
+-     ((and (wide?) (flonum? x) (fl< (flabs x) 9e15)) (fixnum->int32 (##flonum->fixnum x)))
++     ((and (wide?) (flonum? x) (fl< (flabs x) 9e15))
++      (if-wide (fixnum->int32 (##flonum->fixnum x)) (void)))
+      ((and (flonum? x) (or (flnan? x) (flinfinite? x))) 0)
+      (else
+       (let (n (bitwise-and (if (flonum? x) (inexact->exact (fltruncate x)) x) #xffffffff))
+@@ -542,9 +551,10 @@
+   (begin
+     (defrule (name x y)
+       (let* ((a x) (b y))
+-        (if (and (wide?) (fixnum? a) (fixnum? b))
+-          fast
+-          (slow a b))))
++        (if-wide (if (and (fixnum? a) (fixnum? b))
++                   fast
++                   (slow a b))
++                 (slow a b))))
+     (def (slow a b) (bitwise a b op big-op))))
+ 
+ (def-bitwise js& slow-and (a b)
+@@ -572,9 +582,10 @@
+ 
+ (defrule (bitwise-complement x)
+   (let (a x)
+-    (if (and (wide?) (fixnum? a))
+-      (fixnum->int32 (##fxnot a))
+-      (slow-complement a))))
++    (if-wide (if (fixnum? a)
++               (fixnum->int32 (##fxnot a))
++               (slow-complement a))
++             (slow-complement a))))
+ (def (slow-complement x)
+   (let (x (to-numeric x))
+     (if (JSBigInt? x)
+diff --git a/src/lang/javascript/runtime.ss b/src/lang/javascript/runtime.ss
+index ea4082f18..59db98f23 100644
+--- a/src/lang/javascript/runtime.ss
++++ b/src/lang/javascript/runtime.ss
+@@ -88,7 +88,7 @@
+      ((JSTyped? obj) ((&Kind-read (&JSTyped-kind obj)) obj key))
+      ((string? obj)
+       (if (fx< key (string-length obj)) (char->String (string-ref obj key)) (undefined)))
+-     ((and (JSArray? obj) (fx<= key max-index)) (property-value (array-ref obj key)))
++     ((and (JSArray? obj) (<= key max-index)) (property-value (array-ref obj key)))
+      (else (get obj (to-key key)))))
+    ((nullish? obj) (throw-type-error "undefined and null have no properties"))
+    (else
+@@ -101,7 +101,7 @@
+    ((and (fixnum? key) (fx>= key 0))
+     (cond
+      ((JSTyped? obj) ((&Kind-write! (&JSTyped-kind obj)) obj key value) value)
+-     ((and (JSArray? obj) (fx<= key max-index) (JSObject-extensible? obj))
++     ((and (JSArray? obj) (<= key max-index) (JSObject-extensible? obj))
+       (array-set! obj key (stored-value value))
+       value)
+      (else (put! obj (to-key key) value))))
+diff --git a/src/std/debug/heap-test.ss b/src/std/debug/heap-test.ss
+index 13603a946..0dbfad05b 100644
+--- a/src/std/debug/heap-test.ss
++++ b/src/std/debug/heap-test.ss
+@@ -12,6 +12,8 @@
+ (def heap-test
+   (test-suite "heap diagnostics"
+     (test-case "memory counters and still objects"
++      ;; the size of the heap is the one after the last collection
++      (##gc)
+       (let (usage (memory-usage))
+         (check (cdr (assq 'gc-heap-size usage)) ? positive?)
+         (check (cdr (assq 'gc-alloc usage)) ? exact-integer?))
+diff --git a/src/std/encoding/protobuf/macros.ss b/src/std/encoding/protobuf/macros.ss
+index 1922ad15f..223cc6757 100644
+--- a/src/std/encoding/protobuf/macros.ss
++++ b/src/std/encoding/protobuf/macros.ss
+@@ -124,7 +124,11 @@
+   (def (enum-clauses? id keys vals)
+     (and (identifier? id)
+          (andmap identifier? keys)
+-         (andmap stx-fixnum? vals)))
++         ;; 32 bits, which can be more than a fixnum has
++         (andmap (lambda (val)
++                   (let (n (stx-e val))
++                     (and (exact-integer? n) (<= -2147483648 n 2147483647))))
++                 vals)))
+ 
+   (syntax-case stx ()
+     ((_ id kw allow-alias? (key val) ...)
+diff --git a/src/std/ensemble/host/codec-test.ss b/src/std/ensemble/host/codec-test.ss
+index 91a22217c..4b7787a28 100644
+--- a/src/std/ensemble/host/codec-test.ss
++++ b/src/std/ensemble/host/codec-test.ss
+@@ -173,7 +173,9 @@
+           [3 4 67 68 (- (u8vector-length frame) 1)])
+          (def bad (u8vector-copy frame))
+          (u8vector-u32-set! bad 0 #xffffffff big)
+-         (check-exception (decode-envelope-frame bad pub 268435452 1000) MessageSizeError?)
++         ;; the hard ceiling, or with 30-bit fixnums what an object of Gambit can hold there
++         (check-exception (decode-envelope-frame bad pub (if (fixnum? #xffffffffff) 268435452 4194300) 1000)
++                          MessageSizeError?)
+          (using (input (open-message-reader (open-buffered-reader (append-u8vectors [frame #u8(0)])) 4096)
+                        : MessageReader)
+            (unwind-protect
+diff --git a/src/std/ffi/base.ss b/src/std/ffi/base.ss
+index 7a249b1ea..47df0df58 100644
+--- a/src/std/ffi/base.ss
++++ b/src/std/ffi/base.ss
+@@ -295,17 +295,22 @@ END-C
+ (defsyntax-case def-C-const ()
+   ((_ const)
+    (identifier? #'const)
+-   (let (const-str (symbol->string (stx-e #'const)))
+-     (with-syntax ((c-code
+-                    (string-append
+-                     "___RESULT = ___FIX(\n"
+-                     "#ifdef " const-str "\n"
+-                      const-str "\n"
+-                     "#else\n"
+-                     "0\n"
+-                     "#endif\n"
+-                     ");")))
+-       #'(def const (##c-code c-code))))))
++   (let* ((const-str (symbol->string (stx-e #'const)))
++          (value (string-append
++                  "#ifdef " const-str "\n"
++                   const-str "\n"
++                  "#else\n"
++                  "0\n"
++                  "#endif\n")))
++     (if (fixnum? #xffffffffff)
++       (with-syntax ((c-code (string-append "___RESULT = ___FIX(\n" value ");")))
++         #'(def const (##c-code c-code)))
++       ;; with fixnums of 30 bits, some constants are bignums (IN_ISDIR)
++       (with-syntax ((c-code (string-append "___result =\n" value ";"))
++                     (get (stx-identifier #'const "__" #'const)))
++         #'(begin
++             (def-C-lambda (get) => int64 c-code)
++             (def const (get))))))))
+ 
+ (defsyntax-case def-C-type ()
+   ((_ name c-type)
+diff --git a/src/std/net/http/server/handlers/ban.ss b/src/std/net/http/server/handlers/ban.ss
+index 86f30d8a0..c1b3deffd 100644
+--- a/src/std/net/http/server/handlers/ban.ss
++++ b/src/std/net/http/server/handlers/ban.ss
+@@ -45,11 +45,11 @@
+             (cond
+              (new?
+               (shared-memory-set! m 1 slots)
+-              (shared-memory-set! m 2 (:- (##flonum->fixnum (flfloor (##current-time-point))) :fixnum))
++              (shared-memory-set! m 2 (inexact->exact (flfloor (##current-time-point))))
+               (shared-memory-set! m 0 ban-memory-magic))
+              ((not (ban-memory? m))
+               (raise-bad-argument open-ban-memory "a ban table at the path" path))
+-             ((not (fx= (shared-memory-ref m 1) slots))
++             ((not (= (shared-memory-ref m 1) slots))
+               (raise-bad-argument open-ban-memory "the slots the table was made with"
+                                   slots (shared-memory-ref m 1)))))))
+ 
+@@ -57,9 +57,9 @@
+ (def (ban-memory? (m : shared-memory))
+   => :boolean
+   (and (fx>= (shared-memory-length m) 4)
+-       (fx= (shared-memory-ref m 0) ban-memory-magic)
++       (= (shared-memory-ref m 0) ban-memory-magic)
+        (let (slots (shared-memory-ref m 1))
+-         (and (fx> slots 0) (fx= (shared-memory-length m) (fx+ 3 slots))))))
++         (and (fixnum? slots) (fx> slots 0) (fx= (shared-memory-length m) (fx+ 3 slots))))))
+ 
+ (def (check-ban-memory! (who : :symbol) (m : shared-memory))
+   => :void
+@@ -69,24 +69,24 @@
+ ;; seconds from the table's epoch, rounded up
+ (def (ban-clock (m : shared-memory) (now : :flonum))
+   => :fixnum
+-  (fx- (:- (##flonum->fixnum (flceiling now)) :fixnum) (shared-memory-ref m 2)))
++  (:- (- (inexact->exact (flceiling now)) (shared-memory-ref m 2)) :fixnum))
+ 
+ (def (ban-fingerprint (client : :string))
+-  => :fixnum
++  => :cell
+   (let (h (rate-hash client 2166136261))
+-    (if (fxzero? h) 1 h)))
++    (if (zero? h) 1 h)))
+ 
+ (def (ban-first-slot (m : shared-memory) (client : :string))
+   => :fixnum
+-  (fxmodulo (rate-hash client 3735928559) (shared-memory-ref m 1)))
++  (:- (modulo (rate-hash client 3735928559) (shared-memory-ref m 1)) :fixnum))
+ 
+ ;; the cell of the k-th slot from the first
+ (def (ban-cell (m : shared-memory) (first : :fixnum) (k : :fixnum))
+   => :fixnum
+-  (fx+ 3 (fxmodulo (fx+ first k) (shared-memory-ref m 1))))
++  (fx+ 3 (fxmodulo (fx+ first k) (:- (shared-memory-ref m 1) :fixnum))))
+ 
+-(def (ban-until (v : :fixnum)) => :fixnum (fxand v ban-time-mask))
+-(def (ban-owner (v : :fixnum)) => :fixnum (fxarithmetic-shift-right v 28))
++(def (ban-until (v : :cell)) => :fixnum (:- (cell-low v ban-time-mask) :fixnum))
++(def (ban-owner (v : :cell)) => :cell (cell-high v 28))
+ 
+ ;; Ban client for seconds from now (a longer ban already there stays). #t when
+ ;; banned, #f when the table had no room.
+@@ -95,9 +95,9 @@
+   => :boolean
+   (check-ban-memory! 'ban-client! m)
+   (let* ((clock (ban-clock m now))
+-         (until (fxmin ban-time-mask (fx+ clock (:- (##flonum->fixnum (flceiling (exact->inexact seconds))) :fixnum))))
++         (until (:- (min ban-time-mask (+ clock (inexact->exact (flmin 268435455. (flceiling (exact->inexact seconds)))))) :fixnum))
+          (fp (ban-fingerprint client))
+-         (entry (fxior (fxarithmetic-shift-left fp 28) until))
++         (entry (make-cell fp 28 until))
+          (first (ban-first-slot m client)))
+     (if (let retry ((tries 0 :- :fixnum))
+           ;; the client's own slot if it has one, else the first free
+@@ -106,7 +106,7 @@
+               (let* ((i (ban-cell m first k))
+                      (v (shared-memory-ref m i)))
+                 (cond
+-                 ((and (fx= (ban-owner v) fp) (fx> (ban-until v) clock))
++                 ((and (= (ban-owner v) fp) (fx> (ban-until v) clock))
+                   (or (fx>= (ban-until v) until)
+                       (shared-memory-cas! m i v entry)
+                       (and (fx< tries 16) (retry (fx+ tries 1)))))
+@@ -132,7 +132,7 @@
+           (if (fx< k ban-probe)
+             (let* ((i (ban-cell m first k))
+                    (v (shared-memory-ref m i)))
+-              (if (and (fx= (ban-owner v) fp) (fx> (ban-until v) clock) (shared-memory-cas! m i v 0))
++              (if (and (= (ban-owner v) fp) (fx> (ban-until v) clock) (shared-memory-cas! m i v 0))
+                 (loop (fx+ k 1) #t)
+                 (loop (fx+ k 1) found)))
+             found))
+@@ -149,7 +149,7 @@
+     (let loop ((k 0 :- :fixnum))
+       (if (fx< k ban-probe)
+         (let (v (shared-memory-ref m (ban-cell m first k)))
+-          (if (and (fx= (ban-owner v) fp) (fx> (ban-until v) clock))
++          (if (and (= (ban-owner v) fp) (fx> (ban-until v) clock))
+             (fx- (ban-until v) clock)
+             (loop (fx+ k 1))))
+         0))))
+diff --git a/src/std/net/http/server/handlers/rate-limit.ss b/src/std/net/http/server/handlers/rate-limit.ss
+index eefcbf0c3..a0ac5bfdf 100644
+--- a/src/std/net/http/server/handlers/rate-limit.ss
++++ b/src/std/net/http/server/handlers/rate-limit.ss
+@@ -14,6 +14,7 @@
+         rate-limit-memory?
+         rate-memory-count!
+         rate-hash
++        cell-high cell-low make-cell
+         request-client-ip)
+ 
+ ;; Each client has the times of its requests in the last window, oldest
+@@ -56,7 +57,7 @@
+                              key: (key request-client-ip)
+                              shared: (shared #f))
+   => RequestHandler
+-  (unless (and (fixnum? events) (fx> events 0) (fx< events rate-count-limit))
++  (unless (and (fixnum? events) (fx> events 0) (< events rate-count-limit))
+     (raise-bad-argument new-rate-limit-handler "a positive number of events" events))
+   (unless (and (real? window) (> window 0))
+     (raise-bad-argument new-rate-limit-handler "a positive window in seconds" window))
+@@ -192,7 +193,7 @@
+               (shared-memory-set! m 0 rate-memory-magic))
+              ((not (rate-memory-slots m))
+               (raise-bad-argument open-rate-limit-memory "a rate limit's memory at the path" path))
+-             ((not (fx= (shared-memory-ref m 1) slots))
++             ((not (= (shared-memory-ref m 1) slots))
+               (raise-bad-argument open-rate-limit-memory "the slots the memory was made with"
+                                   slots (shared-memory-ref m 1)))))))
+ 
+@@ -206,9 +207,10 @@
+ (def (rate-memory-slots (m : shared-memory))
+   => :t
+   (and (fx>= (shared-memory-length m) 2)
+-       (fx= (shared-memory-ref m 0) rate-memory-magic)
++       (= (shared-memory-ref m 0) rate-memory-magic)
+        (let (slots (shared-memory-ref m 1))
+-         (and (fx> slots 0)
++         (and (fixnum? slots)
++              (fx> slots 0)
+               (fx= (shared-memory-length m) (fx+ 2 (fx* 4 slots)))
+               slots))))
+ 
+@@ -221,29 +223,55 @@
+    (slots  :- :fixnum))
+   final: #t)
+ 
+-;; FNV-1a over the string's characters, 32 bits, from basis
+-(def (rate-hash (s : :string) (basis : :fixnum))
+-  => :fixnum
+-  (let ((n (string-length s)))
+-    (let loop ((k 0 :- :fixnum) (h basis :- :fixnum))
+-      (if (fx< k n)
+-        (loop (fx+ k 1)
+-              (fxand (fx* (fxxor h (char->integer (string-ref s k))) 16777619)
+-                     #xffffffff))
+-        h))))
++;; A cell and the hash have more than the 30 bits of a fixnum on a 32-bit
++;; processor, so there they need integers of any size.
++(cond-expand
++  (,(fixnum? #xffffffffff)
++   (defrule (cell-high v bits) (fxarithmetic-shift-right v bits))
++   (defrule (cell-low v mask)  (fxand v mask))
++   (defrule (make-cell high bits low) (fxior (fxarithmetic-shift-left high bits) low))
++   (defrule (cell+ v n) (fx+ v n))
++   (defrule (low-bits t mask) (fxand (:- (##flonum->fixnum t) :fixnum) mask))
++
++   ;; FNV-1a over the string's characters, 32 bits, from basis
++   (def (rate-hash (s : :string) (basis : :fixnum))
++     => :fixnum
++     (let ((n (string-length s)))
++       (let loop ((k 0 :- :fixnum) (h basis :- :fixnum))
++         (if (fx< k n)
++           (loop (fx+ k 1)
++                 (fxand (fx* (fxxor h (char->integer (string-ref s k))) 16777619)
++                        #xffffffff))
++           h)))))
++  (else
++   (defrule (cell-high v bits) (arithmetic-shift v (- bits)))
++   (defrule (cell-low v mask)  (bitwise-and v mask))
++   (defrule (make-cell high bits low) (bitwise-ior (arithmetic-shift high bits) low))
++   (defrule (cell+ v n) (+ v n))
++   (defrule (low-bits t mask) (:- (bitwise-and (inexact->exact t) mask) :fixnum))
++
++   (def (rate-hash (s : :string) (basis : :integer))
++     => :integer
++     (let ((n (string-length s)))
++       (let loop ((k 0 :- :fixnum) (h basis :- :integer))
++         (if (fx< k n)
++           (loop (fx+ k 1)
++                 (bitwise-and (* (bitwise-xor h (char->integer (string-ref s k))) 16777619)
++                              #xffffffff))
++           h))))))
+ 
+ ;; the first cell of the client's slot in table t (0 or 1)
+ (def (rate-slot (slots : :fixnum) (t : :fixnum) (client : :string))
+   => :fixnum
+   (let (h (rate-hash client (if (fxzero? t) 2166136261 3735928559)))
+-    (fx+ 2 (fx* 2 (fx+ (fx* t slots) (fxmodulo h slots))))))
++    (fx+ 2 (fx* 2 (fx+ (fx* t slots) (:- (modulo h slots) :fixnum))))))
+ 
+ ;; the count of window w in the slot at cell i
+ (def (rate-count (m : shared-memory) (i : :fixnum) (w : :fixnum))
+-  => :fixnum
++  => :cell
+   (let (v (shared-memory-ref m (fx+ i (fxand w 1))))
+-    (if (fx= (fxarithmetic-shift-right v 32) w)
+-      (fxand v #xffffffff)
++    (if (= (cell-high v 32) w)
++      (cell-low v #xffffffff)
+       0)))
+ 
+ ;; whether window a is later than window b, the windows counted modulo 2^28
+@@ -260,11 +288,11 @@
+   (let ((cell (fx+ i (fxand w 1))))
+     (let loop ()
+       (let* ((v (shared-memory-ref m cell))
+-             (vw (fxarithmetic-shift-right v 32)))
+-        (unless (and (not (fxzero? v)) (rate-window-later? vw w))
++             (vw (:- (cell-high v 32) :fixnum)))
++        (unless (and (not (zero? v)) (rate-window-later? vw w))
+           (let (new (if (fx= vw w)
+-                      (if (fx< (fxand v #xffffffff) #xffffffff) (fx+ v 1) v)
+-                      (fxior (fxarithmetic-shift-left w 32) 1)))
++                      (if (< (cell-low v #xffffffff) #xffffffff) (cell+ v 1) v)
++                      (make-cell w 32 1)))
+             (unless (shared-memory-cas! m cell v new)
+               (loop))))))))
+ 
+@@ -277,25 +305,27 @@
+          (t (fl/ now window))
+          (start (flfloor t))
+          (f (fl- t start))
+-         (w (fxand (:- (##flonum->fixnum start) :fixnum) rate-window-mask))
++         (w (low-bits start rate-window-mask))
+          (pw (fxand (fx- w 1) rate-window-mask))
+          (i0 (rate-slot self.slots 0 client))
+          (i1 (rate-slot self.slots 1 client))
+-         (cur (fxmin (rate-count m i0 w) (rate-count m i1 w)))
+-         (prev (fxmin (rate-count m i0 pw) (rate-count m i1 pw)))
++         (cur (min (rate-count m i0 w) (rate-count m i1 w)))
++         (prev (min (rate-count m i0 pw) (rate-count m i1 pw)))
+          (events (fixnum->flonum self.events))
+-         (estimate (fl+ (fl* (fixnum->flonum prev) (fl- 1. f)) (fixnum->flonum cur))))
++         (prev (exact->inexact prev))
++         (count (exact->inexact cur))
++         (estimate (fl+ (fl* prev (fl- 1. f)) count)))
+     (cond
+      ((fl< estimate events)
+       (rate-count! m i0 w)
+       (rate-count! m i1 w)
+       0.)
+-     ((fx>= cur self.events)
++     ((>= cur self.events)
+       ;; the next window, where this one's count fades: cur·(1 - g) < events
+-      (fl* window (fl+ (fl- 1. f) (flmax 0. (fl- 1. (fl/ events (fixnum->flonum cur)))))))
++      (fl* window (fl+ (fl- 1. f) (flmax 0. (fl- 1. (fl/ events count))))))
+      (else
+       ;; later in this window: prev·(1 - g) + cur < events
+-      (flmax .001 (fl* window (fl- (fl- 1. (fl/ (fl- events (fixnum->flonum cur)) (fixnum->flonum prev))) f)))))))
++      (flmax .001 (fl* window (fl- (fl- 1. (fl/ (fl- events count) prev)) f)))))))
+ 
+ ;; Count one event of client's in a rate limit's shared memory, for counts
+ ;; other than requests (a ban's strikes); the estimate in the sliding window
+@@ -309,14 +339,14 @@
+            (t (fl/ now window))
+            (start (flfloor t))
+            (f (fl- t start))
+-           (w (fxand (:- (##flonum->fixnum start) :fixnum) rate-window-mask))
++           (w (low-bits start rate-window-mask))
+            (pw (fxand (fx- w 1) rate-window-mask))
+            (i0 (rate-slot slots 0 client))
+            (i1 (rate-slot slots 1 client)))
+       (rate-count! m i0 w)
+       (rate-count! m i1 w)
+-      (fl+ (fl* (fixnum->flonum (fxmin (rate-count m i0 pw) (rate-count m i1 pw))) (fl- 1. f))
+-           (fixnum->flonum (fxmin (rate-count m i0 w) (rate-count m i1 w)))))))
++      (fl+ (fl* (exact->inexact (min (rate-count m i0 pw) (rate-count m i1 pw))) (fl- 1. f))
++           (exact->inexact (min (rate-count m i0 w) (rate-count m i1 w)))))))
+ 
+ (implement RequestHandler rate-shared-handler
+   (handle-request!
+diff --git a/src/std/net/websocket/socket-test.ss b/src/std/net/websocket/socket-test.ss
+index 139ea9462..9d5144a1c 100644
+--- a/src/std/net/websocket/socket-test.ss
++++ b/src/std/net/websocket/socket-test.ss
+@@ -38,7 +38,8 @@
+                            (and (io-error? e)
+                                 (equal? (error-message e) "oversize frame"))))))
+     (test-case "fragmentation and reassembly"
+-      (test-simple-roundtrip (BinaryMessage (random-bytes (expt 2 24)))
++      ;; on 32 bits, an object of Gambit is smaller than 2^24 bytes
++      (test-simple-roundtrip (BinaryMessage (random-bytes (expt 2 (if (fixnum? #xffffffffff) 24 22))))
+                              WebSocket-send-all
+                              (cut WebSocket-recv-all <> (expt 2 25))))))
+ 
+diff --git a/src/std/os/inotify-test.ss b/src/std/os/inotify-test.ss
+index e4c10f9f5..a7f9909b2 100644
+--- a/src/std/os/inotify-test.ss
++++ b/src/std/os/inotify-test.ss
+@@ -55,7 +55,7 @@
+              (create-directory (path-expand name directory))
+              (def event (wait-for-inotify-event in wd name IN_CREATE))
+              (check (InotifyEvent? event) => #t)
+-             (check (fxzero? (fxand (InotifyEvent-mask event) IN_ISDIR)) => #f)
++             (check (zero? (bitwise-and (InotifyEvent-mask event) IN_ISDIR)) => #f)
+              (check (inotify-rm-watch in wd) => 0)
+              (finally
+               (device-close in))))))))))
+diff --git a/src/std/os/inotify.md b/src/std/os/inotify.md
+index 8ec7c75b6..97981bfbe 100644
+--- a/src/std/os/inotify.md
++++ b/src/std/os/inotify.md
+@@ -40,8 +40,8 @@ reconstruct the path.
+ ```scheme def
+ (defstruct InotifyEvent
+   ((wd     :- :fixnum)
+-   (mask   :- :fixnum)
+-   (cookie :- :fixnum)
++   (mask   :- :integer)
++   (cookie :- :integer)
+    (name   :- :t))
+   transparent: #t
+   final: #t)
+@@ -98,7 +98,7 @@ Return a list of events, or `#f` on timeout. The default waits without a deadlin
+ ```scheme def
+ (def (inotify-add-watch (in   : InotifyDevice)
+                         (path : :string)
+-                        (mask : :fixnum))
++                        (mask : :integer))
+   => :fixnum)
+ ```
+ 
+diff --git a/src/std/os/inotify.ss b/src/std/os/inotify.ss
+index b789c19bc..6af0c591b 100644
+--- a/src/std/os/inotify.ss
++++ b/src/std/os/inotify.ss
+@@ -42,8 +42,9 @@
+ 
+ (defstruct InotifyEvent
+   ((wd     :- :fixnum)
+-   (mask   :- :fixnum)
+-   (cookie :- :fixnum)
++   ;; 32 bits, which can be more than a fixnum has
++   (mask   :- :integer)
++   (cookie :- :integer)
+    (name   :- :t))
+   transparent: #t
+   final: #t)
+@@ -58,7 +59,7 @@
+ 
+ (def (inotify-add-watch (in   : InotifyDevice)
+                         (path : :string)
+-                        (mask : :fixnum))
++                        (mask : :integer))
+   => :fixnum
+   (do-check-device-open inotify-add-watch in
+     (do-syscall
+@@ -154,13 +155,13 @@
+   => :fixnum
+   "((struct inotify_event*)(___arg1 + ___arg2))->wd")
+ 
+-(def-C (__inotify-event-mask (buf : :u8vector) (off : :fixnum))
+-  => :fixnum
+-  "((struct inotify_event*)(___arg1 + ___arg2))->mask")
++(def-C-lambda (__inotify-event-mask (buf : scheme-object) (off : int))
++  => unsigned-int32
++  "___return(((struct inotify_event*)(___U8VECTOR_AS(___U8*, ___arg1) + ___arg2))->mask);")
+ 
+-(def-C (__inotify-event-cookie (buf : :u8vector) (off : :fixnum))
+-  => :fixnum
+-  "((struct inotify_event*)(___arg1 + ___arg2))->cookie")
++(def-C-lambda (__inotify-event-cookie (buf : scheme-object) (off : int))
++  => unsigned-int32
++  "___return(((struct inotify_event*)(___U8VECTOR_AS(___U8*, ___arg1) + ___arg2))->cookie);")
+ 
+ (def-C (__inotify-event-name-length (buf : :u8vector) (off : :fixnum))
+   => :fixnum
+@@ -169,10 +170,11 @@
+ (def-C-syscall (__inotify-init-syscall)
+   "inotify_init1(IN_NONBLOCK | IN_CLOEXEC)")
+ 
+-(def-C-syscall (__inotify-add-watch-syscall (fd   :- :fixnum)
+-                                            (path :- :u8vector)
+-                                            (mask :- :fixnum))
+-  "inotify_add_watch(___arg1, (const char*)___arg2, (uint32_t)___arg3)")
++(def-C-lambda (__inotify-add-watch-syscall (fd   : int)
++                                           (path : scheme-object)
++                                           (mask : unsigned-int32))
++  => int
++  "___return(___TRAP_ERRNO(inotify_add_watch(___arg1, ___U8VECTOR_AS(const char*, ___arg2), ___arg3)));")
+ 
+ (def-C-syscall (__inotify-rm-watch-syscall (fd :- :fixnum)
+                                            (wd :- :fixnum))
+diff --git a/src/std/os/shared-memory.ss b/src/std/os/shared-memory.ss
+index d9000a7b7..b1e592a15 100644
+--- a/src/std/os/shared-memory.ss
++++ b/src/std/os/shared-memory.ss
+@@ -3,7 +3,8 @@
+ ;;; Shared memory: a file mapped by several processes (a path under /dev/shm on Linux), seen as a vector of 64-bit
+ ;;; cells that each process reads and changes atomically. For state that copies of one server on the same port share
+ ;;; (a rate limit's counters, a list of refused addresses), with no locks: compare-and-swap and add.
+-;;; A cell holds a fixnum (to 2^60 - 1 on 64-bit Gambit), so no value is ever a bignum.
++;;; A cell holds what is a fixnum on 64 bits (to 2^60 - 1), also on a 32-bit processor, where the larger ones are
++;;; bignums: so processes of both kinds can share a file.
+ (import :std/error
+         :std/ffi
+         ./error)
+@@ -16,7 +17,19 @@
+         shared-memory-ref
+         shared-memory-set!
+         shared-memory-cas!
+-        shared-memory-add!)
++        shared-memory-add!
++        cell-value? :cell)
++
++;; the values of a cell, and their type
++(cond-expand
++  (,(fixnum? #xffffffffff)
++   (defalias :cell :fixnum)
++   (defrule (cell-value? v) (fixnum? v)))
++  (else
++   (defalias :cell :integer)
++   (def (cell-value? v)
++     => :boolean
++     (and (exact-integer? v) (<= -1152921504606846976 v 1152921504606846975)))))
+ 
+ (C-ffi-macrology)
+ (C-include "<sys/types.h>" "<sys/stat.h>" "<sys/mman.h>" "<sys/file.h>" "<fcntl.h>" "<unistd.h>" "<errno.h>" "<stdint.h>")
+@@ -176,9 +189,9 @@ END-C
+ ;; a cell's value, which another program may have written outside the
+ ;; fixnums, or a sum that left them
+ (def (cell-value (who : :symbol) (m : shared-memory) (i : :fixnum) v)
+-  => :fixnum
+-  (if (fixnum? v)
+-    v
++  => :cell
++  (if (cell-value? v)
++    (:- v :cell)
+     (raise-bad-argument who "a cell value within the fixnums" m.path i v)))
+ 
+ ;; an open mapping and an index in it, or an error
+@@ -190,24 +203,24 @@ END-C
+    (else (void))))
+ 
+ (def (shared-memory-ref (m : shared-memory) (i : :fixnum))
+-  => :fixnum
++  => :cell
+   (check-cell! 'shared-memory-ref m i)
+   (cell-value 'shared-memory-ref m i (__shm-ref m.handle i)))
+ 
+-(def (shared-memory-set! (m : shared-memory) (i : :fixnum) (v : :fixnum))
++(def (shared-memory-set! (m : shared-memory) (i : :fixnum) (v :~ cell-value? :- :cell))
+   => :void
+   (check-cell! 'shared-memory-set! m i)
+   (__shm-set m.handle i v)
+   (void))
+ 
+ ;; set cell i to new if it holds old; #t when it did
+-(def (shared-memory-cas! (m : shared-memory) (i : :fixnum) (old : :fixnum) (new : :fixnum))
++(def (shared-memory-cas! (m : shared-memory) (i : :fixnum) (old :~ cell-value? :- :cell) (new :~ cell-value? :- :cell))
+   => :boolean
+   (check-cell! 'shared-memory-cas! m i)
+   (:- (__shm-cas m.handle i old new) :boolean))
+ 
+ ;; add n to cell i; its new value
+-(def (shared-memory-add! (m : shared-memory) (i : :fixnum) (n : :fixnum))
+-  => :fixnum
++(def (shared-memory-add! (m : shared-memory) (i : :fixnum) (n :~ cell-value? :- :cell))
++  => :cell
+   (check-cell! 'shared-memory-add! m i)
+   (cell-value 'shared-memory-add! m i (__shm-add m.handle i n)))
+diff --git a/src/std/text/markup/scan-input.ss b/src/std/text/markup/scan-input.ss
+index 636844f90..518d07090 100644
+--- a/src/std/text/markup/scan-input.ss
++++ b/src/std/text/markup/scan-input.ss
+@@ -121,15 +121,22 @@
+   (if (and (fx>= c (ascii #\A)) (fx<= c (ascii #\Z))) (fx+ c 32) c))
+ 
+ ;;; The scanners' name hash: FNV-1a, 32 bits, byte by byte from fnv-basis.
+-;;; Fixnums have 30 bits in JavaScript, so there it is the low 29 bits of the
+-;;; same hash. That is enough, as the tables use fewer bits for their index.
++;;; Fixnums have 30 bits in JavaScript and on 32-bit processors, so there it is
++;;; the low 29 bits of the same hash. That is enough, as the tables use fewer
++;;; bits for their index.
+ (cond-expand
+-  (,(compilation-target? C)
++  (,(and (compilation-target? C) (fixnum? #xffffffffff))
+    (defconst fnv-basis 2166136261)
+ 
+    (definline (fnv (h :- :fixnum)
+                    (b :- :fixnum)) => :fixnum
+      (fxand (fx* (fxxor h b) 16777619) #xffffffff)))
++  (,(compilation-target? C)
++   (defconst fnv-basis 18652613)
++
++   (definline (fnv (h :- :fixnum)
++                   (b :- :fixnum)) => :fixnum
++     (fxand (:- (##fxwrap* (fxxor h b) 16777619) :fixnum) #x1fffffff)))
+   (,(compilation-target? js)
+    (defconst fnv-basis 18652613)
+ 

@@ -10,8 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [i386]
-        what: [survey]
+        arch: [i386, amd64]
+        what: [fixed]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -26,6 +26,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tree-${{ matrix.what }}
+          name: tree-${{ matrix.arch }}
           path: tree.tgz
           retention-days: 7

@@ -1,19 +1,20 @@
 #!/bin/sh
 # build.sh: in a Debian container, the release tarball, one stage at a time, with the time and the largest process of each.
 set -eu
-export DEBIAN_FRONTEND=noninteractive
+export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends gcc g++ make git curl ca-certificates time python3 pkg-config openssl procps libssl-dev zlib1g-dev libsqlite3-dev > /dev/null
 cd /work
 case $1 in
-  staging|survey)
+  staging|survey|fixed)
     git config --global advice.detachedHead false
     git init -q src; cd src
-    git fetch -q --depth 1 https://git.cons.io/mighty-gerbils/gerbil.git c2071326a5c6299490ff82068777db840fcdc8a0
+    git fetch -q --depth 1 https://git.cons.io/mighty-gerbils/gerbil.git 7eb9c9ec2dda528dac7e0515b5a872dbb9fb7cc1
     git checkout -q FETCH_HEAD
     git clone -q --no-tags https://git.cons.io/mighty-gerbils/gambit.git src/gambit
     git -C src/gambit checkout -q "$(git ls-tree HEAD src/gambit | cut -f1 | cut -d' ' -f3)"
-    [ $1 = staging ] || python3 /ci/survey.py
+    [ $1 != survey ] || python3 /ci/survey.py
+    if [ $1 = fixed ]; then git apply /ci/patches/i386.patch; python3 /ci/survey.py report; git diff --stat; fi
     set -- --version-string=v0.19.1-DEV ;;
   *)
     curl -sSfL --retry 5 -o g.tgz https://git.cons.io/mighty-gerbils/gerbil/releases/download/v0.19/gerbil-v0.19.tar.gz
@@ -43,5 +44,5 @@ r=0; timeout -k 10 300 ./build.sh test "$1" > "/work/t/$(echo "$1" | tr / _).log
 if [ $r = 0 ]; then echo "ok $1"; elif [ $r = 124 ]; then echo "TIMEOUT $1"; else echo "FAILED($r) $1"; fi
 T
 mkdir -p /work/t
-(cd src && find std -name "*-test.ss" | sort) | xargs -P 3 -n 1 sh /work/one.sh | tee /work/tests.txt
+(cd src && find std lang gerbil/test -name "*-test.ss" | sort) | xargs -P 3 -n 1 sh /work/one.sh | tee /work/tests.txt
 cut -d" " -f1 /work/tests.txt | sort | uniq -c
