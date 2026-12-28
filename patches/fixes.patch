@@ -1708,35 +1708,22 @@ index 125e4cbba..f198a7723 100644
  ;; The C boundary returns bytes or negative errno, never a truncated fixnum.
  ;; do-syscall64 retries EINTR and preserves OS failures as OSError.
 diff --git a/src/std/os/pid.ss b/src/std/os/pid.ss
-index ab85cc059..bde60efa6 100644
+index 1856185fd..f8ef01d13 100644
 --- a/src/std/os/pid.ss
 +++ b/src/std/os/pid.ss
-@@ -2,12 +2,19 @@
+@@ -2,11 +2,11 @@
  ;;; (C) vyzo at hackzen.org
  ;;; OS pid
  
--(import :std/ffi)
- (export #t)
+-(import (only-in :std/C/import def-C-header))
+ (export getpid getppid)
  
--(C-ffi-macrology)
--(C-include "<sys/types.h>"
--           "<unistd.h>")
-+(cond-expand
-+  (,(compilation-target? C)
-+   (import :std/ffi)
-+   (C-ffi-macrology)
-+   (C-include "<sys/types.h>"
-+              "<unistd.h>")
- 
--(def-C-lambda getpid () int)
--(def-C-lambda getppid () int)
-+   (def-C-lambda getpid () int)
-+   (def-C-lambda getppid () int))
-+  (,(compilation-target? js)
-+   (def (getpid)
-+     (##inline-host-expression "@host2scm@(globalThis.process?.pid ?? 0)"))
-+   (def (getppid)
-+     (##inline-host-expression "@host2scm@(globalThis.process?.ppid ?? 0)"))))
+ (cond-expand
+   (,(compilation-target? C)
++   (import (only-in :std/C/import def-C-header))
+    (def-C-header "unistd.h" only: (getpid getppid)))
+   (,(compilation-target? js)
+    (def (getpid)
 diff --git a/src/std/os/process-native.ss b/src/std/os/process-native.ss
 index 97429f986..9e3203f5a 100644
 --- a/src/std/os/process-native.ss
