@@ -1,5 +1,5 @@
-# Lazy control points for gerbil-scheme's trim, three branches that aren't on git.cons.io yet:
-# js-lazy.bundle has them, on top of git.cons.io's v0.19.1-staging, js-module-trim and
+# Lazy control points for gerbil-scheme's trim, two branches with commits that aren't on
+# git.cons.io yet: js-lazy.bundle has them, on top of git.cons.io's js-lazy-control-points and
 # v0.19.1-doc. Each: the build with the JavaScript target, and the tests of the JavaScript
 # packages, as doc-branch.yml.
 name: check
@@ -20,9 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { branch: js-lazy-control-points, sha: 60c6c2efd6f4d84360d69325ddd7ad14d95806db }
-          - { branch: js-lazy-module-trim, sha: 36dfba20d32f9f046588ddc0bd0acdfc8898ac9a }
-          - { branch: js-lazy-control-points-doc, sha: 0091454a75298afc2e0cc5bc6b5c5bf96595b704 }
+          - { branch: js-lazy-control-points, sha: 2890788eac3fb5f7d8a2a585760b64a8082697d4 }
+          - { branch: js-lazy-control-points-doc, sha: 88f0607b0f51674a573720a7c896085fda3e00d7 }
     name: ${{ matrix.branch }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
