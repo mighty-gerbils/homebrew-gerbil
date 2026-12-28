@@ -10,7 +10,7 @@ jobs:
   console:
     name: ${{ matrix.tree }}, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -53,4 +53,4 @@ jobs:
           export GERBIL_BUILD_PREFIX=$(cygpath -m "$PWD")/gerbil/build
           export PATH=$PWD/gerbil/build/bin:$PATH
           gsi=$(cygpath -m "$PWD"/gambit/gsi/gsi.exe)
-          gxi.exe -e '(import "probe.ss")' -e "(main \"$gsi\" \"-:~~lib=$(cygpath -m "$PWD"/gambit/lib)\")" < /dev/null
+          gxi.exe -e '(import "probe.ss")' -e "(main \"$gsi\" \"-:~~lib=$(cygpath -m "$PWD"/gambit/lib),debug-settings=-\")" < /dev/null

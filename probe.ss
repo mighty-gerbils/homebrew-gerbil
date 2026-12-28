@@ -23,23 +23,27 @@
       (else (list->string (reverse out))))))
 
 (def failed 0)
+(def raw "")
 (def (report what ok? text)
   (displayln (if ok? "ok      " "FAILED  ") what)
-  (unless ok? (set! failed (1+ failed)) (write text) (newline))
+  (unless ok? (set! failed (1+ failed)) (write text) (newline) (write raw) (newline))
   (force-output))
 
 ;; The text of the terminal at the end. INPUT is typed once "ready" is there.
 (def (run gsi forms input)
   (let* ((child (start-process! gsi (cons "gsi" (apply append options (map (lambda (form) ["-e" form]) forms))) terminal: #t))
          (reader (Process-stdout child)) (writer (Process-stdin child)) (buffer (make-u8vector 4000)))
+    ;; A program that waits for something else has to end too.
+    (spawn (lambda () (thread-sleep! 30) (with-catch void (lambda () (Process-stop child)))))
     (let loop ((bytes (u8vector)) (typed? (not input)))
       (let (n (with-catch (lambda (_) 0) (lambda () (Reader-read reader buffer))))
         (if (fxzero? n)
-          (begin (Process-wait child) (plain-text (utf8->string bytes)))
+          (begin (Process-wait child) (let (text (with-catch (lambda (_) (list->string (map integer->char (u8vector->list bytes)))) (cut utf8->string bytes)))
+                                       (set! raw text) (plain-text text)))
           (let* ((bytes (u8vector-append bytes (subu8vector buffer 0 n)))
                  (type? (and (not typed?)
-                             (string-contains (list->string (map integer->char (u8vector->list bytes))) "ready"))))
-            (when type? (Writer-write writer (string->utf8 input)))
+                             (string-contains (plain-text (list->string (map integer->char (u8vector->list bytes)))) "ready"))))
+            (when type? (thread-sleep! 1) (Writer-write writer (string->utf8 input)))
             (loop bytes (or typed? type?))))))))
 
 (def options []) ; before the forms, such as -i for gsc
