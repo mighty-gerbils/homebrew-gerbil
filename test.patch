@@ -1,5 +1,5 @@
 diff --git a/src/tools/gxensemble-deploy-test.ss b/src/tools/gxensemble-deploy-test.ss
-index fbc138e5a..bd4f59c28 100644
+index fbc138e5a..982d2d16c 100644
 --- a/src/tools/gxensemble-deploy-test.ss
 +++ b/src/tools/gxensemble-deploy-test.ss
 @@ -12,6 +12,7 @@
@@ -52,7 +52,7 @@ index fbc138e5a..bd4f59c28 100644
 +                             : StreamSocket)
 +                  (unwind-protect!
 +                    (begin
-+                      (peer.set-input-timeout! 10)
++                      (peer.set-input-timeout! (timeout->deadline 10))
 +                      (write-agent-message peer ["contact"])
 +                      (check (car (read-agent-message peer)) => "site"))
 +                    (peer.close))))
