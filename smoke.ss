@@ -130,7 +130,7 @@
                    "  (announce (InetAddress localhost4 18443)))\n"))
   (write-file-string (path-expand "gerbil.pkg" directory) "(package: smoke)\n")
   (run "identity" ["identity" "new" "alice"] '(("passphrase: " . "smoke test")))
-  (let (agent (start "agent" ["-p" "alice" "agent"]
+  (let (agent (start "agent" ["-p" "alice" "agent" "--no-title"]
                      '(("assphrase: " . "smoke test") ("yes/no" . "yes") ("Expiry [" . ""))))
     (set! running [agent])
     (wait-text agent "assphrase: ")

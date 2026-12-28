@@ -39,6 +39,7 @@ jobs:
           export GERBIL_BUILD_PREFIX=$(cygpath -m "$PWD")/gerbil/build
           export PATH=$PWD/gerbil/build/bin:$PATH
           mkdir -p /d/home
+          gxi.exe -e '(import "probe.ss")' -e "(main \"$GERBIL_BUILD_PREFIX/bin/gxi.exe\")" < /dev/null || true
           gxi.exe -e '(import "smoke.ss")' -e "(main \"$GERBIL_BUILD_PREFIX/bin/gxensemble.exe\" \"D:/home\")" < /dev/null
       - if: always()
         run: |
