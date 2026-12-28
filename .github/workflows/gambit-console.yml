@@ -1,0 +1,55 @@
+# Characters above U+FFFF on a Windows console, without and with the change.
+name: gambit-console
+on:
+  push:
+    branches: [windows/gambit-console]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  console:
+    name: ${{ matrix.tree }}, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        tree: [base, changed]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: git make diffutils
+          pacboy: gcc:p openssl:p zlib:p sqlite3:p
+      - name: Gambit
+        run: |
+          set -eux
+          mkdir gambit; cd gambit; git init -q
+          git remote add origin https://git.cons.io/mighty-gerbils/gambit.git
+          for try in 1 2 3; do git fetch -q --depth 1 --no-tags origin 500b4a4e583511cb72654cb02bad2f0d645012fd && break; sleep 10; done
+          git checkout -q FETCH_HEAD
+          if [ ${{ matrix.tree }} = changed ]; then git apply -v ../change.patch; fi
+          ./configure --enable-c-opt=-O0 --enable-c-opt-rts=-O0 --disable-multiple-threaded-vms > ../build.log 2>&1
+          echo "#undef HAVE_CLOCK_GETTIME" >> include/config.h
+          make -j$(nproc) RC=: core >> ../build.log 2>&1 || { tail -50 ../build.log; exit 1; }
+          ls -l gsi
+      # Gerbil's std starts gsi with a console of its own. This is not the Gambit that is tested.
+      - uses: actions/download-artifact@v7
+        with:
+          name: std
+          run-id: 52186577121
+          github-token: ${{ github.token }}
+      - run: |
+          set -eux
+          mkdir gerbil; tar -C gerbil -xzf std.tgz
+          export GERBIL_BUILD_PREFIX=$(cygpath -m "$PWD")/gerbil/build
+          export PATH=$PWD/gerbil/build/bin:$PATH
+          gsi=$(cygpath -m "$PWD"/gambit/gsi/gsi.exe)
+          gxi.exe -e '(import "probe.ss")' -e "(main \"$gsi\" \"-:~~lib=$(cygpath -m "$PWD"/gambit/lib)\")" < /dev/null

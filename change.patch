@@ -1,0 +1,20 @@
+diff --git a/lib/os_tty.c b/lib/os_tty.c
+index 7adb5a48..495cdb2e 100644
+--- a/lib/os_tty.c
++++ b/lib/os_tty.c
+@@ -8061,10 +8061,13 @@ ___device_stream *self;)
+ 
+ #ifdef USE_WIN32
+ 
+-  /* force character and EOL encoding when using Win32 console */
++  /*
++   * Force character and EOL encoding when using Win32 console.  The
++   * wide functions use UTF-16: a character above U+FFFF is two units.
++   */
+ 
+   char_encoding =
+-    TTY_CHAR_SELECT(___CHAR_ENCODING_ASCII,___CHAR_ENCODING_UCS_2LE);
++    TTY_CHAR_SELECT(___CHAR_ENCODING_ASCII,___CHAR_ENCODING_UTF_16LE);
+ 
+   eol_encoding = ___EOL_ENCODING_CRLF;
+ 
