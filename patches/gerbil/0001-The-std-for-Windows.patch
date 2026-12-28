@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 21:27:50 -0700
+Date: Sun, 27 Dec 2026 21:39:14 -0700
 Subject: [PATCH] The std for Windows
 
 ---
@@ -50,8 +50,8 @@ Subject: [PATCH] The std for Windows
  src/std/ensemble/server/bundle.ss             |   7 +-
  src/std/ensemble/server/config-test.ss        |  45 +-
  src/std/ensemble/server/config.ss             |  29 +-
- src/std/ensemble/server/deploy.ss             |  59 +-
- src/std/ensemble/server/deployment.md         |   3 +-
+ src/std/ensemble/server/deploy.ss             | 135 +++-
+ src/std/ensemble/server/deployment.md         |   7 +-
  src/std/ensemble/server/local-runner.ss       |  29 +-
  src/std/ensemble/server/release.ss            |  29 +-
  src/std/ensemble/server/runner-test.ss        |  79 ++-
@@ -188,7 +188,7 @@ Subject: [PATCH] The std for Windows
  src/tools/gxtags.ss                           |   3 +-
  src/tools/gxtest-test.ss                      |  10 +-
  src/tools/gxtest.ss                           |   5 +-
- 184 files changed, 7031 insertions(+), 785 deletions(-)
+ 184 files changed, 7092 insertions(+), 804 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/io/filename.md
@@ -2920,7 +2920,7 @@ index 4ed8f542c..53a4c34c4 100644
                    (walk child (string-append name "/" entry) names))
                   ((regular)
 diff --git a/src/std/ensemble/server/deploy.ss b/src/std/ensemble/server/deploy.ss
-index 6acef9034..9907257ed 100644
+index 6acef9034..5f9209558 100644
 --- a/src/std/ensemble/server/deploy.ss
 +++ b/src/std/ensemble/server/deploy.ss
 @@ -2,6 +2,7 @@
@@ -2950,11 +2950,16 @@ index 6acef9034..9907257ed 100644
             (raise-context-error deploy-server! "expected a regular managed file" path))
           (release-file-digest path))))
  
-@@ -84,9 +87,9 @@
+@@ -82,17 +85,42 @@
+   (void))
+ 
  ;; Verify the whole tree before detaching it. Check mount boundaries again
- ;; during removal. Symbolic links are unlinked as directory entries.
- (def (walk-purge-tree! path home-mount remove? mounted!)
+-;; during removal. Symbolic links are unlinked as directory entries.
+-(def (walk-purge-tree! path home-mount remove? mounted!)
 -  (let (kind (file-info-type (file-info path #f)))
++;; during removal. Symbolic links are unlinked as directory entries. Paths that
++;; satisfy keep? stay, but what's in a directory among them goes.
++(def (walk-purge-tree! path home-mount remove? mounted! (keep? false))
 +  (let (kind (path-type path))
      (cond
 -     ((eq? kind 'symbolic-link) (when remove? (delete-file path)))
@@ -2962,7 +2967,40 @@ index 6acef9034..9907257ed 100644
       ((not (same-file-mount? home-mount path)) (mounted! path))
       ((eq? kind 'directory)
        (for (name (directory-files [path: path ignore-hidden: 'dot-and-dot-dot]))
-@@ -100,13 +103,13 @@
+-        (walk-purge-tree! (string-append path "/" name) home-mount remove? mounted!))
+-      (when remove? (delete-directory path)))
+-     (remove? (delete-file path)))))
++        (walk-purge-tree! (string-append path "/" name) home-mount remove? mounted! keep?))
++      (when (and remove? (not (keep? path))) (delete-directory path)))
++     ((and remove? (not (keep? path))) (delete-file path)))))
++
++(def (raise-mounted-storage path)
++  (raise-context-error purge-deployed-server! "mounted storage in detached home" path))
++
++(cond-expand
++  (windows
++   ;; A directory can't be renamed while a file in it is open, such as our locks.
++   ;; Remove the contents under the locks instead. What a retry needs to find
++   ;; the Server goes last.
++   (def (remove-home! home parent)
++     (let ((kept (map (cut string-append home <>)
++                      '("" "/config" "/config.lock" "/server.lock" "/deploy" "/deploy/state" "/deploy/lock"))))
++       (walk-purge-tree! home parent #t raise-mounted-storage (lambda (path) (and (member path kept) #t)))
++       (delete-file (string-append home "/deploy/state"))
++       (delete-file (string-append home "/config"))))
++
++   ;; Call this when the locks are closed. If a new deployment has started here
++   ;; meanwhile, then its files stay: only empty directories can be deleted.
++   (def (remove-home-locks! home)
++     (for (name '("/config.lock" "/server.lock" "/deploy/lock"))
++       (delete-file (string-append home name)))
++     (delete-directory (string-append home "/deploy"))
++     (delete-directory home)))
++  (else))
+ 
+ (def (purge-deployed-server! (directory : :string) (operator : :string) (did : :string)
+                              (force? : :boolean) (report : :procedure))
+@@ -100,13 +128,13 @@
    (let* ((path (path-strip-trailing-directory-separator (path-expand directory)))
           (home (path-strip-trailing-directory-separator (path-normalize path #f)))
           (parent (path-directory home)))
@@ -2978,8 +3016,52 @@ index 6acef9034..9907257ed 100644
            (raise-context-error purge-deployed-server! "expected a regular deployment file" file))))
      (with-home-lock home "deploy/lock"
        (lambda ()
-@@ -140,14 +143,40 @@
-                       (raise-context-error purge-deployed-server! "mounted storage in detached home" path)))))))))))
+@@ -123,31 +151,70 @@
+               (raise-context-error purge-deployed-server! "stop the Server and unmount retained storage first" home))
+             (with-home-lock home "server.lock"
+               (lambda ()
+-                ;; Detach under both locks. A new deployment at the original
+-                ;; path cannot be reached by this deletion, even on a retry.
+-                (let (detached (make-temporary-file-name (path-expand ".ensemble-purge-" parent)))
+-                  (call-with-config-lock home LOCK_EX
+-                    (lambda ()
+-                      (using (config (read-config-object (server-config-path home)) : ServerConfig)
+-                        (unless (equal? config.identity did)
+-                          (raise-context-error purge-deployed-server! "Server identity changed" home)))
+-                      (rename-file home detached)))
++                (def (check-config!)
++                  (using (config (read-config-object (server-config-path home)) : ServerConfig)
++                    (unless (equal? config.identity did)
++                      (raise-context-error purge-deployed-server! "Server identity changed" home))))
++                (def (report-removal path)
+                   (parameterize ((current-output-port (current-error-port)))
+-                    (displayln "Removing detached Server home " detached)
+-                    (force-output))
+-                  (walk-purge-tree! detached parent #t
+-                    (lambda (path)
+-                      (raise-context-error purge-deployed-server! "mounted storage in detached home" path)))))))))))
++                    (displayln "Removing detached Server home " path)
++                    (force-output)))
++                (cond-expand
++                  (windows
++                   (call-with-config-lock home LOCK_EX
++                     (lambda ()
++                       (check-config!)
++                       (report-removal home)
++                       (remove-home! home parent))))
++                  (else
++                   ;; Detach under both locks. A new deployment at the original
++                   ;; path cannot be reached by this deletion, even on a retry.
++                   (let (detached (make-temporary-file-name (path-expand ".ensemble-purge-" parent)))
++                     (call-with-config-lock home LOCK_EX
++                       (lambda ()
++                         (check-config!)
++                         (rename-file home detached)))
++                     (report-removal detached)
++                     (walk-purge-tree! detached parent #t raise-mounted-storage))))))))))
++    (cond-expand
++      (windows (when force? (remove-home-locks! home)))
++      (else)))
    (void))
  
 +(cond-expand
@@ -3024,7 +3106,7 @@ index 6acef9034..9907257ed 100644
      (try
        (begin
          (write-subu8vector passphrase 0 (u8vector-length passphrase) child)
-@@ -194,7 +223,7 @@
+@@ -194,7 +261,7 @@
                     (map (match <> ([name bytes]
                                      (unless (or (string-prefix? "/app/" name) (string-prefix? "/sys/" name))
                                        (raise-bad-argument deploy-server! "service name" name))
@@ -3033,7 +3115,7 @@ index 6acef9034..9907257ed 100644
                          release.configs))))
          (values (Revision did: did operator: operator aliases: aliases registries: registries
                            files: (map (match <> ([path bytes] (cons path (checksum bytes)))) files)
-@@ -262,7 +291,7 @@
+@@ -262,7 +329,7 @@
    (unless (file-exists? path) (write-config-bytes! home path bytes)))
  
  (def (write-config-bytes! home path bytes)
@@ -3042,7 +3124,7 @@ index 6acef9034..9907257ed 100644
    (call-with-temporary-file-name (path-expand ".deploy-" home)
      (lambda (tmp)
        (write-file-u8vector [path: tmp permissions: #o600] bytes)
-@@ -285,12 +314,12 @@
+@@ -285,12 +352,12 @@
    (if live? (install!) (with-home-lock home "server.lock" install!)))
  
  (def (initialize! home (release : ServerRelease) operator secret)
@@ -3057,7 +3139,7 @@ index 6acef9034..9907257ed 100644
          (let* ((bytes (read-file-u8vector (server-config-path tmp))) (digest (checksum bytes)))
            (save-blob! tmp (blob-path tmp digest) bytes)
            (write-config-object! tmp (state-path tmp)
-@@ -554,7 +583,7 @@
+@@ -554,7 +621,7 @@
                  (if (file-exists? root)
                    (verify-server-release! root release)
                    (begin
@@ -3067,10 +3149,10 @@ index 6acef9034..9907257ed 100644
                  (cond
                   (unchanged?
 diff --git a/src/std/ensemble/server/deployment.md b/src/std/ensemble/server/deployment.md
-index 6404c0e6c..7a483768f 100644
+index 6404c0e6c..c45782213 100644
 --- a/src/std/ensemble/server/deployment.md
 +++ b/src/std/ensemble/server/deployment.md
-@@ -368,7 +368,8 @@ including keys, releases and databases stored there. Treat ordinary
+@@ -368,13 +368,18 @@ including keys, releases and databases stored there. Treat ordinary
  directories inside the home as exclusively owned. Keep shared data outside
  the home and mount or link it where the application expects it. Unmount it
  before purging. Purge refuses mount points, including Linux bind mounts on
@@ -3080,6 +3162,16 @@ index 6404c0e6c..7a483768f 100644
  
  The target takes deployment and startup locks, rechecks the identity and
  renames the home before removing it. If removal is interrupted after the
+ rename, the reported sibling directory contains the remaining files. A new
+ deployment at the original path is independent. The operator's profile,
+ external systemd units and Podman volumes have separate lifetimes.
++
++Windows can't rename a directory while a file in it is open, such as the locks.
++There the purge removes the files in place, under the locks. The configuration
++and the deployment record go last, so an interrupted purge can be repeated.
+ For an upgrade or repair, reuse the existing home. [Recovery recipe](../cookbook.md#recover-after-a-new-runtime-rejects-the-active-release)
+ 
+ ### Proposed group deployment
 diff --git a/src/std/ensemble/server/local-runner.ss b/src/std/ensemble/server/local-runner.ss
 index bb107e5d2..6a7f605b5 100644
 --- a/src/std/ensemble/server/local-runner.ss
