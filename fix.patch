@@ -1,0 +1,91 @@
+diff --git a/src/std/ensemble/server/local-runner.ss b/src/std/ensemble/server/local-runner.ss
+index bb107e5d2..069a8418b 100644
+--- a/src/std/ensemble/server/local-runner.ss
++++ b/src/std/ensemble/server/local-runner.ss
+@@ -113,6 +113,9 @@
+       (let (ready? #f)
+         (exit
+          (try
++          ;; The Server outlives the command that starts it, and that command's terminal.
++          ;; A restart keeps the session. A foreground boot stays in its launcher's.
++          (unless (or mode credential) (setsid))
+           (call-with-output-file [path: (path-expand "deploy/runner.log" home) append: #t]
+             (lambda (log)
+               (parameterize ((current-output-port log) (current-error-port log))
+diff --git a/src/std/os/exec-test.ss b/src/std/os/exec-test.ss
+index f202c7928..f552aad83 100644
+--- a/src/std/os/exec-test.ss
++++ b/src/std/os/exec-test.ss
+@@ -90,6 +90,13 @@
+             (check (read-file-string path) => "after")))))
+     (test-case "dup2 raises OSError for a closed descriptor"
+       (check-exception (dup2 -1 1) os-error?))
++    (test-case "setsid makes the process a session leader, once"
++      (check (exec-child
++              '(begin
++                 (display (= (setsid) (getpid)))
++                 (try (setsid)
++                      (catch (_) (display " again: error")))))
++             => "#t again: error"))
+     (test-case "FFI rejects embedded NUL before replacement"
+       (check (exec-child
+               '(try
+diff --git a/src/std/os/exec.md b/src/std/os/exec.md
+index 0a6174472..7728183b4 100644
+--- a/src/std/os/exec.md
++++ b/src/std/os/exec.md
+@@ -45,6 +45,7 @@ descriptor, without including argument or environment contents.
+ | [`execvp`](#execvp) | Search `PATH` for the executable and inherit the environment. |
+ | [`execvpe`](#execvpe) | Search `PATH` and supply an explicit environment on Linux. |
+ | [`fexecve`](#fexecve) | Execute a file by descriptor on Linux. |
++| [`setsid`](#setsid) | Move this process to a new session without a terminal. |
+ 
+ ## Reference
+ 
+@@ -122,3 +123,16 @@ process's** PATH, not PATH in `envp`. Available on Linux.
+ `(fexecve fd argv envp)` executes the file referred to by an open descriptor.
+ Available on Linux. A close-on-exec descriptor works for binary executables;
+ interpreter scripts can fail because their interpreter needs the descriptor.
++
++#### setsid
++
++```scheme def
++(def (setsid) => :fixnum)
++```
++
++`(setsid)` makes this process the leader of a new session and a new process
++group, and returns its ID. The session has no terminal, so the process gets no
++SIGHUP when the terminal closes or the command that started it ends, and no
++SIGINT from Ctrl-C. A server that should outlive its command calls it. It raises
++`OSError` with EPERM when the process already leads a process group, such as a
++command started from an interactive shell; a child of it can call `setsid`.
+diff --git a/src/std/os/exec.ss b/src/std/os/exec.ss
+index 8fc6cf108..e5260ad2c 100644
+--- a/src/std/os/exec.ss
++++ b/src/std/os/exec.ss
+@@ -7,7 +7,8 @@
+ (export execv
+         execve
+         execvp
+-        dup2)
++        dup2
++        setsid)
+ 
+ (C-ffi-macrology)
+ (C-include "<unistd.h>" "<errno.h>")
+@@ -58,6 +59,15 @@
+                                (target :- :fixnum))
+   "dup2(___arg1, ___arg2)")
+ 
++;; The new session has no terminal, so the end of a terminal or of the process
++;; that started this one sends it no signal.
++(def (setsid)
++  => :fixnum
++  (do-syscall (__setsid-syscall)))
++
++(def-C-syscall (__setsid-syscall)
++  "setsid()")
++
+ (def-C-lambda (__execv-syscall (path : nonnull-UTF-8-string)
+                              (argv : nonnull-UTF-8-string-list))
+   => int
