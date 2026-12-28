@@ -41,6 +41,11 @@ jobs:
           make clean > /dev/null 2>&1 || true
           make -j$(nproc) RC=: core > ../make.log 2>&1 || { grep -m5 -i -B3 -A3 'error' ../make.log || true; tail -30 ../make.log; exit 1; }
           ls -l gsi
+          if [ ${{ matrix.tree }} = changed ]; then
+            cd tests; o=-:~~bin=../bin,~~lib=../lib,~~include=../include,debug-settings=-
+            ../gsi/gsi $o -f unit-tests/09-io/split_char.scm
+            for t in unit-tests/09-io/*.scm; do timeout 60 ../gsi/gsi $o -f $t > u.log 2>&1 < /dev/null || { echo "UNIT TEST FAILED $t"; tail -5 u.log; }; done
+          fi
       # Gerbil's std starts gsi with a console of its own. This is not the Gambit that is tested.
       - uses: actions/download-artifact@v7
         with:
