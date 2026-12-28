@@ -9,7 +9,7 @@ defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  BASE: e1582ae144d0d447c6b174d62adf1875b44670f2
+  BASE: c2071326a5c6299490ff82068777db840fcdc8a0
   GERBIL_BUILD_CORES: 4
   LANG: C.UTF-8
   PREPARE: |
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        names: [new]
+        names: [new, old]
     runs-on: ubuntu-24.04-arm
     container: { image: "ubuntu:26.04", options: --init }
     timeout-minutes: 350

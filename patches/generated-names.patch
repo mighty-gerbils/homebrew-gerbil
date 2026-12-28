@@ -33,7 +33,7 @@ index 33b1bb7aa..2be87cf75 100644
                            (map syntax-local-value super-ref))
                           ((values struct?)
 diff --git a/src/gerbil/core/mop.ss b/src/gerbil/core/mop.ss
-index 29a2765be..6c81e1d23 100644
+index 29a2765be..69021440b 100644
 --- a/src/gerbil/core/mop.ss
 +++ b/src/gerbil/core/mop.ss
 @@ -25,7 +25,7 @@ package: gerbil/core
@@ -45,7 +45,7 @@ index 29a2765be..6c81e1d23 100644
  
    (begin-syntax
  
-@@ -33,13 +33,41 @@ package: gerbil/core
+@@ -33,13 +33,42 @@ package: gerbil/core
      ;; phase zero. A module can define the same class name at two phases, and an
      ;; importer must distinguish their descriptors.
      (def (module-type-id type-t)
@@ -66,7 +66,8 @@ index 29a2765be..6c81e1d23 100644
 +
 +    ;; The names of genident and syntax-local-temp have a number that is another one
 +    ;; in every compilation. Importers may expand the source again, so number the
-+    ;; types that have such names within their module.
++    ;; types that have such names within their module. Modules can share a namespace,
++    ;; so the name has the module id too.
 +    (def generated-type-names
 +      (make-hash-table-eq weak-keys: #t))
 +
@@ -76,7 +77,7 @@ index 29a2765be..6c81e1d23 100644
 +                          (let (numbers (make-hash-table-eq))
 +                            (hash-put! generated-type-names ctx numbers)
 +                            numbers)))
-+          (make-symbol "$%"
++          (make-symbol "$%" (expander-context-id ctx) ":"
 +                       (or (hash-get numbers name)
 +                           (let (number (fx1+ (hash-length numbers)))
 +                             (hash-put! numbers name number)
@@ -92,7 +93,7 @@ index 29a2765be..6c81e1d23 100644
  
      ;; Module declarations need reproducible IDs across compilation units. A
      ;; local declaration gets a fresh name instead.
-@@ -623,7 +651,7 @@ package: gerbil/core
+@@ -623,7 +652,7 @@ package: gerbil/core
        (check-duplicate-identifiers slots stx)
  
        (with-syntax* (((values name)
@@ -229,12 +230,21 @@ index 32ac797e2..64aa86a5c 100644
      (let (ns (core-context-namespace ctx))
        (cond
 diff --git a/src/gerbil/test/compiler-test-support/hidden-name-client.ss b/src/gerbil/test/compiler-test-support/hidden-name-client.ss
-index 143363cc5..2bca8010d 100644
+index 143363cc5..23c57edae 100644
 --- a/src/gerbil/test/compiler-test-support/hidden-name-client.ss
 +++ b/src/gerbil/test/compiler-test-support/hidden-name-client.ss
-@@ -8,4 +8,10 @@
+@@ -7,5 +7,24 @@
+         "hidden-name-shared-b")
  (export main)
  
++;; The interfaces are two, although they have the same namespace and method
++(defclass both ())
++(define-method-a both 'method-a)
++(define-method-b both 'method-b)
++
++(def (type-id obj)
++  (##type-id (##structure-type obj)))
++
  (def (main)
 -  (write [(get-first) (get-second) (get-state) (get-inner) (get-a) (get-b)]))
 +  (def box (make-box 3))
@@ -243,7 +253,12 @@ index 143363cc5..2bca8010d 100644
 +          (call-generated 1) (call-generated 1 z: 4) (call-generated 1 5 z: 6)
 +          (box-value box) (box-of? box) (box-of? 3) (box-area box)
 +          (call-method 1) (hidden-value (hidden-instance 'object))
-+          cost$%usd cost$%usd2 (price$%tag-value (make-price$%tag 44))]))
++          cost$%usd cost$%usd2 (price$%tag-value (make-price$%tag 44))
++          (a? (make-a 1)) (b? (make-b 1))
++          (a? (make-b 1)) (b? (make-a 1)) (a? (make-$%1 1))
++          (eq? (type-id (make-a 1)) (type-id (make-b 1)))
++          (eq? (type-id (make-a 1)) (type-id (make-$%1 1)))
++          (call-method-a (make-both)) (call-method-b (make-both))]))
 diff --git a/src/gerbil/test/compiler-test-support/hidden-name-provider.ss b/src/gerbil/test/compiler-test-support/hidden-name-provider.ss
 index c87d634f8..db8e4e8ed 100644
 --- a/src/gerbil/test/compiler-test-support/hidden-name-provider.ss
@@ -341,17 +356,90 @@ index c87d634f8..db8e4e8ed 100644
 +(def cost$%usd 42)
 +(def cost$%usd2 43)
 +(defstruct price$%tag (value) final: #t)
+diff --git a/src/gerbil/test/compiler-test-support/hidden-name-shared-a.ss b/src/gerbil/test/compiler-test-support/hidden-name-shared-a.ss
+index 28220c967..692faf0f9 100644
+--- a/src/gerbil/test/compiler-test-support/hidden-name-shared-a.ss
++++ b/src/gerbil/test/compiler-test-support/hidden-name-shared-a.ss
+@@ -1,11 +1,30 @@
+ ;;; -*- Gerbil -*-
+-;;; two modules with one namespace, and a hidden definition of the same name
++;;; two modules with one namespace, and hidden definitions of the same names
+ namespace: hidden-name-shared
+ 
+-(export get-a)
++(export get-a make-a a? define-method-a call-method-a make-$%1)
+ 
+ (defrule (define-hidden getter value)
+   (begin
+     (def state value)
+     (defrule (getter) state)))
+ (define-hidden get-a 'a)
++
++(defsyntax (define-generated-types stx)
++  (syntax-case stx ()
++    ((_ make is? define-method call)
++     (with-syntax* ((name (genident 'point))
++                    (make-name (stx-identifier #'name "make-" #'name))
++                    (name? (stx-identifier #'name #'name "?"))
++                    (Interface (genident 'Interface)))
++       #'(begin
++           (defstruct name (value) final: #t)
++           (def (make x) (make-name x))
++           (defrule (is? x) (name? x))
++           (interface Interface (method))
++           (defrule (define-method class value)
++             (defmethod {method class} (lambda (self) value) interface: Interface))
++           (defrule (call x) (let (obj x : Interface) (obj.method))))))))
++(define-generated-types make-a a? define-method-a call-method-a)
++;; This is the only type here with the name in the source
++(defstruct $%1 (value) final: #t)
+diff --git a/src/gerbil/test/compiler-test-support/hidden-name-shared-b.ss b/src/gerbil/test/compiler-test-support/hidden-name-shared-b.ss
+index 0b38d617b..7f0e5825c 100644
+--- a/src/gerbil/test/compiler-test-support/hidden-name-shared-b.ss
++++ b/src/gerbil/test/compiler-test-support/hidden-name-shared-b.ss
+@@ -1,11 +1,28 @@
+ ;;; -*- Gerbil -*-
+-;;; two modules with one namespace, and a hidden definition of the same name
++;;; two modules with one namespace, and hidden definitions of the same names
+ namespace: hidden-name-shared
+ 
+-(export get-b)
++(export get-b make-b b? define-method-b call-method-b)
+ 
+ (defrule (define-hidden getter value)
+   (begin
+     (def state value)
+     (defrule (getter) state)))
+ (define-hidden get-b 'b)
++
++(defsyntax (define-generated-types stx)
++  (syntax-case stx ()
++    ((_ make is? define-method call)
++     (with-syntax* ((name (genident 'point))
++                    (make-name (stx-identifier #'name "make-" #'name))
++                    (name? (stx-identifier #'name #'name "?"))
++                    (Interface (genident 'Interface)))
++       #'(begin
++           (defstruct name (value) final: #t)
++           (def (make x) (make-name x))
++           (defrule (is? x) (name? x))
++           (interface Interface (method))
++           (defrule (define-method class value)
++             (defmethod {method class} (lambda (self) value) interface: Interface))
++           (defrule (call x) (let (obj x : Interface) (obj.method))))))))
++(define-generated-types make-b b? define-method-b call-method-b)
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index 69d012298..5b0b5c1a3 100644
+index 69d012298..8377bd738 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
-@@ -618,7 +618,14 @@
+@@ -618,7 +618,15 @@
                       => ""))
              '("provider" "shared-a" "shared-b" "client"))
            (check (run! "gxi" "-e" "(import :test/hidden-name-client)" "-e" "(main)")
 -                 => "(first second plain inner a b)"))))
 +                 => (string-append "(first second plain inner a b temporary generated derived"
-+                                   " (1 2 3) (1 2 4) (1 5 6) 3 #t #f 9 (1 method) object 42 43 44)"))
++                                   " (1 2 3) (1 2 4) (1 5 6) 3 #t #f 9 (1 method) object 42 43 44"
++                                   " #t #t #f #f #f #f #f method-a method-b)"))
 +          ;; names that are written in the source are the names at run time
 +          (check (run! "gxi" "-e" "(import :test/hidden-name-provider)"
 +                       "-e" (string-append "(write [test/hidden-name-provider#cost$%usd"
