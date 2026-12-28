@@ -1,12 +1,39 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 17:11:02 -0700
+Date: Mon, 28 Dec 2026 09:22:07 -0700
 Subject: [PATCH] Native Windows: windows-native merged with staging
 
 ---
+ configure                         |  16 +++-
+ doc/doc-index.ss                  |   4 +-
+ src/build.sh                      |  67 +++++++++++----
+ src/build/build-bach.ss           |   2 +
+ src/build/build-libgerbil.ss      |   2 +-
+ src/gerbil/boot-gxi.c             |  17 ++++
+ src/gerbil/compiler/driver.ss     | 131 ++++++++++++++++++++++++------
+ src/gerbil/expander/root.ss       |   2 +
+ src/gerbil/gxc-main.ss            |   2 +-
+ src/gerbil/launcher.c             |  65 +++++++++++++++
+ src/gerbil/main.ss                |   8 +-
+ src/gerbil/runtime/init.ss        |   8 +-
+ src/gerbil/runtime/util.ss        |   8 +-
+ src/std/build-std.ss              |   7 +-
+ src/std/build-windows.ss          |  70 ++++++++++++++++
+ src/std/io/api.ss                 |  24 ++++--
+ src/std/io/interface.ss           |  12 ++-
+ src/std/make.ss                   | 124 ++++++++++++++++++++--------
+ src/std/os/error.ss               |   5 ++
+ src/std/os/process-signal-test.ss |  49 +++++++++++
+ src/std/os/process.ss             |   5 +-
+ src/std/time/date.ss              |  14 ++--
+ src/tools/build-spec.ss           |   8 +-
+ 23 files changed, 545 insertions(+), 105 deletions(-)
+ create mode 100644 src/gerbil/launcher.c
+ create mode 100644 src/std/build-windows.ss
+ create mode 100644 src/std/os/process-signal-test.ss
 
 diff --git a/configure b/configure
-index a85574927..8f42af8df 100755
+index dd7d6496d..6331abe20 100755
 --- a/configure
 +++ b/configure
 @@ -147,6 +147,20 @@ else
@@ -39,8 +66,30 @@ index a85574927..8f42af8df 100755
  gambit_shared="--disable-shared"
  case $(uname -sm) in
      "Linux x86_64") c_entries=auto ;;
+diff --git a/doc/doc-index.ss b/doc/doc-index.ss
+index 59b311969..4ed35c0aa 100644
+--- a/doc/doc-index.ss
++++ b/doc/doc-index.ss
+@@ -33,7 +33,7 @@
+     (if (null? entries)
+       files
+       (let* ((name (car entries))
+-             (path (path-expand name directory)))
++             (path (string-append directory "/" name)))
+         (cond
+          ((or (member name skipped-directories) (member name skipped-files) (member path excluded-paths))
+           (loop (cdr entries) files))
+@@ -195,7 +195,7 @@
+                  (name (substring line 4 name-end))
+                  (link (token line (fx+ name-end 3)))
+                  (hash (string-index link #\#))
+-                 (file (path-expand (substring link 0 hash) "src/gerbil/core"))
++                 (file (string-append "src/gerbil/core/" (substring link 0 hash)))
+                  (finders (page file))
+                  (section ((cdr finders) (substring link (fx+ hash 1) (string-length link)))))
+             (if section
 diff --git a/src/build.sh b/src/build.sh
-index 9b540adaf..ee5a3496f 100755
+index 0a6aa7754..f69a3e6b7 100755
 --- a/src/build.sh
 +++ b/src/build.sh
 @@ -28,8 +28,21 @@ if [ "x${GERBIL_PREFIX:-}" = "x" ]; then
@@ -96,7 +145,7 @@ index 9b540adaf..ee5a3496f 100755
    cp -v gambit/include/gambit.h gambit/include/gambit-not*.h "${GERBIL_BUILD_PREFIX}/include"
    cp -v gambit/lib/*\#.scm "${GERBIL_BUILD_PREFIX}/lib"
    cp -v gambit/lib/_define-syntax.scm "${GERBIL_BUILD_PREFIX}/lib"
-@@ -222,7 +236,7 @@ build_gambit() {
+@@ -222,13 +236,17 @@ build_gambit() {
    if grep -q '^BUILD_TARGETS = .*js' gambit/lib/makefile; then
        (cd gambit/lib && make _gambit.js) || die
        cp -v gambit/lib/_gambit.js "${GERBIL_BUILD_PREFIX}/lib"
@@ -105,7 +154,18 @@ index 9b540adaf..ee5a3496f 100755
    fi
  }
  
-@@ -236,7 +250,7 @@ finalize_stage0 () {
++gambuild_flag () {
++  gambuild-C${bat} "$1" | tr -d '\r'
++}
++
+ # The compiler that configure chose for Gambit, unless make has another.
+ c_compiler () {
+-  echo "${CC:-$(gambuild-C C_COMPILER)}"
++  echo "${CC:-$(gambuild_flag C_COMPILER)}"
+ }
+ 
+ build_boot_gxi () {
+@@ -241,7 +259,7 @@ finalize_stage0 () {
    local target_bin="${2}"
    cp -v gerbil/boot/*.scm \
       "${target_lib}"
@@ -114,7 +174,7 @@ index 9b540adaf..ee5a3496f 100755
       "${target_bin}"
  }
  
-@@ -246,24 +260,39 @@ clean_stage0() {
+@@ -251,24 +269,35 @@ clean_stage0() {
    rm -rf "${GERBIL_STAGE0}"
  }
  
@@ -123,7 +183,7 @@ index 9b540adaf..ee5a3496f 100755
 +  local target_bin="${1}"
 +  local tool="${2}"
 +  if [ "${windows}" = t ]; then
-+    ${CC:-cc} -O2 -s -o "${target_bin}/${tool}.exe" gerbil/launcher.c || die
++    $(c_compiler) -O2 -s -o "${target_bin}/${tool}.exe" gerbil/launcher.c || die
 +  else
 +    (cd "${target_bin}" && ln -sf gerbil "${tool}")
 +  fi
@@ -142,10 +202,6 @@ index 9b540adaf..ee5a3496f 100755
  
  # GCC emits vzeroupper even on scalar tail jumps between Gambit hosts.
  # Keep this local to the core. Native extensions may mix AVX and legacy SSE.
-+gambuild_flag () {
-+  gambuild-C${bat} "$1" | tr -d '\r'
-+}
-+
  core_compile () (
    local flags
 -  flags=$(gambuild-C CORCXXFLAGS_GAMBUILD)
@@ -158,7 +214,7 @@ index 9b540adaf..ee5a3496f 100755
             -dM -E -x c /dev/null 2>/dev/null | grep -q '^#define __x86_64__ '; then
          export CORCXXFLAGS_GAMBUILD="$flags -mno-vzeroupper"
        fi
-@@ -408,6 +437,12 @@ build_srfi() {
+@@ -413,6 +442,12 @@ build_srfi() {
  build_tools () {
    feedback_low "Building gerbil tools"
    (cd tools && gxi ./build.ss) || die
@@ -168,10 +224,10 @@ index 9b540adaf..ee5a3496f 100755
 +    done
 +    return
 +  fi
-   ${CC:-cc} -std=c11 -O2 -Wall -Wextra tools/gxexec.c -o "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" || die
+   $(c_compiler) -std=c11 -O2 -Wall -Wextra tools/gxexec.c -o "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" || die
    mv -f "${GERBIL_BUILD_PREFIX}/bin/gxexec.tmp" "${GERBIL_BUILD_PREFIX}/bin/gxexec" || die
    link_tools
-@@ -419,7 +454,7 @@ link_tools () {
+@@ -424,7 +459,7 @@ link_tools () {
        # Test modules are run by gxtest, not installed as commands.
        case "${tool}" in *-test.ss) continue ;; esac
        toolname=$(basename "${tool}" .ss)
@@ -180,7 +236,7 @@ index 9b540adaf..ee5a3496f 100755
    done
  }
  
-@@ -467,8 +502,10 @@ build_gerbil() {
+@@ -472,8 +507,10 @@ build_gerbil() {
    build_stage0     || die
    build_stage1     || die
    build_stdlib     || die
@@ -261,7 +317,7 @@ index c10d8484a..235643758 100644
  
  char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index ddc2c74cd..2ac632ff3 100644
+index d03607e38..4ead564c0 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -436,6 +436,9 @@ namespace: gxc
@@ -407,7 +463,7 @@ index ddc2c74cd..2ac632ff3 100644
  ;; Publish the complete sidecar by renaming a temporary file. Associate it with
  ;; this expansion only after the rename succeeds.
  (def (compile-ssxi-code (ctx :- module-context) records)
-@@ -1212,15 +1285,19 @@ namespace: gxc
+@@ -1219,15 +1292,19 @@ namespace: gxc
                                    " -I " (shell-quote user-staticdir))]))
  
  ;; Gambit evaluates -cc-options in a shell command, so a path in them must be
@@ -618,10 +674,10 @@ index 49f42ec01..14be73000 100644
 +    (apply make spec dependency-processes: #t args)))
 diff --git a/src/std/build-windows.ss b/src/std/build-windows.ss
 new file mode 100644
-index 000000000..35f289666
+index 000000000..72a60562c
 --- /dev/null
 +++ b/src/std/build-windows.ss
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,70 @@
 +;;; -*- Gerbil -*-
 +;;; The modules of build-spec.ss that work on Windows. The rest needs what :std doesn't have
 +;;; there yet: raw devices, sockets, signals and processes, or a module that uses them.
@@ -682,7 +738,8 @@ index 000000000..35f289666
 +    "text/markup/base/document" "text/markup/djot/ast" "text/markup/djot/attributes"
 +    "text/markup/djot/inline" "text/markup/djot/block" "text/markup/djot/parse"
 +    "text/markup/base/render" "text/markup/djot/api" "text/markup/djot" "text/markup/md/ast"
-+    "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md"
++    "text/markup/md/dialect" "text/markup/md/inline" "text/markup/md/block" "text/markup/md/defs"
++    "text/markup/md"
 +    "text/markup/txi/ast" "text/markup/txi/parse" "text/markup/txi" "net/s3/interface"
 +    "net/s3/response" "text/markup/tal/reader" "text/markup/tal/compiler"
 +    "text/markup/tal/runtime" "text/markup/tal"))
@@ -1075,7 +1132,7 @@ index fa07e7cad..71a071a6c 100644
       (inexact->exact (floor (time->seconds (current-time)))))
  
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index d792886b1..ae532dfa9 100644
+index 6392af834..223a177dd 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
 @@ -1,6 +1,6 @@
@@ -1083,10 +1140,10 @@ index d792886b1..ae532dfa9 100644
  ;;; The loadable tools and their static objects must cover the same modules.
 -(def tool-modules
 +(def all-tool-modules
-   '("env"
+   `("env"
      "gxrun"
      "gxensemble/options"
-@@ -26,3 +26,9 @@
+@@ -29,3 +29,9 @@
      "gxhttpd/config"
      "gxhttpd/server"
      "gxhttpd"))
