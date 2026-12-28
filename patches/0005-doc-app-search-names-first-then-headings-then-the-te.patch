@@ -1,4 +1,4 @@
-From 73c347bab93ab6208deb8bf81765ac74979777dd Mon Sep 17 00:00:00 2001
+From 02eb32c8e80c8cf2854c7f62de331a2bcb24ff40 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <me@drewc.ca>
 Date: Sun, 27 Dec 2026 19:06:26 -0700
 Subject: [PATCH 5/5] doc app: search names first, then headings, then the text
@@ -17,9 +17,9 @@ The search is an element of its own, <gerbil-search>, so a key renders only
 it, and the names are found through the items that have a word starting
 with the first two characters of the query: a key takes a few ms.
 ---
- doc/app/src/app.ss  | 180 +++++++++++++++++++-----
- doc/app/src/site.ss | 336 ++++++++++++++++++++++++++++++++++----------
- 2 files changed, 410 insertions(+), 106 deletions(-)
+ doc/app/src/app.ss  | 180 ++++++++++++++++++-----
+ doc/app/src/site.ss | 342 ++++++++++++++++++++++++++++++++++----------
+ 2 files changed, 416 insertions(+), 106 deletions(-)
 
 diff --git a/doc/app/src/app.ss b/doc/app/src/app.ss
 index d664fdad0..f060c159e 100644
@@ -277,7 +277,7 @@ index d664fdad0..f060c159e 100644
    render: render
    connected: connected
 diff --git a/doc/app/src/site.ss b/doc/app/src/site.ss
-index 621c2274f..26c96210d 100644
+index 621c2274f..2fea7feb6 100644
 --- a/doc/app/src/site.ss
 +++ b/doc/app/src/site.ss
 @@ -4,7 +4,7 @@
@@ -317,7 +317,7 @@ index 621c2274f..26c96210d 100644
  (def (lines string)
    (let loop ((chars (string->list string)) (line []) (lines []))
      (cond
-@@ -81,58 +60,269 @@
+@@ -81,58 +60,275 @@
               (if library? (list-sort string<? paths) (reverse paths)))))))
  
  ;;; Search
@@ -467,30 +467,36 @@ index 621c2274f..26c96210d 100644
 +(def (search-names query limit)
 +  (let (key (search-key query))
 +    (if (equal? key "") [0 #f]
-+        (let (found [])
++        ;; the matches by rank, each as (length item . position)
++        (let ((found (make-vector 12 [])) (count 0))
 +          (for-each
 +            (lambda (item)
 +              (let (m (match-key (item-key item) key (fx= (item-kind item) 0)))
-+                (when m (set! found (cons (vector (rank item (car m)) (string-length (item-key item)) item (cdr m)) found)))))
++                (when m
++                  (let (r (rank item (car m)))
++                    (set! count (fx+ count 1))
++                    (vector-set! found r (cons (cons* (string-length (item-key item)) item (cdr m)) (vector-ref found r)))))))
 +            ;; those with a word that starts as key does
 +            (if (word-char? (string-ref key 0))
 +              (reverse (vector-ref starts (start-code key 0 (fxmin 2 (string-length key)))))
 +              (vector->list items)))
-+          (let* ((sorted (list-sort (lambda (a b)
-+                                      (or (fx< (vector-ref a 0) (vector-ref b 0))
-+                                          (and (fx= (vector-ref a 0) (vector-ref b 0))
-+                                               (fx< (vector-ref a 1) (vector-ref b 1)))))
-+                                    (reverse found)))
-+                 (best (and (pair? sorted) (vector-ref (car sorted) 0))))
-+            (let loop ((sorted sorted) (n 0) (out []))
-+              (if (or (null? sorted) (fx= n limit))
-+                (cons* (length found) best (reverse out))
-+                (let* ((item (vector-ref (car sorted) 2)) (start (fx+ (item-offset item) (vector-ref (car sorted) 3))))
-+                  (loop (cdr sorted) (fx+ n 1)
-+                        (cons (if (fx= (string-length (item-label item)) (fx+ (item-offset item) (string-length (item-key item))))
-+                                (result item start (fx+ start (string-length key)))
-+                                (result item #f #f))
-+                              out))))))))))
++          ;; the shortest first in each rank, as far as limit goes
++          (let loop ((r 0) (sorted []) (n 0) (out []) (best #f))
++            (cond
++             ((or (fx= n limit) (and (null? sorted) (fx= r 12)))
++              (cons* count best (reverse out)))
++             ((null? sorted)
++              (let (matches (vector-ref found r))
++                (loop (fx+ r 1) (list-sort (lambda (a b) (fx< (car a) (car b))) (reverse matches)) n out
++                      (or best (and (pair? matches) r)))))
++             (else
++              (let* ((item (cadar sorted)) (start (fx+ (item-offset item) (cddar sorted))))
++                (loop r (cdr sorted) (fx+ n 1)
++                      (cons (if (fx= (string-length (item-label item)) (fx+ (item-offset item) (string-length (item-key item))))
++                              (result item start (fx+ start (string-length key)))
++                              (result item #f #f))
++                            out)
++                      best)))))))))
 +
 +;; The words of a query for the text, as the index has them: letters and digits, 2 or more.
 +(def (query-words query)
