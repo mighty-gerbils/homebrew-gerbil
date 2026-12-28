@@ -1,10 +1,10 @@
-# Which gerbil-patches commit makes std/number/decimal-test.ss segfault:
-# v0.19.1-staging built with each Gambit commit, the test alone a few times,
-# then under gdb, then make check under gdb.
+# Which test that make check runs before std/number/decimal-test.ss makes it
+# segfault: v0.19.1-staging with its own Gambit pin, decimal-test after each of
+# them, then after halves of the list.
 name: check
 on:
   push:
-    branches: ["check/decimal-segv"]
+    branches: ["check/decimal-pairs"]
 permissions:
   contents: read
 defaults:
@@ -12,20 +12,8 @@ defaults:
     shell: bash -xeuo pipefail {0}
 env:
   GERBIL: e8438f575ba8b52e213cdfe05a93bd4032f37c09
-  GDB: gdb -q -batch -x /var/tmp/gdb.cmds --args
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix:
-        gambit:
-          - 500b4a4e
-          - f0661b88
-          - 1cf0dcfa
-          - bb7b7f3c
-          - 994941da
-          - 906ef1b7
-    name: ${{ matrix.gambit }}
+  pairs:
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     timeout-minutes: 350
@@ -37,50 +25,20 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates gcc g++ gdb git libc6-dev \
             libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
           git config --global --add safe.directory '*'
-          cat > /var/tmp/gdb.cmds <<'EOF'
-          handle SIGPIPE SIGALRM SIGVTALRM SIGPROF SIGUSR1 SIGUSR2 SIGCHLD SIGIO SIGURG SIGWINCH nostop noprint pass
-          run
-          bt 40
-          info registers
-          x/12i $pc-24
-          info threads
-          EOF
+      - uses: actions/checkout@v4
       - name: Source
         run: |
           git clone https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
           cd /var/tmp/gerbil
           git -c advice.detachedHead=false checkout -q "$GERBIL"
-          git submodule update --init --force src/gambit
-          git -C src/gambit fetch origin gerbil-patches
-          git -C src/gambit -c advice.detachedHead=false checkout ${{ matrix.gambit }}
-          git -C src/gambit log --oneline -2
       - name: Build
         working-directory: /var/tmp/gerbil
         run: |
-          ./configure --prefix=/var/tmp/prefix --enable-march= \
-            --with-gambit="$(git -C src/gambit rev-parse HEAD)"
+          ./configure --prefix=/var/tmp/prefix --enable-march=
           git -C src/gambit log --oneline -1
           make -j4
-      - name: decimal-test alone, 3 times
+      - name: Pairs and halves
         working-directory: /var/tmp/gerbil
         run: |
           ulimit -c 0
-          for i in 1 2 3; do
-            s=$(date +%s)
-            rc=0; ./build.sh test std/number/decimal-test.ss || rc=$?
-            echo "RUN $i rc=$rc secs=$(( $(date +%s) - s ))"
-          done
-      - name: decimal-test alone under gdb
-        if: ${{ !cancelled() }}
-        working-directory: /var/tmp/gerbil
-        run: |
-          ulimit -c 0
-          ./build.sh env $GDB gxtest std/number/decimal-test.ss
-      - name: make check under gdb
-        if: ${{ !cancelled() }}
-        working-directory: /var/tmp/gerbil
-        run: |
-          ulimit -c 0
-          s=$(date +%s)
-          ./build.sh env $GDB gxtest ./...
-          echo "secs=$(( $(date +%s) - s ))"
+          "$GITHUB_WORKSPACE"/check/pairs.sh "$GITHUB_WORKSPACE"/check/before-decimal.txt
