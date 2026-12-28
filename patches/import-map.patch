@@ -1,16 +1,22 @@
 diff --git a/src/gerbil/expander/module.ss b/src/gerbil/expander/module.ss
-index 3495bcbd5..b268d8cb3 100644
+index 3495bcbd5..a6f80e21d 100644
 --- a/src/gerbil/expander/module.ss
 +++ b/src/gerbil/expander/module.ss
-@@ -15,6 +15,7 @@ namespace: gx
+@@ -12,9 +12,13 @@ namespace: gx
+ 
+ ;; internal to the runtime; see runtime/loader.ss
+ (extern namespace: #f fetch-library-module)
++;; runtime/system.ss
++(extern namespace: #f gerbil-path)
  
  (def __module-registry (make-hash-table))
  (def __module-pkg-cache (make-hash-table))
 +(def __module-import-map-cache (make-hash-table))
++(def __module-package-view #f)
  
  (defstruct module-import (source name phi weak?)
    final: #t print: (name))
-@@ -435,7 +436,8 @@ namespace: gx
+@@ -435,7 +439,8 @@ namespace: gx
                  ((core-bound-module-prelude? pre)
                   (syntax-local-e pre))
                  ((core-library-module-path? pre)
@@ -20,7 +26,7 @@ index 3495bcbd5..b268d8cb3 100644
                  ((stx-string? pre)
                   (core-resolve-module-path pre path))
                  (else
-@@ -460,7 +462,10 @@ namespace: gx
+@@ -460,7 +465,10 @@ namespace: gx
                (values pre ns pkg)
                (core-read-module-package path pre ns)))
             (prelude
@@ -32,7 +38,7 @@ index 3495bcbd5..b268d8cb3 100644
             (read-module-body
              (cond
               ((find (match <>
-@@ -645,12 +650,14 @@ namespace: gx
+@@ -645,12 +653,14 @@ namespace: gx
       ((string-rindex base #\/)
        => (lambda (idx)
             (core-resolve-library-module-path
@@ -51,10 +57,111 @@ index 3495bcbd5..b268d8cb3 100644
  
    (let ((spath (symbol->string (stx-e modpath)))
          (mod (core-context-top (current-expander-context) module-context?)))
-@@ -697,6 +704,66 @@ namespace: gx
+@@ -688,8 +698,8 @@ namespace: gx
+             (if (or exists? (file-exists? gerbil.pkg))
+               (let (e (call-with-input-source-file gerbil.pkg read))
+                 (cond
+-                 ((eof-object? e) [])
+-                 ((list? e) e)
++                 ((eof-object? e) (core-apply-package-view dir []))
++                 ((list? e) (core-apply-package-view dir e))
+                  (else
+                   (raise-syntax-error #f "Malformed package info; unexpected datum"
+                                       gerbil.pkg e))))
+@@ -697,6 +707,156 @@ namespace: gx
        (hash-put! __module-pkg-cache dir plist)
        plist))))
  
++;; A project can use a package under another name and with other dependencies
++;; without a change to its sources. The package manager writes how into the file
++;; packages in GERBIL_PATH:
++;;   ((version: 1) ("pkg/util" package: util@v1 import-map: ((:x/core :x@v1/core))) ...)
++;; Paths are relative to the file. An entry replaces package: of the gerbil.pkg
++;; in that directory, and adds to import-map:.
++(def (core-apply-package-view dir plist)
++  (let* ((view (core-package-view))
++         (entry (and (fx> (hash-length view) 0)
++                     (hash-get view (core-package-directory dir)))))
++    (def (bad what datum)
++      (raise-syntax-error #f (string-append "Bad package info; " what)
++                          (path-expand "gerbil.pkg" dir) datum))
++    (def (merge-maps generated authored)
++      (let lp ((rest authored) (result (reverse generated)))
++        (match rest
++          ([(and [from _] datum) . rest]
++           (let (other (assq from generated))
++             (cond
++              ((not other) (lp rest (cons datum result)))
++              ((equal? other datum) (lp rest result))
++              (else (bad "import-map: conflicts with the project's packages" datum)))))
++          ([datum . rest] (lp rest (cons datum result)))
++          (else (reverse result)))))
++    (if entry
++      (let ((pkg (pgetq package: entry))
++            (generated (pgetq import-map: entry []))
++            (authored (pgetq import-map: plist [])))
++        (when (and pkg (pgetq namespace: plist))
++          (bad "a package with namespace: can't have another name" pkg))
++        (unless (list? authored)
++          (bad "expected a list" authored))
++        (let (plist [import-map: (merge-maps generated authored) plist ...])
++          (if pkg
++            [package: pkg plist ...]
++            plist)))
++      plist)))
++
++(def (core-package-directory dir)
++  (path-strip-trailing-directory-separator
++   (path-normalize (if (string-empty? dir) "." dir))))
++
++(def (core-package-view)
++  (or __module-package-view
++      (let (view (core-read-package-view (path-expand "packages" (gerbil-path))))
++        (set! __module-package-view view)
++        view)))
++
++(def (core-read-package-view file)
++  (def view (make-hash-table))
++  (def (bad what datum)
++    (raise-syntax-error #f (string-append "Bad list of the project's packages; " what
++                                          ". Run gerbil deps install to write it again")
++                        file datum))
++  (when (and (file-exists? file) (eq? (file-type file) 'regular))
++    (let ((datum (call-with-input-file file read))
++          (base (path-directory (path-normalize file))))
++      (match datum
++        ([[version: version] . entries]
++         (unless (eqv? version 1)
++           (bad "unknown version" version))
++         (unless (list? entries)
++           (bad "expected a list" entries))
++         (for-each
++           (lambda (entry)
++             (match entry
++               ([(? string? path) . plist]
++                (let (dir (path-expand path base))
++                  (unless (list? plist)
++                    (bad "expected a list" entry))
++                  (unless (file-exists? dir)
++                    (bad "missing directory" path))
++                  (let ((dir (core-package-directory dir))
++                        (pkg (pgetq package: plist))
++                        (import-map (pgetq import-map: plist [])))
++                    (unless (or (not pkg) (symbol? pkg))
++                      (bad "expected a package name" pkg))
++                    (unless (list? import-map)
++                      (bad "expected a list" import-map))
++                    ;; modules are known by their path, so a directory is one package
++                    (when (hash-key? view dir)
++                      (bad "a directory can only be one package" path))
++                    (hash-put! view dir plist))))
++               (else
++                (bad "expected (directory property ...)" entry))))
++           entries))
++        (else
++         (bad "expected a version" datum)))))
++  view)
++
 +;; import-map: ((:lib/core :lib@v1/core) ...) in a gerbil.pkg gives the library
 +;; module to use for a name in the sources of that package. A name is mapped once,
 +;; and only as a whole. Compiled interfaces have the mapped names, and aren't mapped.
@@ -118,7 +225,7 @@ index 3495bcbd5..b268d8cb3 100644
  (def (core-library-module-path? stx)
    (core-special-module-path? stx #\:))
  
-@@ -1019,7 +1086,8 @@ namespace: gx
+@@ -1019,7 +1179,8 @@ namespace: gx
                 K rest r))
       ((core-library-module-path? hd)
        (import1 (import-module
@@ -128,7 +235,7 @@ index 3495bcbd5..b268d8cb3 100644
                 K rest r))
       ((core-library-relative-module-path? hd)
        (import1 (import-module
-@@ -1163,7 +1231,10 @@ namespace: gx
+@@ -1163,7 +1324,10 @@ namespace: gx
       (let (origin-ctx
             (if (stx-false? origin)
               (current-expander-context)
@@ -140,7 +247,7 @@ index 3495bcbd5..b268d8cb3 100644
         (let lp ((rest sub) (ctx origin-ctx))
           (core-syntax-case rest ()
             ((id . rest)
-@@ -1249,7 +1320,8 @@ namespace: gx
+@@ -1249,7 +1413,8 @@ namespace: gx
                      (syntax-local-e hd))
                     ((core-library-module-path? hd)
                      (import-module
@@ -152,10 +259,10 @@ index 3495bcbd5..b268d8cb3 100644
                       (core-resolve-library-relative-module-path hd)))
 diff --git a/src/gerbil/test/import-map-test.ss b/src/gerbil/test/import-map-test.ss
 new file mode 100644
-index 000000000..ffb051275
+index 000000000..a788ff94e
 --- /dev/null
 +++ b/src/gerbil/test/import-map-test.ss
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,151 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; import-map: in gerbil.pkg, which gives a package its own version of a library
@@ -163,7 +270,7 @@ index 000000000..ffb051275
 +        :std/io/tempfile
 +        :std/misc/process
 +        (only-in :gerbil/expander
-+                 core-map-library-module-path))
++                 core-map-library-module-path expander-context-id import-module))
 +(export import-map-test import-map-program-test)
 +
 +(extern namespace: #f this-source-file)
@@ -188,10 +295,12 @@ index 000000000..ffb051275
 +            (lambda () (proc dir))
 +            (lambda () (set-load-path! paths)))))))
 +
-+;; the value that a module exports as result
++;; the value of result in a module
 +(def (module-result path)
-+  (eval `(import (only-in ,path result)))
-+  (eval 'result))
++  (let (ctx (import-module path #f #t))
++    (##global-var-ref
++     (##make-global-var
++      (make-symbol (expander-context-id ctx) "#result")))))
 +
 +(def (raises? thunk)
 +  (with-catch (lambda (_) #t) (lambda () (thunk) #f)))
@@ -385,10 +494,10 @@ index 000000000..490ff50d0
 +  (list (util-version) (show (scale (b-point) 10 100)) (show-scaled (b-point) 3)))
 diff --git a/src/gerbil/test/import-map/demo.sh b/src/gerbil/test/import-map/demo.sh
 new file mode 100755
-index 000000000..666a992a6
+index 000000000..8cd55f2a1
 --- /dev/null
 +++ b/src/gerbil/test/import-map/demo.sh
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,42 @@
 +#!/bin/sh
 +# Two versions of one package in one program: a needs util v1, b needs util v2.
 +# usage: demo.sh [work directory]    with gxi and gxc in the PATH
@@ -398,7 +507,8 @@ index 000000000..666a992a6
 +mkdir -p "$work/src"
 +export GERBIL_PATH="$work/gerbil"
 +# in the build tree, GERBIL_PATH isn't in the load path
-+export GERBIL_LOADPATH="$GERBIL_PATH/lib"
++base=${GERBIL_LOADPATH:-}
++export GERBIL_LOADPATH="$GERBIL_PATH/lib:$base"
 +
 +# util v1 becomes util@v1, and a's import map says that :util/core means :util@v1/core
 +gxi "$here/private-copy.ss" "$here/util-v1" util@v1 "$work/src/util@v1" "$here/a" "$work/src/a"
@@ -416,7 +526,7 @@ index 000000000..666a992a6
 +gxi -e '(import :app/main)' -e '(main)' | tee "$work/expected"
 +
 +echo "== gxi, from source"
-+GERBIL_PATH="$work/none" GERBIL_LOADPATH="$work/src/util@v1:$here/util-v2:$work/src/a:$here/b" \
++GERBIL_PATH="$work/none" GERBIL_LOADPATH="$work/src/util@v1:$here/util-v2:$work/src/a:$here/b:$base" \
 +    gxi -e "(import \"$here/app/main.ss\")" -e '(main)' | tee "$work/source"
 +cmp "$work/expected" "$work/source"
 +
@@ -652,10 +762,10 @@ index 000000000..9a8f84e63
 +(defsyntax (util-version stx)
 +  (datum->syntax (stx-car stx) expand-time-version))
 diff --git a/src/guide/module-system.md b/src/guide/module-system.md
-index f456fcfbb..e6c05193c 100644
+index f456fcfbb..ec4fdb367 100644
 --- a/src/guide/module-system.md
 +++ b/src/guide/module-system.md
-@@ -205,6 +205,51 @@ follow the usual load path rules. A successful import alone gives no
+@@ -205,6 +205,65 @@ follow the usual load path rules. A successful import alone gives no
  assurance that the implementations agree. To change a shipped module,
  rebuild Gerbil and its dependent packages together.
  
@@ -684,6 +794,20 @@ index f456fcfbb..e6c05193c 100644
 +- The REPL, and `import-module` called at run time, use the name as given.
 +- A build compiles the modules of a package again when its map changed. A running
 +  `gxi` or build script remembers the maps it read, so start a new process.
++
++A project can do the same without a change to the packages. The file `packages`
++in its `.gerbil` directory, which is for a package manager to write, has a new
++name and more map entries for a package directory:
++
++```scheme
++((version: 1)
++ ("pkg/example.org/chart-v1" package: chart@v1
++                             import-map: ((:chart/axis :chart@v1/axis))))
++```
++
++Paths are relative to the file. A directory can only be one package in a project,
++but projects can share a directory and give it different names. It is an error if
++the map in `gerbil.pkg` gives another module for the same name.
 +
 +Don't use `~` in the name of a copy. It separates the names of nested modules.
 +
@@ -720,7 +844,7 @@ index 1ec684775..addfc26f5 100644
  
  See [how Gerbil derives library names](./module-system.md#how-gerbilpkg-determines-a-library-name)
 diff --git a/src/std/make-test.ss b/src/std/make-test.ss
-index d26c15efe..ce7f9a7dc 100644
+index d26c15efe..d2caa072b 100644
 --- a/src/std/make-test.ss
 +++ b/src/std/make-test.ss
 @@ -5,6 +5,7 @@
@@ -739,7 +863,7 @@ index d26c15efe..ce7f9a7dc 100644
          ./build-script
          ./make)
  (export make-test)
-@@ -234,6 +236,69 @@
+@@ -234,6 +236,153 @@
         (finally (set-load-path! saved-load-path)))
        directory)))
  
@@ -762,7 +886,8 @@ index d26c15efe..ce7f9a7dc 100644
 +               (if (null? import-map) [] [import-map: import-map])))
 +      (def (build dir . specs)
 +        (run-process
-+         ["env" (string-append "GERBIL_LOADPATH=" libdir) (path-expand "~~bin/gxi")
++         ["env" (string-append "GERBIL_LOADPATH=" libdir ":" (getenv "GERBIL_LOADPATH" ""))
++          (path-expand "~~bin/gxi")
 +          "-e" "(import :std/make)"
 +          "-e" (object->string
 +                ['make ['quote specs] 'srcdir: dir 'libdir: libdir
@@ -806,23 +931,118 @@ index d26c15efe..ce7f9a7dc 100644
 +      (check (file-exists? record) => #f)
 +      (check (rebuilt?) => #f))))
 +
++;; The file packages in GERBIL_PATH gives a package another name for one project.
++;; Each build is a process, as the expander remembers it.
++(def (test-package-view)
++  (call-with-temporary-directory "gerbil-make-view-"
++    (lambda (directory)
++      (def (at path) (path-expand path directory))
++      (def (write-file path . data)
++        (create-directory* (path-directory (at path)))
++        (call-with-output-file (at path)
++          (lambda (port) (for-each (lambda (datum) (write datum port) (newline port)) data))))
++      (def (run project cwd . forms)
++        (let* ((path (at (string-append project "/.gerbil")))
++               (lib (path-expand "lib" path)))
++          (run-process
++           ["env" (string-append "GERBIL_PATH=" path)
++            (string-append "GERBIL_LOADPATH=" lib ":" (getenv "GERBIL_LOADPATH" ""))
++            (path-expand "~~bin/gxi")
++            (apply append (map (lambda (form) ["-e" (object->string form)]) forms)) ...]
++           directory: cwd stderr-redirection: #t check-status: #f)))
++      (def (make! project source (proc 'make) cwd: (cwd directory))
++        (let (path (at (string-append project "/.gerbil")))
++          (run project cwd
++            '(import :std/make)
++            [proc ''("value") 'srcdir: (at source) 'libdir: (path-expand "lib" path)
++                  'bindir: (path-expand "bin" path) 'parallelize: 0])))
++      (def (compiled? output) (and (string-contains output "... compile value") #t))
++      (def (answer project name)
++        (let (output (run project directory ['import name] '(begin (write ['answer value]) (newline))))
++          (and (string-contains output "(answer ") (substring output (string-contains output "(answer ")
++                                                             (string-contains output ")")))))
++      (def (built? project file)
++        (file-exists? (at (string-append project "/.gerbil/lib/" file))))
++      (def (view project . entries)
++        (write-file (string-append project "/.gerbil/packages") [[version: 1] entries ...]))
++      ;; util is shared; each project has its own dep
++      (write-file "util/gerbil.pkg" '(package: util))
++      (write-file "util/value.ss" '(import (rename-in :dep/value (value dep))) '(export value) '(def value (dep)))
++      (for ([project . number] '(("one" . 1) ("two" . 2)))
++        (write-file (string-append project "/dep/gerbil.pkg") '(package: dep))
++        (write-file (string-append project "/dep/value.ss") '(export value) ['defrule '(value) number])
++        (view project ["../../util" package: (make-symbol "util@" number)])
++        (make! project (string-append project "/dep")))
++      (def before (directory-files (at "util")))
++      ;; the name is that of the project, for std/make too: outputs, freshness and clean
++      (check (compiled? (make! "one" "util")) => #t)
++      (check (compiled? (make! "two" "util")) => #t)
++      (check (compiled? (make! "one" "util")) => #f)
++      (check (compiled? (make! "two" "util")) => #f)
++      (check (answer "one" ':util@1/value) => "(answer 1")
++      (check (answer "two" ':util@2/value) => "(answer 2")
++      (check (built? "one" "util@1/value.ssi") => #t)
++      (check (built? "one" "static/util@1__value.scm") => #t)
++      (check (built? "one" "util/value.ssi") => #f)
++      (check (directory-files (at "util")) => before)
++      ;; from another directory, and after the project moved
++      (check (compiled? (make! "one" "util" cwd: (at "two"))) => #f)
++      (create-directory* (at "moved"))
++      (rename-file (at "one") (at "moved/one"))
++      (rename-file (at "util") (at "moved/util"))
++      (check (compiled? (make! "moved/one" "moved/util")) => #f)
++      (check (answer "moved/one" ':util@1/value) => "(answer 1")
++      ;; only the name changes
++      (view "moved/one" ["../../util" package: 'util@3])
++      (check (compiled? (make! "moved/one" "moved/util")) => #t)
++      (check (compiled? (make! "moved/one" "moved/util")) => #f)
++      (make! "moved/one" "moved/util" 'make-clean)
++      (check (built? "moved/one" "util@3/value.ssi") => #f)
++      (check (built? "moved/one" "util@1/value.ssi") => #t)
++      ;; errors
++      (def (fails-with? text)
++        (let (output (make! "moved/one" "moved/util"))
++          (and (string-contains output text) (not (compiled? output)))))
++      (view "moved/one" ["../../missing" package: 'util@3])
++      (check (fails-with? "missing directory. Run gerbil deps install") => #t)
++      (view "moved/one" ["../../util" package: 'util@3] ["../dep/../../util" package: 'util@4])
++      (check (fails-with? "a directory can only be one package") => #t)
++      (write-file "moved/util/gerbil.pkg" '(package: util import-map: ((:dep/value :dep@1/value))))
++      (view "moved/one" ["../../util" import-map: '((:dep/value :dep@2/value))])
++      (check (fails-with? "conflicts with the project's packages") => #t)
++      (write-file "moved/util/gerbil.pkg" '(package: util namespace: util))
++      (view "moved/one" ["../../util" package: 'util@3])
++      (check (fails-with? "can't have another name") => #t))))
++
  ;; Discovery runs in a child, but serial compilation uses the same parent
  ;; expander across builds. The primary source is an input even without includes.
  (def (test-module-link-options)
-@@ -937,6 +1002,8 @@
+@@ -937,6 +1086,10 @@
        (test-changed-source))
      (test-case "a module's -ld-options are recorded for executables that link it"
        (test-module-link-options))
 +    (test-case "rebuild a module when only its import-map: changed"
 +      (test-import-map-change))
++    (test-case "a project's name for a package it shares"
++      (test-package-view))
      (test-case "dependency graph includes unimported constituents and phases"
        (test-dependency-graph))
      (test-case "compiler dependency CLI supports batches and output files without compilation"
 diff --git a/src/std/make.ss b/src/std/make.ss
-index 59f5939b5..3c73159ab 100644
+index 59f5939b5..ebefb2b9f 100644
 --- a/src/std/make.ss
 +++ b/src/std/make.ss
-@@ -935,6 +935,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+@@ -167,7 +167,8 @@ TODO:
+ 
+ (def (read-package-prefix (srcdir : :string))
+   => (Maybe :string)
+-  (let (plist (with-catch false (lambda () (call-with-input-file (path-expand "gerbil.pkg" srcdir) read))))
++  ;; The expander's view, as a project can use the package under another name.
++  (let (plist (core-library-package-plist (path-expand srcdir)))
+     (alet (pkg (pgetq package: plist)) (and (symbol? pkg) (symbol->string pkg)))))
+ 
+ 
+@@ -935,6 +936,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
              (outputs (spec-outputs spec config)))
          (or (settings-force config)
              (file-exists? (build-marker (module-id spec) config))
@@ -830,7 +1050,7 @@ index 59f5939b5..3c73159ab 100644
              (ormap (lambda (f) (not (file-exists? f)))
                     outputs)
              (ormap
-@@ -996,6 +997,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+@@ -996,6 +998,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
                                   (current-build-provider? provider?)
                                   (current-build-native-scheduler schedule!))
                      (build spec config))
@@ -838,7 +1058,7 @@ index 59f5939b5..3c73159ab 100644
                    (unless deferred?
                      (complete! id))))
                 ((NativeTask? task)
-@@ -1283,6 +1285,40 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+@@ -1283,6 +1286,40 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
         ((file-exists? path)
          (delete-file path))))))
  

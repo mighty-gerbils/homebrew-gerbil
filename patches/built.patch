@@ -1,0 +1,881 @@
+diff --git a/src/gerbil/expander/module.ss b/src/gerbil/expander/module.ss
+index 3495bcbd5..b268d8cb3 100644
+--- a/src/gerbil/expander/module.ss
++++ b/src/gerbil/expander/module.ss
+@@ -15,6 +15,7 @@ namespace: gx
+ 
+ (def __module-registry (make-hash-table))
+ (def __module-pkg-cache (make-hash-table))
++(def __module-import-map-cache (make-hash-table))
+ 
+ (defstruct module-import (source name phi weak?)
+   final: #t print: (name))
+@@ -435,7 +436,8 @@ namespace: gx
+                 ((core-bound-module-prelude? pre)
+                  (syntax-local-e pre))
+                 ((core-library-module-path? pre)
+-                 (core-resolve-library-module-path pre))
++                 (core-resolve-library-module-path
++                  (core-map-library-module-path pre path)))
+                 ((stx-string? pre)
+                  (core-resolve-module-path pre path))
+                 (else
+@@ -460,7 +462,10 @@ namespace: gx
+               (values pre ns pkg)
+               (core-read-module-package path pre ns)))
+            (prelude
+-            (import-module pre))
++            (import-module
++             (if (core-library-module-path? pre)
++               (core-map-library-module-path pre path)
++               pre)))
+            (read-module-body
+             (cond
+              ((find (match <>
+@@ -645,12 +650,14 @@ namespace: gx
+      ((string-rindex base #\/)
+       => (lambda (idx)
+            (core-resolve-library-module-path
+-            (string->symbol
+-             (string-append ":" (substring base 0 idx) "/" path)))))
++            (core-map-library-module-path
++             (string->symbol
++              (string-append ":" (substring base 0 idx) "/" path))))))
+      (else
+       (core-resolve-library-module-path
+-       (string->symbol
+-        (string-append ":" path))))))
++       (core-map-library-module-path
++        (string->symbol
++         (string-append ":" path)))))))
+ 
+   (let ((spath (symbol->string (stx-e modpath)))
+         (mod (core-context-top (current-expander-context) module-context?)))
+@@ -697,6 +704,66 @@ namespace: gx
+       (hash-put! __module-pkg-cache dir plist)
+       plist))))
+ 
++;; import-map: ((:lib/core :lib@v1/core) ...) in a gerbil.pkg gives the library
++;; module to use for a name in the sources of that package. A name is mapped once,
++;; and only as a whole. Compiled interfaces have the mapped names, and aren't mapped.
++(def (core-map-library-module-path libpath (source (core-current-module-source)))
++  (let (import-map (and source (core-source-import-map source)))
++    (or (and import-map (hash-get import-map (stx-e libpath)))
++        libpath)))
++
++(def (core-current-module-source)
++  (let (mod (core-context-top (current-expander-context) module-context?))
++    (and mod (module-source-path mod))))
++
++;; The map of the closest gerbil.pkg, as for the package name, or #f.
++(def (core-source-import-map source)
++  (def (lookup dir)
++    (if (hash-key? __module-import-map-cache dir)
++      (hash-get __module-import-map-cache dir)
++      (let (import-map
++            (if (file-exists? (path-expand "gerbil.pkg" dir))
++              (core-read-import-map dir)
++              (let (dir* (path-strip-trailing-directory-separator dir))
++                (and (not (string-empty? dir*))
++                     (not (equal? dir dir*))
++                     (lookup (path-directory dir*))))))
++        (hash-put! __module-import-map-cache dir import-map)
++        import-map)))
++  (and (not (equal? (path-extension source) ".ssi"))
++       (lookup (path-directory source))))
++
++(def (core-read-import-map dir)
++  (def import-map (make-hash-table-eq))
++  (def (bad what datum)
++    (raise-syntax-error #f (string-append "Bad import-map; " what)
++                        (path-expand "gerbil.pkg" dir) datum))
++  (def (check-name name)
++    (unless (core-library-module-path? name)
++      (bad "expected a library module" name))
++    (let (str (symbol->string name))
++      (when (or (memq name '(:gerbil :std))
++                (string-prefix? ":gerbil/" str)
++                (string-prefix? ":std/" str))
++        (bad "the distribution's modules can't be mapped" name))))
++
++  (let (entries (pgetq import-map: (core-library-package-plist dir #t) []))
++    (unless (list? entries)
++      (bad "expected a list" entries))
++    (for-each
++      (lambda (entry)
++        (match entry
++          ([from to]
++           (check-name from)
++           (check-name to)
++           (when (hash-get import-map from)
++             (bad "duplicate module" from))
++           (hash-put! import-map from to))
++          (else
++           (bad "expected (module module)" entry))))
++      entries)
++    (and (pair? entries) import-map)))
++
+ (def (core-library-module-path? stx)
+   (core-special-module-path? stx #\:))
+ 
+@@ -1019,7 +1086,8 @@ namespace: gx
+                K rest r))
+      ((core-library-module-path? hd)
+       (import1 (import-module
+-                (core-resolve-library-module-path hd))
++                (core-resolve-library-module-path
++                 (core-map-library-module-path hd)))
+                K rest r))
+      ((core-library-relative-module-path? hd)
+       (import1 (import-module
+@@ -1163,7 +1231,10 @@ namespace: gx
+      (let (origin-ctx
+            (if (stx-false? origin)
+              (current-expander-context)
+-             (import-module origin)))
++             (import-module
++              (if (core-library-module-path? origin)
++                (core-map-library-module-path origin)
++                origin))))
+        (let lp ((rest sub) (ctx origin-ctx))
+          (core-syntax-case rest ()
+            ((id . rest)
+@@ -1249,7 +1320,8 @@ namespace: gx
+                     (syntax-local-e hd))
+                    ((core-library-module-path? hd)
+                     (import-module
+-                     (core-resolve-library-module-path hd)))
++                     (core-resolve-library-module-path
++                      (core-map-library-module-path hd))))
+                    ((core-library-relative-module-path? hd)
+                     (import-module
+                      (core-resolve-library-relative-module-path hd)))
+diff --git a/src/gerbil/test/import-map-test.ss b/src/gerbil/test/import-map-test.ss
+new file mode 100644
+index 000000000..ffb051275
+--- /dev/null
++++ b/src/gerbil/test/import-map-test.ss
+@@ -0,0 +1,149 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; import-map: in gerbil.pkg, which gives a package its own version of a library
++(import :std/test
++        :std/io/tempfile
++        :std/misc/process
++        (only-in :gerbil/expander
++                 core-map-library-module-path))
++(export import-map-test import-map-program-test)
++
++(extern namespace: #f this-source-file)
++
++(def this-directory
++  (path-expand (path-directory (this-source-file))))
++
++(def (write-file dir name . forms)
++  (let (path (path-expand name dir))
++    (create-directory* (path-directory path))
++    (call-with-output-file path
++      (lambda (port) (for-each (lambda (form) (write form port) (newline port)) forms)))
++    path))
++
++;; the caches of the expander go by directory, so each test has its own
++(def (with-packages proc)
++  (call-with-temporary-directory "import-map-"
++    (lambda (dir)
++      (let (paths (load-path))
++        (dynamic-wind
++            (lambda () (set-load-path! (cons dir paths)))
++            (lambda () (proc dir))
++            (lambda () (set-load-path! paths)))))))
++
++;; the value that a module exports as result
++(def (module-result path)
++  (eval `(import (only-in ,path result)))
++  (eval 'result))
++
++(def (raises? thunk)
++  (with-catch (lambda (_) #t) (lambda () (thunk) #f)))
++
++(def import-map-test
++  (test-suite "import maps"
++    (test-case "each package gets its version, by absolute, relative, nested and syntax imports"
++      (with-packages
++       (lambda (dir)
++         ;; :lib/value and its private copy
++         (for-each
++          (lambda (version)
++            (write-file dir (string-append "lib" version "/value.ss")
++                        '(export value (for-syntax phase-value) Inner)
++                        `(def value ,version)
++                        `(begin-syntax (def phase-value ,version))
++                        `(module Inner (export inner) (def inner ,version))))
++          '("" "@v1"))
++         (def import-map
++           '((:lib/value :lib@v1/value)))
++         (write-file dir "new/gerbil.pkg" '(package: new))
++         (write-file dir "old/gerbil.pkg" ['package: 'old 'import-map: import-map])
++         (def forms
++           `((import (only-in :lib/value value phase-value) (in: :lib/value Inner)
++                     (rename-in :lib/value (value again)))
++             (export result)
++             (defsyntax (at-expansion stx) (datum->syntax (stx-car stx) phase-value))
++             (def result (list value again inner (at-expansion)))))
++         (check (module-result (apply write-file dir "new/use.ss" forms)) => '("" "" "" ""))
++         (check (module-result (apply write-file dir "old/use.ss" forms)) => '("@v1" "@v1" "@v1" "@v1"))
++         (check (module-result (apply write-file dir "old/deeper/use.ss" forms))
++                => '("@v1" "@v1" "@v1" "@v1")))))
++
++    (test-case "a map applies to the closest gerbil.pkg, whole names, and names once"
++      (with-packages
++       (lambda (dir)
++         (write-file dir "outer/gerbil.pkg"
++                     '(package: outer import-map: ((:x/core :x@v1/core) (:x@v1/core :x@v2/core))))
++         (write-file dir "outer/nested/gerbil.pkg" '(package: nested))
++         (def source (path-expand "outer/main.ss" dir))
++         (check (core-map-library-module-path ':x/core source) => ':x@v1/core)
++         (check (core-map-library-module-path ':x/core/more source) => ':x/core/more)
++         (check (core-map-library-module-path ':x source) => ':x)
++         (check (core-map-library-module-path ':std/test source) => ':std/test)
++         (check (core-map-library-module-path ':x/core (path-expand "outer/nested/main.ss" dir)) => ':x/core)
++         ;; compiled dependencies are often in .gerbil/lib of the project
++         (check (core-map-library-module-path ':x/core (path-expand "outer/.gerbil/lib/y.ssi" dir)) => ':x/core)
++         (check (core-map-library-module-path ':x/core #f) => ':x/core))))
++
++    (test-case "a relative import can be mapped"
++      (with-packages
++       (lambda (dir)
++         (write-file dir "rel/gerbil.pkg" '(package: rel import-map: ((:rel/other/value :other@v1/value))))
++         (write-file dir "other@v1/value.ss" '(export value) '(def value 'private))
++         (check (module-result
++                 (write-file dir "rel/use.ss"
++                             '(import ./other/value) '(export result) '(def result value)))
++                => 'private))))
++
++    (test-case "a prelude can be mapped"
++      (with-packages
++       (lambda (dir)
++         (write-file dir "lang@v1/prelude.ss"
++                     '(import :gerbil/core) '(export (import: :gerbil/core) version) '(def version 'private))
++         (write-file dir "usepre/gerbil.pkg"
++                     '(package: usepre prelude: :lang/prelude import-map: ((:lang/prelude :lang@v1/prelude))))
++         (check (module-result
++                 (write-file dir "usepre/use.ss" '(export result) '(def result version)))
++                => 'private)
++         (let (path (path-expand "usepre/hash-lang.ss" dir))
++           (call-with-output-file path
++             (cut display "#lang :lang/prelude\n(export result)\n(def result version)\n" <>))
++           (check (module-result path) => 'private)))))
++
++    (test-case "bad maps are errors"
++      (def (bad? import-map)
++        (with-packages
++         (lambda (dir)
++           (write-file dir "bad/gerbil.pkg" ['package: 'bad 'import-map: import-map])
++           (raises? (cut core-map-library-module-path ':x/core (path-expand "bad/main.ss" dir))))))
++      (check (bad? '((:x/core :x@v1/core))) => #f)
++      (check (bad? '()) => #f)
++      (check (bad? ':x/core) => #t)
++      (check (bad? '((:x/core . :x@v1/core))) => #t)
++      (check (bad? '((x/core :x@v1/core))) => #t)
++      (check (bad? '((:x/core :y/core) (:x/core :z/core))) => #t)
++      (check (bad? '((:std/test :x/test))) => #t)
++      (check (bad? '((:x/core :gerbil/core))) => #t))))
++
++(def import-map-program-test
++  (test-suite "a program with two versions of a package"
++    (test-case "a package whose identities can't be renamed isn't copied"
++      (def (copied? pkg . forms)
++        (call-with-temporary-directory "import-map-copy-"
++          (lambda (dir)
++            (write-file dir "p/gerbil.pkg" pkg)
++            (apply write-file dir "p/m.ss" forms)
++            (write-file dir "user/gerbil.pkg" '(package: user))
++            (run-process ["gxi" (path-expand "import-map/private-copy.ss" this-directory)
++                          (path-expand "p" dir) "p@v1" (path-expand "copy" dir)
++                          (path-expand "user" dir) (path-expand "user-copy" dir)]
++                         check-status: #f stderr-redirection: #t)
++            (file-exists? (path-expand "copy/m.ss" dir)))))
++      (check (copied? '(package: p) '(defstruct a (x) final: #t)) => #t)
++      (check (copied? '(package: p) '(defstruct a (x) id: p#a)) => #f)
++      (check (copied? '(package: p) '(begin-ffi (f) (c-declare ""))) => #f)
++      (check (copied? '(package: p namespace: q) '(def x 1)) => #f))
++    (test-case "compiled, interpreted, linked and optimized programs agree"
++      (call-with-temporary-directory "import-map-demo-"
++        (lambda (dir)
++          ;; the script compares the output of the programs, and fails if one differs
++          (run-process/batch [(path-expand "import-map/demo.sh" this-directory) dir])
++          (check (file-exists? (path-expand "app-full" dir)) => #t))))))
+diff --git a/src/gerbil/test/import-map/a/gerbil.pkg b/src/gerbil/test/import-map/a/gerbil.pkg
+new file mode 100644
+index 000000000..8e355fa3c
+--- /dev/null
++++ b/src/gerbil/test/import-map/a/gerbil.pkg
+@@ -0,0 +1 @@
++(package: a)
+diff --git a/src/gerbil/test/import-map/a/lib.ss b/src/gerbil/test/import-map/a/lib.ss
+new file mode 100644
+index 000000000..562605db7
+--- /dev/null
++++ b/src/gerbil/test/import-map/a/lib.ss
+@@ -0,0 +1,14 @@
++;;; -*- Gerbil -*-
++;;; Written for util v1
++(import (only-in :util/api make-point point? scale show show-scaled util-version))
++(export a-point a-point? a-report show-a)
++
++(def (a-point) (make-point 1 2))
++(def (a-point? p) (point? p))
++
++(def (a-report)
++  (list (util-version) (show (scale (a-point) 10)) (show-scaled (a-point) 3)))
++
++;; clients of this library use v1 through this macro without importing it
++(defrule (show-a k)
++  (show-scaled (a-point) k))
+diff --git a/src/gerbil/test/import-map/app/gerbil.pkg b/src/gerbil/test/import-map/app/gerbil.pkg
+new file mode 100644
+index 000000000..865b812a2
+--- /dev/null
++++ b/src/gerbil/test/import-map/app/gerbil.pkg
+@@ -0,0 +1 @@
++(package: app)
+diff --git a/src/gerbil/test/import-map/app/main.ss b/src/gerbil/test/import-map/app/main.ss
+new file mode 100644
+index 000000000..186ae9fe0
+--- /dev/null
++++ b/src/gerbil/test/import-map/app/main.ss
+@@ -0,0 +1,14 @@
++;;; -*- Gerbil -*-
++;;; Uses a and b, and so both versions of util
++(import :a/lib :b/lib (prefix-in :util/core util-))
++(export main)
++
++(def (main . _)
++  (displayln "a: " (a-report))
++  (displayln "b: " (b-report))
++  (displayln "macro of a: " (show-a 5))
++  (displayln "app's own util: " util-version)
++  (displayln "is a's point a point for a, b: " (list (a-point? (a-point)) (b-point? (a-point))))
++  (displayln "a's point in b: "
++             (with-catch (lambda (e) (list 'rejected (error-message e)))
++                         (lambda () (b-show (a-point))))))
+diff --git a/src/gerbil/test/import-map/b/gerbil.pkg b/src/gerbil/test/import-map/b/gerbil.pkg
+new file mode 100644
+index 000000000..02ea73494
+--- /dev/null
++++ b/src/gerbil/test/import-map/b/gerbil.pkg
+@@ -0,0 +1 @@
++(package: b)
+diff --git a/src/gerbil/test/import-map/b/lib.ss b/src/gerbil/test/import-map/b/lib.ss
+new file mode 100644
+index 000000000..490ff50d0
+--- /dev/null
++++ b/src/gerbil/test/import-map/b/lib.ss
+@@ -0,0 +1,11 @@
++;;; -*- Gerbil -*-
++;;; Written for util v2
++(import (only-in :util/api make-point point? scale show show-scaled util-version))
++(export b-point b-point? b-report b-show)
++
++(def (b-point) (make-point 'b 1 2))
++(def (b-point? p) (point? p))
++(def (b-show p) (show p))
++
++(def (b-report)
++  (list (util-version) (show (scale (b-point) 10 100)) (show-scaled (b-point) 3)))
+diff --git a/src/gerbil/test/import-map/demo.sh b/src/gerbil/test/import-map/demo.sh
+new file mode 100755
+index 000000000..666a992a6
+--- /dev/null
++++ b/src/gerbil/test/import-map/demo.sh
+@@ -0,0 +1,41 @@
++#!/bin/sh
++# Two versions of one package in one program: a needs util v1, b needs util v2.
++# usage: demo.sh [work directory]    with gxi and gxc in the PATH
++set -eu
++here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
++work=${1:-$(mktemp -d)}
++mkdir -p "$work/src"
++export GERBIL_PATH="$work/gerbil"
++# in the build tree, GERBIL_PATH isn't in the load path
++export GERBIL_LOADPATH="$GERBIL_PATH/lib"
++
++# util v1 becomes util@v1, and a's import map says that :util/core means :util@v1/core
++gxi "$here/private-copy.ss" "$here/util-v1" util@v1 "$work/src/util@v1" "$here/a" "$work/src/a"
++cat "$work/src/a/gerbil.pkg"
++
++echo "== separate compilation"
++compile() { (cd "$1" && shift && gxc -O "$@"); }
++compile "$work/src/util@v1" expand-time.ss core.ss syntax.ss api.ss
++compile "$here/util-v2" expand-time.ss core.ss syntax.ss api.ss
++compile "$work/src/a" lib.ss
++compile "$here/b" lib.ss
++compile "$here/app" main.ss
++
++echo "== gxi, compiled libraries"
++gxi -e '(import :app/main)' -e '(main)' | tee "$work/expected"
++
++echo "== gxi, from source"
++GERBIL_PATH="$work/none" GERBIL_LOADPATH="$work/src/util@v1:$here/util-v2:$work/src/a:$here/b" \
++    gxi -e "(import \"$here/app/main.ss\")" -e '(main)' | tee "$work/source"
++cmp "$work/expected" "$work/source"
++
++echo "== linked executable"
++compile "$here/app" -exe -o "$work/app" main.ss
++"$work/app" | tee "$work/exe"
++cmp "$work/expected" "$work/exe"
++
++echo "== executable with full program optimization"
++compile "$here/app" -exe -full-program-optimization -o "$work/app-full" main.ss
++"$work/app-full" | tee "$work/exe-full"
++cmp "$work/expected" "$work/exe-full"
++echo "all the same: OK"
+diff --git a/src/gerbil/test/import-map/private-copy.ss b/src/gerbil/test/import-map/private-copy.ss
+new file mode 100755
+index 000000000..326ea1d65
+--- /dev/null
++++ b/src/gerbil/test/import-map/private-copy.ss
+@@ -0,0 +1,91 @@
++#!/usr/bin/env gxi
++;;; -*- Gerbil -*-
++;;; Make a private copy of a package for one importer. A package manager would do this.
++;;;   private-copy.ss package-dir prefix copy-dir importer-dir importer-copy-dir
++(import (only-in :std/misc/ports read-all))
++(export main)
++
++(def (read-pkg dir)
++  (let (plist (call-with-input-file (path-expand "gerbil.pkg" dir) read))
++    (if (eof-object? plist) [] plist)))
++
++(def (write-pkg dir plist)
++  (call-with-output-file (path-expand "gerbil.pkg" dir)
++    (lambda (port) (pretty-print plist port))))
++
++(def (plist-without key plist)
++  (match plist
++    ([k v . rest]
++     (if (eq? k key)
++       (plist-without key rest)
++       (cons* k v (plist-without key rest))))
++    ([] [])))
++
++;; module names in a package, relative to its root
++(def (package-modules dir (prefix ""))
++  (append-map
++   (lambda (file)
++     (let (path (path-expand file dir))
++       (cond
++        ((eq? (file-type path) 'directory)
++         (package-modules path (string-append prefix file "/")))
++        ((equal? (path-extension file) ".ss")
++         [(string-append prefix (path-strip-extension file))])
++        (else []))))
++   (directory-files dir)))
++
++(def (append-map f lst)
++  (apply append (map f lst)))
++
++(def (copy-package from to)
++  (create-directory* to)
++  (for-each
++   (lambda (file)
++     (let ((source (path-expand file from)) (target (path-expand file to)))
++       (if (eq? (file-type source) 'directory)
++         (copy-package source target)
++         (copy-file source target))))
++   (directory-files from)))
++
++(def (library package module)
++  (string->symbol (string-append ":" package "/" module)))
++
++;; What stays the same in a renamed copy would be shared with the original: decline
++;; a package that shows such a thing in its sources. What macros make isn't seen.
++(def (check-relocatable dir plist)
++  (def (decline file what)
++    (error "This package can't have a private copy" (path-expand file dir) what))
++  (def (check-forms file)
++    (let lp ((form (call-with-input-file (path-expand file dir) (cut read-all <>))))
++      (when (pair? form)
++        (let ((head (car form)) (rest (cdr form)))
++          (cond
++           ((and (memq head '(package: namespace:)) (pair? rest) (symbol? (car rest)))
++            (decline file head))
++           ((and (memq head '(defstruct defclass)) (list? rest) (memq id: rest))
++            (decline file id:))
++           ((memq head '(c-define c-declare begin-ffi extern))
++            (decline file head)))
++          (lp head)
++          (lp rest)))))
++  (when (pgetq namespace: plist)
++    (decline "gerbil.pkg" namespace:))
++  (for-each (lambda (module) (check-forms (string-append module ".ss")))
++            (package-modules dir)))
++
++(def (main package-dir prefix copy-dir importer-dir importer-copy-dir)
++  (let* ((plist (read-pkg package-dir))
++         (_ (check-relocatable package-dir plist))
++         (package (symbol->string (pgetq package: plist)))
++         (import-map
++          (map (lambda (module) [(library package module) (library prefix module)])
++               (package-modules package-dir))))
++    (copy-package package-dir copy-dir)
++    (delete-file (path-expand "gerbil.pkg" copy-dir))
++    (write-pkg copy-dir
++               (cons* package: (string->symbol prefix) import-map: import-map
++                      (plist-without package: plist)))
++    (copy-package importer-dir importer-copy-dir)
++    (delete-file (path-expand "gerbil.pkg" importer-copy-dir))
++    (write-pkg importer-copy-dir
++               (append (read-pkg importer-dir) [import-map: import-map]))))
+diff --git a/src/gerbil/test/import-map/util-v1/api.ss b/src/gerbil/test/import-map/util-v1/api.ss
+new file mode 100644
+index 000000000..e438b604d
+--- /dev/null
++++ b/src/gerbil/test/import-map/util-v1/api.ss
+@@ -0,0 +1,3 @@
++;;; -*- Gerbil -*-
++(import ./core :util/syntax)
++(export (import: ./core :util/syntax))
+diff --git a/src/gerbil/test/import-map/util-v1/core.ss b/src/gerbil/test/import-map/util-v1/core.ss
+new file mode 100644
+index 000000000..e05685d02
+--- /dev/null
++++ b/src/gerbil/test/import-map/util-v1/core.ss
+@@ -0,0 +1,13 @@
++;;; -*- Gerbil -*-
++;;; util v1: a point has x and y, and scale takes one factor
++(export (struct-out point) version scale show)
++
++(def version "v1")
++
++(defstruct point ((x : :number) (y : :number)) final: #t)
++
++(def (scale (p : point) (k : :number))
++  (make-point (* k p.x) (* k p.y)))
++
++(def (show (p : point))
++  (list version p.x p.y))
+diff --git a/src/gerbil/test/import-map/util-v1/expand-time.ss b/src/gerbil/test/import-map/util-v1/expand-time.ss
+new file mode 100644
+index 000000000..a26259638
+--- /dev/null
++++ b/src/gerbil/test/import-map/util-v1/expand-time.ss
+@@ -0,0 +1,3 @@
++;;; -*- Gerbil -*-
++(export expand-time-version)
++(def expand-time-version "v1")
+diff --git a/src/gerbil/test/import-map/util-v1/gerbil.pkg b/src/gerbil/test/import-map/util-v1/gerbil.pkg
+new file mode 100644
+index 000000000..e9325afcc
+--- /dev/null
++++ b/src/gerbil/test/import-map/util-v1/gerbil.pkg
+@@ -0,0 +1 @@
++(package: util)
+diff --git a/src/gerbil/test/import-map/util-v1/syntax.ss b/src/gerbil/test/import-map/util-v1/syntax.ss
+new file mode 100644
+index 000000000..567cba79b
+--- /dev/null
++++ b/src/gerbil/test/import-map/util-v1/syntax.ss
+@@ -0,0 +1,12 @@
++;;; -*- Gerbil -*-
++;;; A macro and a procedure for macros. The first import is of the package itself, by its full name.
++(import :util/core
++        (for-syntax ./expand-time))
++(export show-scaled util-version)
++
++(defrule (show-scaled p k)
++  (show (scale p k)))
++
++;; known when the importer is compiled
++(defsyntax (util-version stx)
++  (datum->syntax (stx-car stx) expand-time-version))
+diff --git a/src/gerbil/test/import-map/util-v2/api.ss b/src/gerbil/test/import-map/util-v2/api.ss
+new file mode 100644
+index 000000000..e438b604d
+--- /dev/null
++++ b/src/gerbil/test/import-map/util-v2/api.ss
+@@ -0,0 +1,3 @@
++;;; -*- Gerbil -*-
++(import ./core :util/syntax)
++(export (import: ./core :util/syntax))
+diff --git a/src/gerbil/test/import-map/util-v2/core.ss b/src/gerbil/test/import-map/util-v2/core.ss
+new file mode 100644
+index 000000000..76c281105
+--- /dev/null
++++ b/src/gerbil/test/import-map/util-v2/core.ss
+@@ -0,0 +1,13 @@
++;;; -*- Gerbil -*-
++;;; util v2: a point has a label before x and y, and scale takes two factors
++(export (struct-out point) version scale show)
++
++(def version "v2")
++
++(defstruct point (label (x : :number) (y : :number)) final: #t)
++
++(def (scale (p : point) (kx : :number) (ky : :number))
++  (make-point p.label (* kx p.x) (* ky p.y)))
++
++(def (show (p : point))
++  (list version p.label p.x p.y))
+diff --git a/src/gerbil/test/import-map/util-v2/expand-time.ss b/src/gerbil/test/import-map/util-v2/expand-time.ss
+new file mode 100644
+index 000000000..4e6008ac9
+--- /dev/null
++++ b/src/gerbil/test/import-map/util-v2/expand-time.ss
+@@ -0,0 +1,3 @@
++;;; -*- Gerbil -*-
++(export expand-time-version)
++(def expand-time-version "v2")
+diff --git a/src/gerbil/test/import-map/util-v2/gerbil.pkg b/src/gerbil/test/import-map/util-v2/gerbil.pkg
+new file mode 100644
+index 000000000..e9325afcc
+--- /dev/null
++++ b/src/gerbil/test/import-map/util-v2/gerbil.pkg
+@@ -0,0 +1 @@
++(package: util)
+diff --git a/src/gerbil/test/import-map/util-v2/syntax.ss b/src/gerbil/test/import-map/util-v2/syntax.ss
+new file mode 100644
+index 000000000..9a8f84e63
+--- /dev/null
++++ b/src/gerbil/test/import-map/util-v2/syntax.ss
+@@ -0,0 +1,12 @@
++;;; -*- Gerbil -*-
++;;; A macro and a procedure for macros. The first import is of the package itself, by its full name.
++(import :util/core
++        (for-syntax ./expand-time))
++(export show-scaled util-version)
++
++(defrule (show-scaled p k)
++  (show (scale p k k)))
++
++;; known when the importer is compiled
++(defsyntax (util-version stx)
++  (datum->syntax (stx-car stx) expand-time-version))
+diff --git a/src/guide/module-system.md b/src/guide/module-system.md
+index f456fcfbb..e6c05193c 100644
+--- a/src/guide/module-system.md
++++ b/src/guide/module-system.md
+@@ -205,6 +205,51 @@ follow the usual load path rules. A successful import alone gives no
+ assurance that the implementations agree. To change a shipped module,
+ rebuild Gerbil and its dependent packages together.
+ 
++### Using two versions of a package
++
++A library name stands for one module in a program. When two packages need
++incompatible versions of a third one, build one version under another
++name and give its importer an `import-map:` in `gerbil.pkg`.
++
++```scheme
++(package: report
++ import-map: ((:chart/axis :chart@v1/axis)
++              (:chart/plot :chart@v1/plot)))
++```
++
++The sources of `:report` still say `(import :chart/plot)` and get
++`:chart@v1/plot`. Other packages get `:chart/plot`. Give the private copy
++`package: chart@v1` and the same map, for its imports of its own modules.
++
++- The map of the closest `gerbil.pkg` applies, to imports, re-exports and
++  preludes in source files. Relative names are resolved before they are looked up.
++- An entry maps one module. `:chart/plot` doesn't stand for `:chart/plot/legend`.
++  The result isn't looked up again.
++- Compiled interfaces have the final names. Clients of a compiled `:report` need no map.
++- Modules of `:gerbil` and `:std` can't be mapped.
++- The REPL, and `import-module` called at run time, use the name as given.
++- A build compiles the modules of a package again when its map changed. A running
++  `gxi` or build script remembers the maps it read, so start a new process.
++
++Don't use `~` in the name of a copy. It separates the names of nested modules.
++
++The two copies have separate state. Their types are separate too, if the type IDs
++are the ones that Gerbil derives from the module name. A record from `:chart@v1`
++isn't an instance of the type from `:chart`, so keep the private copy out of your
++package's API.
++
++What doesn't follow the module name is the same in both copies, and they collide:
++
++- a type with an explicit `id:`;
++- a package that sets `namespace:`, or a module with its own `package:` or `namespace:`;
++- C symbols that both copies define;
++- code that spells out runtime names such as `chart/plot#draw`. It uses the original.
++
++Don't make a private copy of such a package. A tool can't always tell, as a macro
++can produce any of these.
++
++The directory `src/gerbil/test/import-map` in the Gerbil sources has a complete example.
++
+ ### Controlling the public vocabulary
+ 
+ These are alternative imports for clients of the installed library.
+diff --git a/src/guide/package-manager.md b/src/guide/package-manager.md
+index 1ec684775..addfc26f5 100644
+--- a/src/guide/package-manager.md
++++ b/src/guide/package-manager.md
+@@ -86,6 +86,7 @@ pins its LMDB dependency to a Git tag.
+ | `namespace:` | Override the namespace used for runtime bindings. Usually best left to the expander. |
+ | `depend:` | List of repository names as strings. Append `@tag` to select a Git tag. |
+ | `build:` | Path to the build script for the installed package, relative to its root. Defaults to `"build.ss"`. Use `build.ss` for builds in the current directory. |
++| `import-map:` | Library modules to use for names in this package's sources. See [two versions of a package](./module-system.md#using-two-versions-of-a-package). |
+ | `gerbil:` | Supported Gerbil releases. Omit it for packages that declare no restriction. |
+ 
+ See [how Gerbil derives library names](./module-system.md#how-gerbilpkg-determines-a-library-name)
+diff --git a/src/std/make-test.ss b/src/std/make-test.ss
+index d26c15efe..ce7f9a7dc 100644
+--- a/src/std/make-test.ss
++++ b/src/std/make-test.ss
+@@ -5,6 +5,7 @@
+ (import :std/io/tempfile
+         :std/test
+         (only-in :std/error Error-message Error-irritants)
++        (only-in :std/misc/process run-process)
+         (only-in :gerbil/expander/ast syntax-error?)
+         (only-in :gerbil/compiler/base
+           add-compile-job! execute-pending-compile-jobs!)
+@@ -12,6 +13,7 @@
+           ModuleDependencies-id ModuleDependencies-imports
+           module-build-dependencies module-dependencies->datum datum->module-dependencies
+           dependency-graph-modules)
++        :std/iter
+         ./build-script
+         ./make)
+ (export make-test)
+@@ -234,6 +236,69 @@
+        (finally (set-load-path! saved-load-path)))
+       directory)))
+ 
++;; Only the map changes, and the other provider is older than the client.
++;; Each build is a process, as the expander remembers maps.
++(def (test-import-map-change)
++  (call-with-temporary-directory "gerbil-make-map-"
++    (lambda (directory)
++      (def prefix (path-strip-directory directory))
++      (def libdir (path-expand "lib" directory))
++      (def client (path-expand "client" directory))
++      (def record (path-expand (string-append "static/" prefix "__client__main.import-map") libdir))
++      (def module (make-symbol ":" prefix "/client/main"))
++      (def (name lib) (make-symbol ":" prefix "/" lib "/value"))
++      (def (write-pkg dir . plist)
++        (create-directory* dir)
++        (call-with-output-file (path-expand "gerbil.pkg" dir) (cut write plist <>)))
++      (def (write-client . import-map)
++        (apply write-pkg client package: (make-symbol prefix "/client")
++               (if (null? import-map) [] [import-map: import-map])))
++      (def (build dir . specs)
++        (run-process
++         ["env" (string-append "GERBIL_LOADPATH=" libdir) (path-expand "~~bin/gxi")
++          "-e" "(import :std/make)"
++          "-e" (object->string
++                ['make ['quote specs] 'srcdir: dir 'libdir: libdir
++                       'bindir: (path-expand "bin" directory) 'parallelize: 0])]
++         stderr-redirection: #t))
++      (def (rebuilt?)
++        (and (string-contains (build client "main" [exe: "program"]) "... compile main") #t))
++      (def (linked-answer)
++        (run-process [(path-expand "bin/program" directory)] coprocess: read))
++      (for ([lib . value] '(("old" . 11) ("new" . 22)))
++        (let (dir (path-expand lib directory))
++          (write-pkg dir package: (make-symbol prefix "/" lib))
++          (write-file-string (path-expand "value.ss" dir)
++            (string-append "(export value) (defrule (value) " (number->string value) ")"))
++          (build dir "value")))
++      (thread-sleep! 1.1) ; build timestamps can have one-second resolution
++      (write-client [(name "lib") (name "new")])
++      (write-file-string (path-expand "main.ss" client)
++        (string-append "(import " (symbol->string (name "lib"))
++                       ") (export answer) (def answer (value))"))
++      (write-file-string (path-expand "program.ss" client)
++        "(import ./main) (export main) (def (main) (write answer))")
++      (check (rebuilt?) => #t)
++      (check (compiled-answer libdir module) => 22)
++      (check (linked-answer) => 22)
++      (check (rebuilt?) => #f)
++      (write-client [(name "lib") (name "old")])
++      (check (rebuilt?) => #t)
++      (check (compiled-answer libdir module) => 11)
++      (check (linked-answer) => 11)
++      (check (call-with-input-file record read) => [[(name "lib") (name "old")]])
++      (check (rebuilt?) => #f)
++      ;; without a map the name is that of a library again
++      (write-pkg (path-expand "lib-source" directory) package: (make-symbol prefix "/lib"))
++      (write-file-string (path-expand "lib-source/value.ss" directory)
++        "(export value) (defrule (value) 33)")
++      (build (path-expand "lib-source" directory) "value")
++      (write-client)
++      (check (rebuilt?) => #t)
++      (check (compiled-answer libdir module) => 33)
++      (check (file-exists? record) => #f)
++      (check (rebuilt?) => #f))))
++
+ ;; Discovery runs in a child, but serial compilation uses the same parent
+ ;; expander across builds. The primary source is an input even without includes.
+ (def (test-module-link-options)
+@@ -937,6 +1002,8 @@
+       (test-changed-source))
+     (test-case "a module's -ld-options are recorded for executables that link it"
+       (test-module-link-options))
++    (test-case "rebuild a module when only its import-map: changed"
++      (test-import-map-change))
+     (test-case "dependency graph includes unimported constituents and phases"
+       (test-dependency-graph))
+     (test-case "compiler dependency CLI supports batches and output files without compilation"
+diff --git a/src/std/make.ss b/src/std/make.ss
+index 59f5939b5..3c73159ab 100644
+--- a/src/std/make.ss
++++ b/src/std/make.ss
+@@ -935,6 +935,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+             (outputs (spec-outputs spec config)))
+         (or (settings-force config)
+             (file-exists? (build-marker (module-id spec) config))
++            (import-map-changed? spec config)
+             (ormap (lambda (f) (not (file-exists? f)))
+                    outputs)
+             (ormap
+@@ -996,6 +997,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+                                  (current-build-provider? provider?)
+                                  (current-build-native-scheduler schedule!))
+                     (build spec config))
++                  (write-import-map spec config)
+                   (unless deferred?
+                     (complete! id))))
+                ((NativeTask? task)
+@@ -1283,6 +1285,40 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+        ((file-exists? path)
+         (delete-file path))))))
+ 
++;; A module compiled with an import-map: has the names from the map. File times
++;; can't show that the map changed, as the other library can be older, so record
++;; the map of the package beside the static Scheme file.
++(def (import-map-path spec (config : settings))
++  => :string
++  (path-force-extension (static-path (match spec ((? string? mod) mod) ([_ mod . _] mod)) config)
++                        ".import-map"))
++
++(def (spec-import-map spec (config : settings))
++  => List
++  (let (import-map
++        (and (not (memq (spec-type spec) [gsc: static-include: copy:]))
++             (core-source-import-map (path-expand (spec-file spec config)))))
++    (if import-map
++      (list-sort (lambda (a b) (string<? (symbol->string (car a)) (symbol->string (car b))))
++                 (map (lambda (entry) [(car entry) (cdr entry)]) (hash->list import-map)))
++      [])))
++
++(def (import-map-changed? spec (config : settings))
++  => :boolean
++  (let (path (import-map-path spec config))
++    (not (equal? (spec-import-map spec config)
++                 (if (file-exists? path) (call-with-input-file path read) [])))))
++
++(def (write-import-map spec (config : settings))
++  (let ((path (import-map-path spec config))
++        (import-map (spec-import-map spec config)))
++    (cond
++     ((pair? import-map)
++      (call-with-output-file [path: path create: 'maybe truncate: #t]
++        (cut write import-map <>)))
++     ((file-exists? path)
++      (delete-file path)))))
++
+ ;; TODO: split that (and more?) into many action. See :gerbil/compiler/driver
+ (def (gxc-compile (mod : :string)
+                   (opts :? List)
