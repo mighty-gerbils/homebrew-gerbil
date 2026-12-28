@@ -10,7 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [i386, amd64]
+        arch: [i386]
+        what: [staging, v0.19-package, v0.19-module]
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     steps:
@@ -19,12 +20,12 @@ jobs:
           persist-credentials: false
       - run: |
           mkdir work
-          docker run --rm -v "$PWD:/ci:ro" -v "$PWD/work:/work" ${{ matrix.arch }}/debian:12 sh /ci/build.sh
+          docker run --rm -v "$PWD:/ci:ro" -v "$PWD/work:/work" ${{ matrix.arch }}/debian:12 sh /ci/build.sh ${{ matrix.what }}
       - if: always()
         run: sudo tar czf tree.tgz work
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tree-${{ matrix.arch }}
+          name: tree-${{ matrix.what }}
           path: tree.tgz
           retention-days: 7
