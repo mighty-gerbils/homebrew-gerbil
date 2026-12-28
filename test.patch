@@ -1,5 +1,5 @@
 diff --git a/src/tools/gxensemble-deploy-test.ss b/src/tools/gxensemble-deploy-test.ss
-index fbc138e5a..982d2d16c 100644
+index fbc138e5a..5d9564baa 100644
 --- a/src/tools/gxensemble-deploy-test.ss
 +++ b/src/tools/gxensemble-deploy-test.ss
 @@ -12,6 +12,7 @@
@@ -10,12 +10,12 @@ index fbc138e5a..982d2d16c 100644
            :std/sync/threads
            :std/time/timeout
            :std/ensemble/agent/proto
-@@ -101,6 +102,49 @@ GERBIL
+@@ -101,6 +102,55 @@ GERBIL
                      (check output ? (cut string-contains <> "server failed before readiness: Address already in use"))))
                  (close-port listener)
                  (invoke (path-expand "~~bin/gerbil") ["ensemble" "server" "stop" home]))))))
 +      (test-case "a server outlives the terminal of the command that starts it"
-+        (call-with-temporary-directory "deploy-terminal-"
++        (call-with-temporary-directory "deploy-" ; a longer path is too long for a socket on macOS
 +          (lambda (dir)
 +            (def home (path-expand "server" dir))
 +            (def secret (path-expand "secret" dir))
@@ -36,12 +36,18 @@ index fbc138e5a..982d2d16c 100644
 +                                : Process)
 +                  (unwind-protect!
 +                    (begin
-+                      (using (output (command.stdout) : Reader)
-+                        (let (buffer (make-u8vector 1000))
-+                          (let loop ()
-+                            (when (fxpositive? (output.read buffer)) (loop)))))
-+                      (using (result (command.wait timeout: 60) : ProcessExit)
-+                        (check result.code => 0)))
++                      (let (text (with-output-to-u8vector
++                                   (lambda ()
++                                     (using (output (command.stdout) : Reader)
++                                       (let (buffer (make-u8vector 1000))
++                                         (let loop ()
++                                           (let (count (output.read buffer))
++                                             (when (fxpositive? count)
++                                               (write-subu8vector buffer 0 count)
++                                               (loop)))))))))
++                        (using (result (command.wait timeout: 60) : ProcessExit)
++                          ;; the output tells why it failed
++                          (check [result.code (if (eqv? result.code 0) "" (utf8->string text))] => [0 ""]))))
 +                    (command.close)))
 +                (thread-sleep! 1)
 +                ;; The lock is held as long as the server runs.

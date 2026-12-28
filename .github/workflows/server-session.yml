@@ -43,14 +43,24 @@ jobs:
           git config submodule.src/gambit.tagOpt --no-tags
           git clone -q --no-tags https://git.cons.io/mighty-gerbils/gambit.git src/gambit
           git submodule update --force
-          git apply ../test.patch
-      - run: |
+      - id: built
+        uses: actions/cache/restore@v5
+        with: { path: built.tgz, key: "session-${{ matrix.os }}-c2071326a" }
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: |
           cd gerbil
           ./configure --prefix="$HOME/prefix" --enable-march= --version-string=v0.19.1-DEV
           make -j3
+          cd .. && tar -czf built.tgz gerbil
+      - if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with: { path: built.tgz, key: "session-${{ matrix.os }}-c2071326a" }
+      - if: steps.built.outputs.cache-hit == 'true'
+        run: rm -rf gerbil && tar -xzf built.tgz
       - name: Without the fix, the new test has to fail
         run: |
           cd gerbil
+          git apply ../test.patch
           timeout 900 ./build.sh test tools/gxensemble-deploy-test.ss > without.log 2>&1 && { tail -50 without.log; exit 1; }
           grep -a -A12 -i "error\|fail" without.log | head -60
       - name: With the fix
