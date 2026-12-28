@@ -1,26 +1,17 @@
 diff --git a/gambit-patches/README.md b/gambit-patches/README.md
-index 691e3a0e..d7e389ce 100644
+index 40d3a937..4757990b 100644
 --- a/gambit-patches/README.md
 +++ b/gambit-patches/README.md
-@@ -36,10 +36,13 @@ Gambit and the changes we maintain in this fork.
- | [Entries named `~`](#deleting-entries-with-a-tilde) | Don't delete the home directory when `delete-file-or-directory` finds an entry named `~` | [#1086](https://github.com/gambit/gambit/pull/1086) |
- | [End of program](#testing-the-end-of-a-program) | [js, python] Force the output of stdout and stderr when a program ends without calling `exit` | no PR yet |
- | [File timestamps](#file-timestamps) | Preserve subsecond access, modification and change times in POSIX file-info | Gerbil fork only |
-+| [Raw descriptor ownership](test-raw-ownership.sh) | Leave the descriptor open for the caller when allocating the Scheme wrapper fails | Gerbil fork only |
- | [#26](https://git.cons.io/mighty-gerbils/gambit/pulls/26) | Add a new top-level macro without copying the environment, which interpreted code kept alive | no PR yet |
- | [`c7336750`](https://git.cons.io/mighty-gerbils/gambit/commit/c73367504afc57f02b5e0347e98cf2db07b03857) | Report the failure of the C compiler on Windows: [`gambuild-C.bat`](#small-faults-on-windows) always exited with 0 | no PR yet |
+@@ -43,4 +43,6 @@ Gambit and the changes we maintain in this fork.
  | [`73224ae9`](https://git.cons.io/mighty-gerbils/gambit/commit/73224ae96760d0ec941ab564dbc26482b54f1602) | Pass empty arguments, and arguments with a tab, to [processes on Windows](#small-faults-on-windows) | no PR yet |
  | [`928c5aa5`](https://git.cons.io/mighty-gerbils/gambit/commit/928c5aa540ef905f447bf2c8287f69adf168501f) | End processes with [`##os-device-process-signal`](#small-faults-on-windows) on Windows | Gerbil fork only |
 +| [Heartbeats on Windows](#heartbeats-on-windows) | Don't wake up waiting threads at each heartbeat on Windows, and wait for the end of a process there | no PR yet |
 +| [Raw devices on Windows](#raw-devices-on-windows) | Support raw devices on Windows, for files, pipes, sockets and the console | no PR yet |
- 
- When you add a fix, commit it with its tests, and then add it to this table. When Gambit merges one,
- write that here too: the next merge of upstream may conflict with our version, and then upstream's
-@@ -220,3 +223,109 @@ The third one needs a bootstrapped Gambit (`make bootstrap`, `make bootclean`,
- twice, then `make core`, as in Gerbil's `build.sh`). The C files in the
- repository are older than `_io.scm`, and a first `make core` uses them as they
+ | [C UTF-8 results](#c-utf-8-results) | Preserve the suffix after malformed bytes in UTF-8 strings returned from C | Gerbil fork only |
+ | [I/O waiters](#io-waiters) | Grow the scheduler's scratch arrays for large wait sets | Gerbil fork only |
+@@ -237,4 +239,110 @@ repository are older than `_io.scm`, and a first `make core` uses them as they
  are.
-+
+ 
 +## Heartbeats on Windows
 +
 +This is the commit "Don't wake up waiting threads at each heartbeat on
@@ -126,103 +117,24 @@ index 691e3a0e..d7e389ce 100644
 +`make check` and runs on every system. It does the reads and writes in C,
 +and covers pipes, local sockets (TCP on Windows), a refused connection, 70
 +pairs of sockets at once, files, closing, and the console on Windows.
-diff --git a/gambit-patches/test-raw-ownership.sh b/gambit-patches/test-raw-ownership.sh
-new file mode 100755
-index 00000000..9c5a68ae
---- /dev/null
-+++ b/gambit-patches/test-raw-ownership.sh
-@@ -0,0 +1,73 @@
-+#!/bin/sh
-+# Run from a static Gambit build on Linux with a GNU-compatible linker.
-+# Fail only the conversion that wraps an already allocated raw device.
-+set -eu
-+gsc=${GSC:-./gsc/gsc}
-+work=$(mktemp -d)
-+trap 'rm -rf "$work"' EXIT
 +
-+cat > "$work/ownership.scm" <<'SCM'
-+(##include "~~lib/_gambit#.scm")
-+(c-declare #<<c-end
-+#include <fcntl.h>
-+#include <unistd.h>
-+
-+extern ___SCMOBJ ___os_device_raw_open_from_fd (___SCMOBJ, ___SCMOBJ);
-+extern ___SCMOBJ __real____NONNULLPOINTER_to_SCMOBJ
-+  (___processor_state, void *, ___SCMOBJ, ___SCMOBJ (*)(void *), ___SCMOBJ *, int);
-+
-+static int inject;
-+
-+___SCMOBJ __wrap____NONNULLPOINTER_to_SCMOBJ
-+  (___processor_state ps, void *ptr, ___SCMOBJ tags,
-+   ___SCMOBJ (*release_fn)(void *), ___SCMOBJ *obj, int arg)
-+{
-+  if (inject)
-+    {
-+      inject = 0;
-+      *obj = ___FAL;
-+      return ___FIX(___CTOS_HEAP_OVERFLOW_ERR+arg);
-+    }
-+
-+  return __real____NONNULLPOINTER_to_SCMOBJ (ps, ptr, tags, release_fn, obj, arg);
-+}
-+
-+static int check_failed_open (int flags)
-+{
-+  int fd = open ("/dev/null", O_RDWR);
-+  ___SCMOBJ result;
-+
-+  if (fd < 0)
-+    return 1;
-+
-+  inject = 1;
-+  result = ___os_device_raw_open_from_fd (___FIX(fd), ___FIX(flags));
-+
-+  if (inject || !___FIXNUMP(result) || result == ___FIX(___NO_ERR))
-+    return 2;
-+
-+  /* The caller must still be able to close its descriptor. */
-+  return close (fd) == 0 ? 0 : 3;
-+}
-+c-end
-+)
-+
-+(define check (c-lambda (int) int "check_failed_open"))
-+
-+(for-each
-+ (lambda (direction)
-+   (let* ((flags (##make-psettings direction '() '()
-+                                  (lambda () (error "bad settings"))
-+                                  ##psettings->device-flags))
-+          (rc (check flags)))
-+     (case rc
-+       ((0) #t)
-+       ((1) (error "cannot open /dev/null"))
-+       ((2) (error "fault not injected, check static linking"))
-+       ((3) (error "failed open closed the caller's descriptor" direction)))))
-+ '(1 2 3))
-+SCM
-+
-+"$gsc" -f -exe -ld-options "-Wl,--wrap=___NONNULLPOINTER_to_SCMOBJ" \
-+  -o "$work/ownership" "$work/ownership.scm"
-+"$work/ownership" -:dq
+ ## I/O waiters
+ 
 diff --git a/include/gambit.h.in b/include/gambit.h.in
 index 30cc465a..bb3c6db8 100644
 --- a/include/gambit.h.in
 +++ b/include/gambit.h.in
-@@ -12390,6 +12390,7 @@ typedef struct ___pstate_os_struct {
-    */
+@@ -12391,4 +12391,5 @@ typedef struct ___pstate_os_struct {
  #ifdef ___OS_WIN32
    HANDLE select_abort; /* WIN32 event */
 +  HANDLE raw_socket_event; /* WIN32 event for the sockets of raw devices */
  #else
    ___half_duplex_pipe select_abort; /* POSIX self-pipe */
-   ___fdset fdset; /* Dynamic fdsets for unlimited file descriptors */
 diff --git a/lib/os_io.c b/lib/os_io.c
-index 9fab1955..8d6822d0 100644
+index 3eca3669..9294cb8e 100644
 --- a/lib/os_io.c
 +++ b/lib/os_io.c
-@@ -916,7 +916,9 @@ HANDLE wait_obj;)
- {
+@@ -1613,5 +1613,7 @@ HANDLE wait_obj;)
    DWORD j = state->nb_wait_objs;
  
 -  if (j < MAXIMUM_WAIT_OBJECTS)
@@ -231,18 +143,14 @@ index 9fab1955..8d6822d0 100644
 +  if (j < MAXIMUM_WAIT_OBJECTS-1)
      {
        state->wait_objs_buffer[j] = wait_obj;
-       state->wait_obj_to_dev_pos[j] = i;
-@@ -1012,6 +1014,8 @@ ___time timeout;)
-   state.message_queue_mask = 0;
+@@ -1749,4 +1751,6 @@ ___BOOL epoll;)
    state.message_queue_dev_pos = -1;
  
 +  state.raw_socket_event_used = 0;
 +
    state.nb_wait_objs = 0;
  
-   state.wait_objs_buffer[state.nb_wait_objs++] = ___time_mod.heartbeat_thread;
-@@ -1432,9 +1436,22 @@ ___time timeout;)
-              * that IO events are not ignored.
+@@ -2184,7 +2188,20 @@ ___BOOL epoll;)
               */
  
 -            ResetEvent (___PSTATE->os.select_abort); /* ignore error */
@@ -265,9 +173,7 @@ index 9fab1955..8d6822d0 100644
 +              aborted = 1;
            }
  #endif
-         else
-@@ -3590,17 +3607,24 @@ ___device_process *dev;)
- 
+@@ -4389,4 +4406,12 @@ ___device_process *dev;)
        DWORD status;
  
 +      /*
@@ -280,7 +186,7 @@ index 9fab1955..8d6822d0 100644
 +
        if (!GetExitCodeProcess (dev->pi.hProcess, &status))
          return err_code_from_GetLastError ();
- 
+@@ -4394,10 +4419,9 @@ ___device_process *dev;)
        /* a signal gives the same status as waitpid */
  
 -      if (status != STILL_ACTIVE)
@@ -296,9 +202,7 @@ index 9fab1955..8d6822d0 100644
 +         : status << 8);
  
  #endif
-     }
-@@ -3651,6 +3675,14 @@ ___device_select_state *state;)
-   if (for_op != FOR_EVENT)
+@@ -4450,4 +4474,12 @@ ___device_select_state *state;)
      return ___device_pipe_select_raw_virt (self, for_op, i, pass, state);
  
 +#ifdef USE_WIN32
@@ -311,9 +215,7 @@ index 9fab1955..8d6822d0 100644
 +
    if (pass == ___SELECT_PASS_1)
      {
-       if (d->got_status)
-@@ -3664,6 +3696,10 @@ ___device_select_state *state;)
-             interval = 200000000; /* max interval = 0.2 sec */
+@@ -4463,4 +4495,8 @@ ___device_select_state *state;)
            d->event_check_interval_nsecs = interval;
            ___device_select_add_relative_timeout (state, i, interval * 1e-9);
 +
@@ -322,9 +224,7 @@ index 9fab1955..8d6822d0 100644
 +#endif
          }
        return ___FIX(___SELECT_SETUP_DONE);
-     }
-@@ -10019,7 +10055,14 @@ typedef struct ___device_raw_struct
- #endif
+@@ -10840,5 +10876,12 @@ typedef struct ___device_raw_struct
  
  #ifdef USE_WIN32
 -    HANDLE h;
@@ -338,9 +238,7 @@ index 9fab1955..8d6822d0 100644
 +    DWORD full_since;     /* when that was first seen */
  #endif
  
-   } ___device_raw;
-@@ -10030,6 +10073,567 @@ typedef struct ___device_raw_vtbl_struct
-   } ___device_raw_vtbl;
+@@ -10851,4 +10894,565 @@ typedef struct ___device_raw_vtbl_struct
  
  
 +#ifdef USE_WIN32
@@ -906,18 +804,7 @@ index 9fab1955..8d6822d0 100644
 +
  ___HIDDEN int ___device_raw_kind
     ___P((___device *self),
-         (self)
-@@ -10063,14 +10667,16 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
-       d->base.read_stage = ___STAGE_CLOSED; /* avoid multiple closes */
-       d->base.write_stage = ___STAGE_CLOSED;
- 
-+      if (!(d->base.close_direction & d->base.direction))
-+        return ___FIX(___NO_ERR);
-+
- #ifdef USE_POSIX
-       if (___close_no_EINTR (d->fd) < 0)
-         return err_code_from_errno ();
- #endif
+@@ -10893,6 +11497,5 @@ ___HIDDEN ___SCMOBJ ___device_raw_close_virt
  
  #ifdef USE_WIN32
 -      if (!CloseHandle (d->h))
@@ -925,18 +812,14 @@ index 9fab1955..8d6822d0 100644
 +      return ___device_raw_close_fd (d);
  #endif
  
-     }
-@@ -10104,7 +10710,7 @@ ___device_select_state *state;)
-                ? d->base.read_stage
+@@ -10928,5 +11531,5 @@ ___device_select_state *state;)
                 : d->base.write_stage);
  
 -  if (pass == ___SELECT_PASS_1)
 +  if (pass != ___SELECT_PASS_CHECK)
      {
        if (stage != ___STAGE_OPEN)
-         state->timeout = ___time_mod.time_neg_infinity;
-@@ -10121,6 +10727,10 @@ ___device_select_state *state;)
- #ifdef USE_POSIX
+@@ -10945,4 +11548,8 @@ ___device_select_state *state;)
            ___device_select_add_fd (state, d->fd, for_op);
  #endif
 +
@@ -945,9 +828,7 @@ index 9fab1955..8d6822d0 100644
 +#endif
          }
        return ___FIX(___SELECT_SETUP_DONE);
-     }
-@@ -10150,8 +10760,14 @@ ___device_select_state *state;)
- 
+@@ -10974,6 +11581,12 @@ ___device_select_state *state;)
  #ifdef USE_WIN32
  
 -      if (state->devs_next[i] != -1)
@@ -962,9 +843,7 @@ index 9fab1955..8d6822d0 100644
 +        }
  
  #endif
-     }
-@@ -10189,7 +10805,15 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
-   }
+@@ -11013,5 +11626,13 @@ ___HIDDEN ___device_raw_vtbl ___device_raw_table =
  };
  
 -#ifdef USE_POSIX
@@ -979,9 +858,7 @@ index 9fab1955..8d6822d0 100644
 +#ifdef ___RAW_DEVICE_SUPPORTED
  
  ___SCMOBJ ___device_raw_setup_from_fd
-    ___P((___device_raw **dev,
-@@ -10207,6 +10831,15 @@ int direction;)
- {
+@@ -11031,4 +11652,13 @@ int direction;)
    ___device_raw *d;
  
 +#ifdef USE_WIN32
@@ -995,12 +872,9 @@ index 9fab1955..8d6822d0 100644
 +
  #ifdef USE_FDSET_RESIZING
  
-   if (!___fdset_resize (fd, fd))
-@@ -10238,7 +10871,17 @@ int direction;)
- 
+@@ -11062,4 +11692,16 @@ int direction;)
    d->fd = fd;
  
--  device_transfer_close_responsibility (___CAST(___device*,d));
 +#ifdef USE_WIN32
 +
 +  d->h = h;
@@ -1012,18 +886,17 @@ index 9fab1955..8d6822d0 100644
 +  d->full_since = 0;
 +
 +#endif
- 
++
    *dev = d;
  
-@@ -10257,19 +10900,40 @@ ___SCMOBJ fd;
- ___SCMOBJ flags;)
+@@ -11079,5 +11721,5 @@ ___SCMOBJ flags;)
  {
  
 -#ifdef USE_POSIX
 +#ifdef ___RAW_DEVICE_SUPPORTED
    ___SCMOBJ e;
    ___device_raw *dev;
-   ___SCMOBJ result;
+@@ -11085,11 +11727,32 @@ ___SCMOBJ flags;)
  
    int ifd;
 -  int fl;
@@ -1057,19 +930,7 @@ index 9fab1955..8d6822d0 100644
 +
    ifd = ___INT(fd);
  
-   if ((e = ___device_raw_setup_from_fd
-@@ -10293,6 +10957,9 @@ ___SCMOBJ flags;)
-       return e;
-     }
- 
-+  /* The caller owns the descriptor until the Scheme wrapper exists. */
-+  device_transfer_close_responsibility (&dev->base);
-+
-   return ___release_scmobj (result);
- 
- #else
-@@ -11917,6 +12584,20 @@ ___processor_state ___ps;)
- 
+@@ -12980,4 +13643,18 @@ ___processor_state ___ps;)
    if (___ps->os.select_abort == NULL)
      e = err_code_from_GetLastError ();
 +  else
@@ -1088,42 +949,34 @@ index 9fab1955..8d6822d0 100644
 +    }
  
  #endif
- 
-@@ -11941,6 +12622,7 @@ ___processor_state ___ps;)
- 
+@@ -13008,4 +13685,5 @@ ___processor_state ___ps;)
  #ifdef USE_WIN32
  
 +  CloseHandle (___ps->os.raw_socket_event); /* ignore error */
    CloseHandle (___ps->os.select_abort); /* ignore error */
  
- #endif
 diff --git a/lib/os_io.h b/lib/os_io.h
-index ab23d259..7a905b12 100644
+index 956c2cd2..ebdc3398 100644
 --- a/lib/os_io.h
 +++ b/lib/os_io.h
-@@ -145,6 +145,7 @@ typedef struct ___device_select_state_struct
- #ifdef USE_MsgWaitForMultipleObjects
+@@ -147,4 +147,5 @@ typedef struct ___device_select_state_struct
      DWORD message_queue_mask;
      int message_queue_dev_pos;
 +    ___BOOL raw_socket_event_used; /* is the event of raw sockets waited for? */
      DWORD nb_wait_objs;
      HANDLE wait_objs_buffer[MAXIMUM_WAIT_OBJECTS];
-     int wait_obj_to_dev_pos[MAXIMUM_WAIT_OBJECTS];
 diff --git a/tests/makefile.in b/tests/makefile.in
-index f9631ee8..29855365 100644
+index 7df6a3e3..43897fb0 100644
 --- a/tests/makefile.in
 +++ b/tests/makefile.in
-@@ -70,7 +70,7 @@ mandir = @mandir@
- 
+@@ -71,5 +71,5 @@ mandir = @mandir@
  .SUFFIXES:
  
 -RCFILES = makefile.in \
 +RCFILES = makefile.in raw-devices.scm \
  debug.scm error.scm r4rstest.scm mix.scm mem.scm client.c server.scm server.h \
  test1.ok test2.ok test3.ok test4.ok test5.ok test6.ok test7.ok \
- test8.ok test9.ok test10.scm input run-unit-tests.scm \
-@@ -188,6 +188,13 @@ test11:
- 	@echo "------------ TEST 11 (run unit tests)"
+@@ -191,4 +191,11 @@ test11:
  	$(MAKE) ut
  
 +check: test-raw-devices
@@ -1135,7 +988,6 @@ index f9631ee8..29855365 100644
 +
  ut-coverage:
  	@SETDLPATH@ $(rootfromhere)/gsi/gsi@exe@ -:tl,~~bin=$(srcdirpfx)$(rootfromhere)/bin,~~lib=$(srcdirpfx)$(rootfromhere)/lib,~~include=$(srcdirpfx)$(rootfromhere)/include -f ./run-unit-tests.scm -coverage
- 
 diff --git a/tests/raw-devices.scm b/tests/raw-devices.scm
 new file mode 100644
 index 00000000..ff2397b1
@@ -2081,8 +1933,7 @@ diff --git a/tests/unit-tests/12-os/process_signal.scm b/tests/unit-tests/12-os/
 index 8908d3ae..b5ce7313 100644
 --- a/tests/unit-tests/12-os/process_signal.scm
 +++ b/tests/unit-tests/12-os/process_signal.scm
-@@ -54,6 +54,21 @@
-                              '(running 0 768))))
+@@ -55,4 +55,19 @@
       (close-port port))
  
 +   ;; a thread that waits for the process notices at once that another
@@ -2102,7 +1953,6 @@ index 8908d3ae..b5ce7313 100644
 +
     ;; the exit code of a process that ends by itself
  
-    (let ((port (start 0)))
 diff --git a/tests/unit-tests/12-os/process_wait.scm b/tests/unit-tests/12-os/process_wait.scm
 new file mode 100644
 index 00000000..c6bdb606

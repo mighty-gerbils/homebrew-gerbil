@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 logs=$here/logs; mkdir -p "$logs"
 git config --global core.autocrlf false
 case $where in
-  fork) url=https://git.cons.io/mighty-gerbils/gambit.git base=500b4a4e583511cb72654cb02bad2f0d645012fd ;;
+  fork) url=https://git.cons.io/mighty-gerbils/gambit.git base=906ef1b7b1a35deb679785bc8d6ed456ea0a581c ;;
   upstream) url=https://github.com/gambit/gambit.git base=4daa37ef747e4b5baed976a4d29f3bf96aa7c185 ;;
 esac
 mkdir gambit && cd gambit && git init -q && git remote add origin $url || exit 1
