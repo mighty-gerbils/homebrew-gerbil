@@ -32,4 +32,8 @@ ls lib | grep -qix 'sample~1.scm'; ok $? "sample~1.scm is there"
 ! ls lib | grep -qx "$owner"; ok $? "the removed name isn't"
 ls -l lib
 GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe -e '(import :sample)' | grep -q loaded; ok $? "the module loads"
+# the name of a tool in capitals
+cmd //c 'GXI.EXE -e "(displayln 42)"' | grep -q 42; ok $? "GXI.EXE is gxi"
+cmd //c 'GXC.EXE -h' | grep -qi 'gxc'; ok $? "GXC.EXE is gxc"
+cmd //c 'gxi.EXE -e "(displayln 43)"' | grep -q 43; ok $? "gxi.EXE is gxi"
 exit $failed
