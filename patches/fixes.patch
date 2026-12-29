@@ -973,10 +973,10 @@ index e2097f501..fc4aec7d3 100644
  (def (module-file name) (string-append "std/" name ".ss"))
  
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index f098b7d97..5e0ad6930 100644
+index f098b7d97..74b058c1e 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
-@@ -380,62 +380,156 @@
+@@ -380,62 +380,163 @@
                  (else #f))))
            (def (first-form path)
              (call-with-input-file path read))
@@ -1175,20 +1175,27 @@ index f098b7d97..5e0ad6930 100644
 +                (for-each (cut display <> port) ["prelude: \"./" lib "\"\npackage: twotargets\n"])
 +                (write '(export shown) port)
 +                (write '(def shown (show)) port))))
-+          (apply write-source! "language"
-+            '(import :gerbil/base)
-+            '(export (import: :gerbil/base) show)
-+            (cdr forms))
++          (for-each
++            (lambda (name)
++              (apply write-source! name
++                '(import :gerbil/base)
++                '(export (import: :gerbil/base) show)
++                (cdr forms)))
++            '("language" "language-c"))
 +          (write-prelude-user! "prelude-js" "language")
 +          (write-prelude-user! "prelude-c" "language")
 +          (compile! "prelude-js" 'js)
 +          (check (code "prelude-js" 'js) ? (cut string-contains <> "macro for js"))
 +          (check-exception (import! "prelude-c") (refused? "language"))
-+          (check-exception (compile! "prelude-c" 'C) (refused? "language")))))))
++          (check-exception (compile! "prelude-c" 'C) (refused? "language"))
++          (write-prelude-user! "import-c" "language-c")
++          (write-prelude-user! "prelude-js2" "language-c")
++          (import! "import-c")
++          (check-exception (compile! "prelude-js2" 'js) (refused? "language-c")))))))
  
  (def (must-compile-and-execute path (dependencies []) (inspect-source #f))
    (let ((output-dir (make-temporary-file-name "compiler.out"))
-@@ -630,22 +724,25 @@
+@@ -630,22 +731,25 @@
        (call-with-temporary-directory "gxc-phase-data"
          (lambda (dir)
            (def src (path-expand "compiler-test-support/phase-data-provider.ss" (this-source-directory)))
