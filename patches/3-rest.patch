@@ -137,10 +137,10 @@ index d94de15cc..7dbfa17c1 100644
  (def (add-deps deps strict?)
 diff --git a/src/tools/gxpkg/dlx-test.ss b/src/tools/gxpkg/dlx-test.ss
 new file mode 100644
-index 000000000..e8c266e6e
+index 000000000..8448c0b6b
 --- /dev/null
 +++ b/src/tools/gxpkg/dlx-test.ss
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,163 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +(import :std/test
@@ -272,10 +272,23 @@ index 000000000..e8c266e6e
 +      (program! "lib" #f ["helper"])
 +      (program! "cat" "named" ["helper"])
 +      (program! "same" "cat" ["helper"])
++      ;; its build runs a program of a dependency
++      (publish! "client" "1" ["locked.test/helper"]
++                files: [["build.ss" . #<<END
++(import :std/misc/process :std/misc/ports)
++(when (member "compile" (command-line))
++  (let* ((bin (path-expand "bin" (getenv "GERBIL_PATH")))
++         (program (path-expand "client" bin)))
++    (write-file-string program
++      (string-append "#!/bin/sh\necho made with " (run-process [(path-expand "cat" bin)]) "\n"))
++    (run-process ["chmod" "+x" program])))
++END
++                        ]])
 +      (for-each (lambda (cache)
 +                  (check (dlx cache "lib") => "*** ERROR The package has no programs locked.test/lib")
 +                  (check (dlx cache "cat") => "cat")
-+                  (check (dlx cache "same") => "same"))
++                  (check (dlx cache "same") => "same")
++                  (check (dlx cache "client") => "made with helper"))
 +                ["0" "1"]))
 +
 +    (test-case "a relative store, and the git settings of the caller"
@@ -293,10 +306,10 @@ index 000000000..e8c266e6e
 +      (check (directory-files here) => []))))
 diff --git a/src/tools/gxpkg/dlx.ss b/src/tools/gxpkg/dlx.ss
 new file mode 100644
-index 000000000..06a3cc3ee
+index 000000000..6fd17c589
 --- /dev/null
 +++ b/src/tools/gxpkg/dlx.ss
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,135 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; gxpkg dlx: run a program of a package that isn't in the project
@@ -360,18 +373,34 @@ index 000000000..06a3cc3ee
 +
 +;; Put the programs of the package in bin in the project. The directory where an
 +;; install puts them also has those of its dependencies, which can have the same names,
-+;; and those of older versions. So build the package again, with that directory empty.
++;; and those of older versions. So build the package again, and take what that makes.
++;; Its build can need programs of its dependencies, so they are there. They are old
++;; copies: a program with the name of one is then made again, not taken as up to date.
 +(def (keep-programs! project name)
 +  (let ((all (path-expand ".gerbil/bin" project))
 +        (others (path-expand "others" project))
 +        (own (path-expand "bin" project)))
++    (def (files)
++      (map (lambda (name)
++             ;; of a link itself
++             (let (info (file-info (path-expand name all) #f))
++               [name (file-info-inode info) (time->seconds (file-info-last-modification-time info))]))
++           (directory-files all)))
 +    (remove! others)
-+    (when (file-exists? all) (rename-file all others))
 +    (create-directory* all)
-+    (gxpkg! project "build" name)
++    (rename-file all others)
++    (run-process ["cp" "-R" others all] coprocess: void)
++    (unless (null? (directory-files all))
++      (run-process ["touch" "-h" "-t" "200001010000"
++                    (map (cut path-expand <> all) (directory-files all)) ...]
++                   coprocess: void))
++    (let (before (files))
++      (gxpkg! project "build" name)
++      (for-each (match <> ([name . _] (remove! (path-expand name all))))
++                (filter (cut member <> before) (files))))
 +    (remove! own)
 +    (rename-file all own)
-+    (when (file-exists? others) (rename-file others all))))
++    (rename-file others all)))
 +
 +(def (remove! path)
 +  (run-process ["rm" "-rf" path] coprocess: void))
