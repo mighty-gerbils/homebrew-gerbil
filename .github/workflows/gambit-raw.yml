@@ -25,6 +25,7 @@ jobs:
         include:
           - { name: "UCRT64, fork, all", system: UCRT64, where: fork, opts: ci, tree: all }
           - { name: "UCRT64, fork, as Gerbil, all", system: UCRT64, where: fork, opts: gerbil, tree: all }
+          - { name: "UCRT64, fork, generational collector", system: UCRT64, where: fork, opts: gen, tree: all }
     defaults:
       run:
         shell: msys2 {0}
@@ -43,6 +44,9 @@ jobs:
       - if: matrix.opts == 'ci'
         run: UNDEF_CLOCK=1 ./run.sh ${{ matrix.where }} ${{ matrix.tree }} $CI_OPTS
         timeout-minutes: 12
+      - if: matrix.opts == 'gen'
+        run: UNDEF_CLOCK=1 ./run.sh ${{ matrix.where }} ${{ matrix.tree }} $CI_OPTS --enable-generational-gc
+        timeout-minutes: 30
       - if: matrix.opts == 'gerbil'
         timeout-minutes: 40
         run: |
@@ -55,7 +59,7 @@ jobs:
           name: logs-${{ matrix.system }}-${{ matrix.where }}-${{ matrix.opts }}-${{ matrix.tree }}
           path: logs
           retention-days: 14
-      - if: ${{ !cancelled() && matrix.opts == 'ci' }}
+      - if: ${{ !cancelled() && matrix.opts != 'gerbil' }}
         run: cd gambit && sh ../ownership.sh
         timeout-minutes: 5
       - if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[quick]') }}
