@@ -23,11 +23,13 @@ loads() {
   GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe -e '(import :sample)' | grep -q loaded; ok $? "the module loads"
 }
 # without objects, there is no other place for the Scheme file
-timeout 120 gxc.exe -S -d lib sample.ss > out.txt 2>&1; s=$?
-tail -5 out.txt
-[ $s != 0 ] && [ $s != 124 ]; ok $? "gxc -S fails ($s)"
-grep -q 'short name of another file' out.txt; ok $? "gxc -S says why"
-kept
+for mode in "-S" "-target js"; do
+  timeout 120 gxc.exe $mode -d lib sample.ss > out.txt 2>&1; s=$?
+  tail -5 out.txt
+  [ $s != 0 ] && [ $s != 124 ]; ok $? "gxc $mode fails ($s)"
+  grep -q 'short name of another file' out.txt; ok $? "gxc $mode says why"
+  kept
+done
 for mode in "" "-g"; do
   timeout 120 gxc.exe $mode -d lib sample.ss; ok $? "gxc $mode works next to the owner"
   kept; loads
