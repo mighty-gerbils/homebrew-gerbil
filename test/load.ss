@@ -9,6 +9,7 @@
   (try-it "exec" (lambda () (execv "/bin/true" ["true"])))
   (try-it "execvp" (lambda () (execvp "true" ["true"])))
   (try-it "dup2" (lambda () (dup2 1 9)))
+  (try-it "setsid" setsid)
   (try-it "pty" open-pty)
   (try-it "size" (lambda () (terminal-size 1)))
   (try-it "raw" (lambda () (call-with-terminal-raw-mode 0 void)))
