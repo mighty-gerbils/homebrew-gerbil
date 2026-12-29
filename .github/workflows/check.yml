@@ -9,36 +9,153 @@ defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  COMMIT: e8438f575ba8b52e213cdfe05a93bd4032f37c09
+  COMMIT: 8fb19a6ff6a6c267b1e3af39524c58a698115bfd
   GERBIL_BUILD_CORES: 3
 jobs:
-  gxc:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            # orphans need an init that waits for them, and the tests of exec a UTF-8 locale
-            container: {image: "ubuntu:26.04", options: "--init"}
-            locale: C.UTF-8
-          - os: macos-15
-            locale: en_US.UTF-8
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    container: ${{ matrix.container }}
-    timeout-minutes: 350
+  build:
+    runs-on: ubuntu-24.04
+    # orphans need an init that waits for them, and the tests of exec a UTF-8 locale
+    container: {image: "ubuntu:26.04", options: "--init"}
     env:
-      LANG: ${{ matrix.locale }}
+      LANG: C.UTF-8
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - name: Packages for Linux
-        if: runner.os == 'Linux'
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates file gcc g++ git libc6-dev \
-            libsqlite3-dev libssl-dev make nodejs pkg-config procps zlib1g-dev
+            libsqlite3-dev libssl-dev make nodejs pkg-config procps zlib1g-dev zstd
+      - name: Source
+        run: |
+          top=$PWD
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git "$HOME/gerbil"
+          cd "$HOME/gerbil"
+          git checkout -q "$COMMIT"
+          for patch in "$top"/patches/*.patch; do git apply "$patch"; done
+          git diff --stat
+          node --version
+      - name: Build
+        run: |
+          cd "$HOME/gerbil"
+          ./configure --prefix="$HOME/prefix" --enable-march= --enable-targets=js
+          make
+      - run: tar -C "$HOME" -c gerbil | zstd -T0 -3 > tree.tzst
+      - uses: actions/upload-artifact@v4
+        with: {name: tree, path: tree.tzst, retention-days: 1, compression-level: 0}
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - "gxc-test"
+          - "All of gxc-test.ss"
+          - "compiler-test and make-test"
+          - "A module and a program for each target"
+          - "Modules of std in macros"
+          - "Programs of std for JavaScript"
+          - "Tests of std that the branch changes"
+          - "The build of lib/js"
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    # orphans need an init that waits for them, and the tests of exec a UTF-8 locale
+    container: {image: "ubuntu:26.04", options: "--init"}
+    env:
+      LANG: C.UTF-8
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages for Linux
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates file gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make nodejs pkg-config procps zlib1g-dev zstd
+      - uses: actions/download-artifact@v4
+        with: {name: tree}
+      - run: |
+          zstd -dc tree.tzst | tar -C "$HOME" -x
+          rm tree.tzst
+      - name: gxc-test
+        if: matrix.part == 'gxc-test'
+        run: |
+          cd "$HOME/gerbil"
+          ./build.sh test -r '^gxc-test$' gerbil/test/gxc-test.ss
+      - name: All of gxc-test.ss
+        if: matrix.part == 'All of gxc-test.ss'
+        run: |
+          cd "$HOME/gerbil"
+          ./build.sh test gerbil/test/gxc-test.ss
+      - name: compiler-test and make-test
+        if: matrix.part == 'compiler-test and make-test'
+        run: |
+          cd "$HOME/gerbil"
+          ./build.sh test gerbil/test/compiler-test.ss
+          ./build.sh test std/make-test.ss
+      - name: A module and a program for each target
+        if: matrix.part == 'A module and a program for each target'
+        run: |
+          mkdir "$HOME/try"
+          cd "$HOME/try"
+          cat > lib.ss <<'EOF'
+          (export #t)
+          (begin-syntax (def (twice x) (* 2 x)))
+          (defsyntax (double stx)
+            (syntax-case stx () ((_ n) (twice (stx-e #'n)))))
+          (defstruct Point (x y))
+          (def (norm p) (+ (Point-x p) (Point-y p)))
+          EOF
+          cat > hello.ss <<'EOF'
+          (import ./lib :std/format)
+          (export main)
+          (def (main . args) (displayln (format "%d %d %s" (double 21) (norm (Point 1 2)) args)))
+          EOF
+          for target in js C; do
+              GERBIL_LOADPATH= "$HOME/gerbil/run.sh" sh -c '
+                export GERBIL_LOADPATH="$PWD/$1:$GERBIL_LOADPATH"
+                gxc -target $1 -d $1 lib.ss
+                gxc -target $1 -d $1 -exe -o hello-$1 hello.ss' sh $target
+              find $target -type f | sort
+              [ "$(./hello-$target a)" = '42 3 ("a")' ] || { ./hello-$target a; exit 1; }
+          done
+          file hello-js hello-C C/*.o1
+          [ -z "$(find js -name '*.o[0-9]*')" ]
+          [ -n "$(find C -name '*.o[0-9]*')" ]
+      - name: Modules of std in macros
+        if: matrix.part == 'Modules of std in macros'
+        run: |
+          mkdir "$HOME/macros"
+          cd "$HOME/macros"
+          for module in crypto/hmac os/sockaddr os/socket log/interface io/msg/writer format encoding/json; do
+              echo "(import (for-syntax :std/$module)) (export x) (def x 1)" > m.ss
+              "$HOME/gerbil/run.sh" gxc -target js -S -d out m.ss
+          done
+      - name: Programs of std for JavaScript
+        if: matrix.part == 'Programs of std for JavaScript'
+        run: |
+          top=$PWD
+          cd "$HOME/gerbil"
+          ./run.sh sh "$top/test/run.sh" "$top/test" "$HOME/js"
+      - name: Tests of std that the branch changes
+        if: matrix.part == 'Tests of std that the branch changes'
+        run: |
+          cd "$HOME/gerbil"
+          ./build.sh test -D enable-signal-test std/os/... std/debug/... std/net/mime/... std/net/websocket/...
+      - name: The build of lib/js
+        if: matrix.part == 'The build of lib/js'
+        run: |
+          top=$PWD
+          cd "$HOME/gerbil"
+          bash "$top/lib-test.sh"
+  # Macs are scarce, so one does it all
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 350
+    env:
+      LANG: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@v4
       - name: Packages for macOS
-        if: runner.os == 'macOS'
         run: |
           brew list pkgconf || brew install pkgconf
           brew list openssl@3 || brew install openssl@3
@@ -123,7 +240,6 @@ jobs:
         run: |
           cd "$HOME/gerbil"
           ./build.sh test -D enable-signal-test std/os/... std/debug/... std/net/mime/... std/net/websocket/...
-      # last: it changes the sources
       - name: The build of lib/js
         if: ${{ !cancelled() }}
         run: |

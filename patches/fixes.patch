@@ -112,10 +112,10 @@ index a38e94e68..f01847ab4 100644
  - `(execute-native-compile-job! job [run])` executes one job in its
    recorded directory. An optional runner receives the program and a
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index d03607e38..d7b60e8a4 100644
+index 340c2941a..977c9a9e4 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
-@@ -15,13 +15,13 @@ namespace: gxc
+@@ -15,14 +15,14 @@ namespace: gxc
  (export compile-module compile-exe
          compile-module-source source-build-outputs source-build-native-jobs
          execute-native-compile-job! queue-native-compile-job!
@@ -123,6 +123,7 @@ index d03607e38..d7b60e8a4 100644
 +        compile-dependency-graph dependency-graph-modules use-target-library! user-libdir
          (struct-out ModuleDependencies)
          module-build-dependencies module-dependencies->datum datum->module-dependencies
+         replace-output-file remove-output-file
          module-source-file? module-source-changed? module-stale-source module-file-id
          gambit-c-compiler preserve-dyld-command)
  
@@ -131,7 +132,7 @@ index d03607e38..d7b60e8a4 100644
  
  (def default-gerbil-gsc
    (path-expand "gsc" (path-expand "bin" (path-expand "~~"))))
-@@ -181,13 +181,154 @@ namespace: gxc
+@@ -212,13 +212,154 @@ namespace: gxc
       (ModuleDependencies id imports))
      (else (error "invalid module dependencies" datum))))
  
@@ -286,7 +287,7 @@ index d03607e38..d7b60e8a4 100644
                    (current-portable-fixnums? (option-portable-fixnums? opts))
                    (current-expander-compiling? #t))
       (let (checked (make-hash-table-eq))
-@@ -359,6 +500,7 @@ namespace: gxc
+@@ -390,6 +531,7 @@ namespace: gxc
           (debug       (pgetq debug: opts))
           (parallel?   (pgetq parallel: opts)))
  
@@ -294,7 +295,7 @@ index d03607e38..d7b60e8a4 100644
      (when outdir
        (with-driver-mutex (create-directory* outdir)))
      (when optimize
-@@ -382,6 +524,7 @@ namespace: gxc
+@@ -413,6 +555,7 @@ namespace: gxc
                     (current-compile-identifiers (make-bound-identifier-table))
                     (current-compile-parallel parallel?)
                     (current-compilation-target target)
@@ -302,7 +303,7 @@ index d03607e38..d7b60e8a4 100644
                     (current-portable-fixnums? (option-portable-fixnums? opts))
                     (current-expander-compiling? #t))
        (verbose "compile " srcpath)
-@@ -401,11 +544,13 @@ namespace: gxc
+@@ -432,11 +575,13 @@ namespace: gxc
           (verbosity   (pgetq verbose: opts))
           (debug       (pgetq debug: opts))
           (parallel?   (pgetq parallel: opts)))
@@ -316,7 +317,7 @@ index d03607e38..d7b60e8a4 100644
                     (current-portable-fixnums? (option-portable-fixnums? opts))
                     (current-compile-fixnum-bounds (target-fixnum-bounds target opts))
                     (current-compile-gsc-options gsc-options)
-@@ -430,6 +575,71 @@ namespace: gxc
+@@ -461,6 +606,71 @@ namespace: gxc
      (compile-executable-module/full-program-optimization ctx opts)
      (compile-executable-module/separate ctx opts)))
  
@@ -388,7 +389,7 @@ index d03607e38..d7b60e8a4 100644
  (def (module-build-options (modules : List))
    ;; The first datum in a .ldd is the linker argument list. A second,
    ;; optional string holds the module's -cc-options for whole-program builds.
-@@ -568,8 +778,10 @@ namespace: gxc
+@@ -599,8 +809,10 @@ namespace: gxc
    (def (replace-extension path ext)
      (string-append (path-strip-extension path) ext))
  
@@ -400,7 +401,7 @@ index d03607e38..d7b60e8a4 100644
  
    (def (replace-extension-with-object path)
      (replace-extension path compiler-obj-suffix))
-@@ -577,7 +789,7 @@ namespace: gxc
+@@ -608,7 +820,7 @@ namespace: gxc
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm?        (current-compile-keep-scm))
             (gerbil-home      (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
@@ -409,7 +410,7 @@ index d03607e38..d7b60e8a4 100644
             (gerbil-staticdir (path-expand "static" gerbil-libdir))
             (modules          (resolve-link-modules ctx gerbil-libdir #t))
             (link-modules     (filter-map cdr modules))
-@@ -585,8 +797,10 @@ namespace: gxc
+@@ -616,8 +828,10 @@ namespace: gxc
             (output-scm       (path-expand output-scm))
             (output-c         (replace-extension-with-c output-scm))
             (output-o         (replace-extension-with-object output-scm))
@@ -421,7 +422,7 @@ index d03607e38..d7b60e8a4 100644
             (gsc-link-opts    (gsc-link-options))
             (gambit-sharp     (path-expand "lib/_gambit#.scm" gerbil-home))
             (include-gambit-sharp (include-source gambit-sharp))
-@@ -596,7 +810,10 @@ namespace: gxc
+@@ -627,7 +841,10 @@ namespace: gxc
                (if (gerbil-runtime-smp?)
                  (cons* "-e" "(define-cond-expand-feature|enable-smp|)" base)
                  base)))
@@ -433,7 +434,7 @@ index d03607e38..d7b60e8a4 100644
             (gsc-cc-opts      (gsc-cc-options static: #f))
             (gsc-static-opts  (gsc-static-include-options gerbil-staticdir))
             (output-ld-opts   (gcc-ld-options))
-@@ -637,42 +854,53 @@ namespace: gxc
+@@ -668,42 +885,53 @@ namespace: gxc
                            ["-obj" "-o" output cc ... gsc-cc-opts ... gsc-static-opts ... input]))
                        (cond
                         ;; Reuse depends on freshness, independently of who owns the ID.
@@ -503,7 +504,7 @@ index d03607e38..d7b60e8a4 100644
                      (when (and private (file-exists? private))
                        (delete-directory* private))))))
            (if (current-compile-parallel)
-@@ -710,6 +938,9 @@ namespace: gxc
+@@ -741,6 +969,9 @@ namespace: gxc
      (let ((mod-main (find-runtime-symbol ctx 'main))
            (reset-decl (reset-declare))
            (user-decl (user-declare)))
@@ -513,7 +514,7 @@ index d03607e38..d7b60e8a4 100644
        (for-each
          (lambda (dep)
            (write '(##namespace ("")))
-@@ -755,15 +986,16 @@ namespace: gxc
+@@ -786,15 +1017,16 @@ namespace: gxc
  
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm? (current-compile-keep-scm))
@@ -533,7 +534,7 @@ index d03607e38..d7b60e8a4 100644
             (output-o_ (string-append output-base (string-append "_" compiler-obj-suffix)))
             (gsc-link-opts (gsc-link-options))
             (gsc-cc-opts (gsc-cc-options static: #t))
-@@ -776,7 +1008,9 @@ namespace: gxc
+@@ -807,7 +1039,9 @@ namespace: gxc
                 "-e" include-gambit-sharp]
                ["-e" include-gambit-sharp]))
             (gsc-link-opts
@@ -544,7 +545,7 @@ index d03607e38..d7b60e8a4 100644
             (rpath
              (gerbil-rpath gerbil-libdir)))
        (with-driver-mutex (create-directory* (path-directory output-bin)))
-@@ -787,17 +1021,21 @@ namespace: gxc
+@@ -818,17 +1052,21 @@ namespace: gxc
                (lambda ()
                  (invoke (gerbil-gsc)
                          ["-link" "-o" output-c_ gsc-link-opts ... output-scm])
@@ -576,7 +577,7 @@ index d03607e38..d7b60e8a4 100644
            (if (current-compile-parallel)
              (add-compile-job! compile-it)
              (compile-it))))))
-@@ -833,7 +1071,7 @@ namespace: gxc
+@@ -864,7 +1102,7 @@ namespace: gxc
              ;; this might have changed if we programmatically set it
              ;; can happen in tests
              (if user-libpath
@@ -585,7 +586,7 @@ index d03607e38..d7b60e8a4 100644
                  (if (member user-libpath dirs)
                    dirs
                    (cons user-libpath dirs)))
-@@ -850,7 +1088,17 @@ namespace: gxc
+@@ -881,7 +1119,17 @@ namespace: gxc
  ;; builtin IDs of empty re-exports, but omit them from the native inputs.
  (def (resolve-link-modules ctx libdir separate?)
    (def staticdir (path-expand "static" libdir))
@@ -604,7 +605,7 @@ index d03607e38..d7b60e8a4 100644
    (def seen (make-hash-table))
    (def result [])
  
-@@ -893,7 +1141,12 @@ namespace: gxc
+@@ -924,7 +1172,12 @@ namespace: gxc
            (when (equal? (path-extension path) ".ssi")
              (let* ((owner (module-file-id (expander-context-id mod)))
                     (ssi (string-append (module-id->path-string owner) ".ssi")))
@@ -618,7 +619,7 @@ index d03607e38..d7b60e8a4 100644
        (unless (hash-get seen id)
          (hash-put! seen id #t)
          (let* ((scm (resolve id))
-@@ -1143,7 +1396,10 @@ namespace: gxc
+@@ -1170,7 +1423,10 @@ namespace: gxc
            (extended-bindings)
            ,@(if inline? '((inlining-limit 200)) '())))
        (pretty-print code)))
@@ -630,7 +631,7 @@ index d03607e38..d7b60e8a4 100644
      (let (job (make-native-compile-job path phi?))
        (cond
         ((current-compile-native-job-collector) => (cut <> job))
-@@ -1160,7 +1416,8 @@ namespace: gxc
+@@ -1187,7 +1443,8 @@ namespace: gxc
        ([opt . rest]
         (lp rest (cons opt opts)))
        (else
@@ -640,7 +641,7 @@ index d03607e38..d7b60e8a4 100644
           ["-debug-source" "-track-scheme" (reverse opts) ...]
           (reverse opts))))))
  
-@@ -1309,7 +1566,9 @@ namespace: gxc
+@@ -1336,7 +1593,9 @@ namespace: gxc
    (cond
     ((pgetq output-file: opts))
     (else
@@ -898,10 +899,10 @@ index e2097f501..fc4aec7d3 100644
  (def (module-file name) (string-append "std/" name ".ss"))
  
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index cfb6b94d6..d184d965c 100644
+index f098b7d97..d841f0d2a 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
-@@ -301,51 +301,111 @@
+@@ -380,62 +380,122 @@
                  (else #f))))
            (def (first-form path)
              (call-with-input-file path read))
@@ -913,6 +914,7 @@ index cfb6b94d6..d184d965c 100644
 +                      [output-dir: outdir
 +                       target: target
 +                       optimize: #t
++                       debug: #t
 +                       gsc-options: ["-e" "(include \"~~lib/_gambit#.scm\")"]])))
 +                 (jobs (source-build-native-jobs result))
 +                 (find-job
@@ -938,16 +940,26 @@ index cfb6b94d6..d184d965c 100644
 +            (check (and (member '(inlining-limit 200) (first-form (job-path loader-job))) #t) => #f)
 +            (check (and (member '(inlining-limit 200) (first-form (job-path meta-job))) #t) => #t)
 +            (check (and (member '(inlining-limit 200) (first-form (job-path types-job))) #t) => #f)
-+            ;; Runtime and syntax sections keep user gsc options (e.g. _gambit#.scm).
++            ;; Runtime and syntax sections keep user gsc options (e.g. _gambit#.scm) and debug flags.
 +            (check (has-flag? (job-opts runtime-job) "-target" target-str) => #t)
 +            (check (and (member "-e" (job-opts runtime-job)) #t) => #t)
++            (check (and (member "-debug-source" (job-opts runtime-job)) #t) => #t)
++            (check (has-flag? (job-opts runtime-job) "-cc-options" "-g") => #t)
 +            (check (has-flag? (job-opts meta-job) "-target" target-str) => #t)
 +            (check (and (member "-e" (job-opts meta-job)) #t) => #t)
-+            ;; Type sections drop user -e options while preserving -target.
++            (check (and (member "-debug-source" (job-opts meta-job)) #t) => #t)
++            (check (has-flag? (job-opts meta-job) "-cc-options" "-g") => #t)
++            ;; Type sections drop user -e options and debug flags while preserving -target.
 +            (check (has-flag? (job-opts types-job) "-target" target-str) => #t)
 +            (check (and (member "-e" (job-opts types-job)) #t) => #f)
-+            ;; Loader stubs keep upstream behavior (no user options).
-+            (check (and (member "-e" (job-opts loader-job)) #t) => #f))
++            (check (and (member "-debug-source" (job-opts types-job)) #t) => #f)
++            (check (and (member "-track-scheme" (job-opts types-job)) #t) => #f)
++            (check (has-flag? (job-opts types-job) "-cc-options" "-g") => #f)
++            ;; Loader stubs drop user options and debug flags.
++            (check (and (member "-e" (job-opts loader-job)) #t) => #f)
++            (check (and (member "-debug-source" (job-opts loader-job)) #t) => #f)
++            (check (and (member "-track-scheme" (job-opts loader-job)) #t) => #f)
++            (check (has-flag? (job-opts loader-job) "-cc-options" "-g") => #f))
 +          ;; The code of a module for js stays Scheme, also that of its macros. It is another
 +          ;; module, as a process can't use one for two targets.
 +          (def js-src (path-expand "sample-js.ss" dir))
@@ -999,6 +1011,7 @@ index cfb6b94d6..d184d965c 100644
 -                          [output-dir: outdir
 -                           target: target
 -                           optimize: #t
+-                           debug: #t
 -                           gsc-options: ["-e" "(include \"~~lib/_gambit#.scm\")"]])))
 -                     (jobs (source-build-native-jobs result))
 -                     (find-job
@@ -1024,16 +1037,26 @@ index cfb6b94d6..d184d965c 100644
 -                (check (and (member '(inlining-limit 200) (first-form (job-path loader-job))) #t) => #f)
 -                (check (and (member '(inlining-limit 200) (first-form (job-path meta-job))) #t) => #t)
 -                (check (and (member '(inlining-limit 200) (first-form (job-path types-job))) #t) => #f)
--                ;; Runtime and syntax sections keep user gsc options (e.g. _gambit#.scm).
+-                ;; Runtime and syntax sections keep user gsc options (e.g. _gambit#.scm) and debug flags.
 -                (check (has-flag? (job-opts runtime-job) "-target" target-str) => #t)
 -                (check (and (member "-e" (job-opts runtime-job)) #t) => #t)
+-                (check (and (member "-debug-source" (job-opts runtime-job)) #t) => #t)
+-                (check (has-flag? (job-opts runtime-job) "-cc-options" "-g") => #t)
 -                (check (has-flag? (job-opts meta-job) "-target" target-str) => #t)
 -                (check (and (member "-e" (job-opts meta-job)) #t) => #t)
--                ;; Type sections drop user -e options while preserving -target.
+-                (check (and (member "-debug-source" (job-opts meta-job)) #t) => #t)
+-                (check (has-flag? (job-opts meta-job) "-cc-options" "-g") => #t)
+-                ;; Type sections drop user -e options and debug flags while preserving -target.
 -                (check (has-flag? (job-opts types-job) "-target" target-str) => #t)
 -                (check (and (member "-e" (job-opts types-job)) #t) => #f)
--                ;; Loader stubs keep upstream behavior (no user options).
--                (check (and (member "-e" (job-opts loader-job)) #t) => #f)))
+-                (check (and (member "-debug-source" (job-opts types-job)) #t) => #f)
+-                (check (and (member "-track-scheme" (job-opts types-job)) #t) => #f)
+-                (check (has-flag? (job-opts types-job) "-cc-options" "-g") => #f)
+-                ;; Loader stubs drop user options and debug flags.
+-                (check (and (member "-e" (job-opts loader-job)) #t) => #f)
+-                (check (and (member "-debug-source" (job-opts loader-job)) #t) => #f)
+-                (check (and (member "-track-scheme" (job-opts loader-job)) #t) => #f)
+-                (check (has-flag? (job-opts loader-job) "-cc-options" "-g") => #f)))
 -            '(C js)))))))
 +            (lambda (user)
 +              (with ([name . lib] user)
@@ -1057,7 +1080,7 @@ index cfb6b94d6..d184d965c 100644
  
  (def (must-compile-and-execute path (dependencies []) (inspect-source #f))
    (let ((output-dir (make-temporary-file-name "compiler.out"))
-@@ -540,22 +600,25 @@
+@@ -630,22 +690,25 @@
        (call-with-temporary-directory "gxc-phase-data"
          (lambda (dir)
            (def src (path-expand "compiler-test-support/phase-data-provider.ss" (this-source-directory)))
