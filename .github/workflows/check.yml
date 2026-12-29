@@ -1,19 +1,17 @@
-# import-map: in gerbil.pkg: start from the build of an earlier run with
-# patches/built.patch, change it to patches/import-map.patch, build the core and
-# std/make again, and test.
+# import-map: in gerbil.pkg, on v0.19.1-staging: a build, and the tests of the
+# expander, the compiler and std/make.
 name: check import-map
 on:
   push:
     branches: ["check/import-map"]
 permissions:
   contents: read
-  actions: read
 defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
+  COMMIT: ed49d2ba4d834c25cace40081a3f7f174c9ceb93
   LANG: C.UTF-8
-  BASE_RUN: "52213879426"
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -24,36 +22,30 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: check }
       - name: Source
-        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config zstd
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
           echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
           mkdir -p "$LOGS"
-          gh run download "$BASE_RUN" -R "$GITHUB_REPOSITORY" -n build
-          zstd -dc gerbil.tar.zst | tar x && rm gerbil.tar.zst
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git gerbil
           cd gerbil
-          git apply -R ../check/patches/built.patch
-          git apply ../check/patches/import-map.patch
-          git status --short
+          git checkout -q "$COMMIT"
+          git apply "$GITHUB_WORKSPACE/check/patches/import-map.patch"
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= > "$LOGS/configure.log" 2>&1
       - name: Build
         working-directory: gerbil
         run: |
           run() { "$@" > "$LOGS/build.log" 2>&1 || { tail -100 "$LOGS/build.log"; exit 1; }; }
-          run make stage1
-          run make stdlib
-          run make tools
+          run make -j"$(nproc)" boot
+          run make -j"$(nproc)" stage0
+          run make -j"$(nproc)" stage1
+          run make -j"$(nproc)"
           echo "RESULT built"
-      - name: Pack the build
-        run: tar cf - gerbil | zstd -q -T0 > gerbil.tar.zst; ls -la gerbil.tar.zst
-        shell: bash -eo pipefail {0}
-      - uses: actions/upload-artifact@v4
-        with: { name: build, path: gerbil.tar.zst, retention-days: 3, compression-level: 0 }
       - name: Tests
         working-directory: gerbil
         run: |
           failed=""
-          for t in std/make-test.ss gerbil/test/... tools/...; do
+          for t in std/make-test.ss gerbil/test/import-map-test.ss gerbil/test/... tools/...; do
             n=$(echo "$t" | tr / _)
             if timeout 3600 ./build.sh test "$t" > "$LOGS/test-$n.log" 2>&1; then echo "RESULT $t passed"
             else echo "RESULT $t FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test-$n.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -20 "$LOGS/test-$n.log" | cut -c1-300; failed="$failed $t"; fi

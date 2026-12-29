@@ -1,5 +1,5 @@
 diff --git a/src/gerbil/expander/module.ss b/src/gerbil/expander/module.ss
-index 3495bcbd5..a6f80e21d 100644
+index 3ee7d1830..153774c28 100644
 --- a/src/gerbil/expander/module.ss
 +++ b/src/gerbil/expander/module.ss
 @@ -12,9 +12,13 @@ namespace: gx
@@ -16,7 +16,7 @@ index 3495bcbd5..a6f80e21d 100644
  
  (defstruct module-import (source name phi weak?)
    final: #t print: (name))
-@@ -435,7 +439,8 @@ namespace: gx
+@@ -437,7 +441,8 @@ namespace: gx
                  ((core-bound-module-prelude? pre)
                   (syntax-local-e pre))
                  ((core-library-module-path? pre)
@@ -26,7 +26,7 @@ index 3495bcbd5..a6f80e21d 100644
                  ((stx-string? pre)
                   (core-resolve-module-path pre path))
                  (else
-@@ -460,7 +465,10 @@ namespace: gx
+@@ -462,7 +467,10 @@ namespace: gx
                (values pre ns pkg)
                (core-read-module-package path pre ns)))
             (prelude
@@ -38,7 +38,7 @@ index 3495bcbd5..a6f80e21d 100644
             (read-module-body
              (cond
               ((find (match <>
-@@ -645,12 +653,14 @@ namespace: gx
+@@ -647,12 +655,14 @@ namespace: gx
       ((string-rindex base #\/)
        => (lambda (idx)
             (core-resolve-library-module-path
@@ -57,7 +57,7 @@ index 3495bcbd5..a6f80e21d 100644
  
    (let ((spath (symbol->string (stx-e modpath)))
          (mod (core-context-top (current-expander-context) module-context?)))
-@@ -688,8 +698,8 @@ namespace: gx
+@@ -690,8 +700,8 @@ namespace: gx
              (if (or exists? (file-exists? gerbil.pkg))
                (let (e (call-with-input-source-file gerbil.pkg read))
                  (cond
@@ -68,7 +68,7 @@ index 3495bcbd5..a6f80e21d 100644
                   (else
                    (raise-syntax-error #f "Malformed package info; unexpected datum"
                                        gerbil.pkg e))))
-@@ -697,6 +707,156 @@ namespace: gx
+@@ -699,6 +709,156 @@ namespace: gx
        (hash-put! __module-pkg-cache dir plist)
        plist))))
  
@@ -225,7 +225,7 @@ index 3495bcbd5..a6f80e21d 100644
  (def (core-library-module-path? stx)
    (core-special-module-path? stx #\:))
  
-@@ -1019,7 +1179,8 @@ namespace: gx
+@@ -1058,7 +1218,8 @@ namespace: gx
                 K rest r))
       ((core-library-module-path? hd)
        (import1 (import-module
@@ -235,7 +235,7 @@ index 3495bcbd5..a6f80e21d 100644
                 K rest r))
       ((core-library-relative-module-path? hd)
        (import1 (import-module
-@@ -1163,7 +1324,10 @@ namespace: gx
+@@ -1202,7 +1363,10 @@ namespace: gx
       (let (origin-ctx
             (if (stx-false? origin)
               (current-expander-context)
@@ -247,7 +247,7 @@ index 3495bcbd5..a6f80e21d 100644
         (let lp ((rest sub) (ctx origin-ctx))
           (core-syntax-case rest ()
             ((id . rest)
-@@ -1249,7 +1413,8 @@ namespace: gx
+@@ -1288,7 +1452,8 @@ namespace: gx
                      (syntax-local-e hd))
                     ((core-library-module-path? hd)
                      (import-module
@@ -832,19 +832,19 @@ index f456fcfbb..ec4fdb367 100644
  
  These are alternative imports for clients of the installed library.
 diff --git a/src/guide/package-manager.md b/src/guide/package-manager.md
-index 1ec684775..addfc26f5 100644
+index 795a1144c..854b36a13 100644
 --- a/src/guide/package-manager.md
 +++ b/src/guide/package-manager.md
-@@ -86,6 +86,7 @@ pins its LMDB dependency to a Git tag.
+@@ -139,6 +139,7 @@ pins its LMDB dependency to a Git tag.
  | `namespace:` | Override the namespace used for runtime bindings. Usually best left to the expander. |
  | `depend:` | List of repository names as strings. Append `@tag` to select a Git tag. |
  | `build:` | Path to the build script for the installed package, relative to its root. Defaults to `"build.ss"`. Use `build.ss` for builds in the current directory. |
 +| `import-map:` | Library modules to use for names in this package's sources. See [two versions of a package](./module-system.md#using-two-versions-of-a-package). |
+ | `name:` | The repository name of a package in a [workspace](#workspaces), by which others there depend on it. |
+ | `workspace:` | At the root of a [workspace](#workspaces), the directories of its packages. |
  | `gerbil:` | Supported Gerbil releases. Omit it for packages that declare no restriction. |
- 
- See [how Gerbil derives library names](./module-system.md#how-gerbilpkg-determines-a-library-name)
 diff --git a/src/std/make-test.ss b/src/std/make-test.ss
-index d26c15efe..d2caa072b 100644
+index 577e22c6b..bd2baf7b1 100644
 --- a/src/std/make-test.ss
 +++ b/src/std/make-test.ss
 @@ -5,6 +5,7 @@
@@ -856,14 +856,14 @@ index d26c15efe..d2caa072b 100644
          (only-in :gerbil/compiler/base
            add-compile-job! execute-pending-compile-jobs!)
 @@ -12,6 +13,7 @@
-           ModuleDependencies-id ModuleDependencies-imports
+           ModuleDependencies-id ModuleDependencies-imports ModuleDependencies-files
            module-build-dependencies module-dependencies->datum datum->module-dependencies
            dependency-graph-modules)
 +        :std/iter
          ./build-script
          ./make)
  (export make-test)
-@@ -234,6 +236,153 @@
+@@ -312,6 +314,153 @@ END
         (finally (set-load-path! saved-load-path)))
        directory)))
  
@@ -1017,7 +1017,7 @@ index d26c15efe..d2caa072b 100644
  ;; Discovery runs in a child, but serial compilation uses the same parent
  ;; expander across builds. The primary source is an input even without includes.
  (def (test-module-link-options)
-@@ -937,6 +1086,10 @@
+@@ -1020,6 +1169,10 @@ END
        (test-changed-source))
      (test-case "a module's -ld-options are recorded for executables that link it"
        (test-module-link-options))
@@ -1027,12 +1027,12 @@ index d26c15efe..d2caa072b 100644
 +      (test-package-view))
      (test-case "dependency graph includes unimported constituents and phases"
        (test-dependency-graph))
-     (test-case "compiler dependency CLI supports batches and output files without compilation"
+     (test-case "a file that a macro reads is an input of the module"
 diff --git a/src/std/make.ss b/src/std/make.ss
-index 59f5939b5..ebefb2b9f 100644
+index ab41d5172..a296c8c4a 100644
 --- a/src/std/make.ss
 +++ b/src/std/make.ss
-@@ -167,7 +167,8 @@ TODO:
+@@ -168,7 +168,8 @@ TODO:
  
  (def (read-package-prefix (srcdir : :string))
    => (Maybe :string)
@@ -1042,7 +1042,7 @@ index 59f5939b5..ebefb2b9f 100644
      (alet (pkg (pgetq package: plist)) (and (symbol? pkg) (symbol->string pkg)))))
  
  
-@@ -935,6 +936,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+@@ -1012,6 +1013,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
              (outputs (spec-outputs spec config)))
          (or (settings-force config)
              (file-exists? (build-marker (module-id spec) config))
@@ -1050,7 +1050,7 @@ index 59f5939b5..ebefb2b9f 100644
              (ormap (lambda (f) (not (file-exists? f)))
                     outputs)
              (ormap
-@@ -996,6 +998,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+@@ -1073,6 +1075,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
                                   (current-build-provider? provider?)
                                   (current-build-native-scheduler schedule!))
                      (build spec config))
@@ -1058,9 +1058,9 @@ index 59f5939b5..ebefb2b9f 100644
                    (unless deferred?
                      (complete! id))))
                 ((NativeTask? task)
-@@ -1283,6 +1286,40 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
-        ((file-exists? path)
-         (delete-file path))))))
+@@ -1361,6 +1364,40 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+        (else
+         (remove-output-file path))))))
  
 +;; A module compiled with an import-map: has the names from the map. File times
 +;; can't show that the map changed, as the other library can be older, so record
