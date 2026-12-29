@@ -1,0 +1,65 @@
+# gxpkg on v0.19.1-staging: build everything with the build cache and test it,
+# then apply the later changes, build the tools again and test those.
+name: check gxpkg
+on:
+  push:
+    branches: ["check/gxpkg-stack"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  COMMIT: bc9a0e2a6b0ed3f5ed8c11c2024966a28ea5469e
+  LANG: C.UTF-8
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      LOGS: ${{ github.workspace }}/logs
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: check }
+      - name: Source
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config zstd
+          echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
+          mkdir -p "$LOGS"
+          git clone --branch v0.19.1-staging https://git.cons.io/mighty-gerbils/gerbil.git gerbil
+          cd gerbil
+          git checkout -q "$COMMIT"
+          git apply ../check/patches/1-build-cache.patch
+          git status --short
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= > "$LOGS/configure.log" 2>&1
+      - name: Build
+        working-directory: gerbil
+        run: |
+          run() { "$@" > "$LOGS/build.log" 2>&1 || { tail -100 "$LOGS/build.log"; exit 1; }; }
+          run make -j"$(nproc)" boot
+          run make -j"$(nproc)" stage0
+          run make -j"$(nproc)" stage1
+          run make -j"$(nproc)"
+          echo "RESULT built"
+      - name: Pack the build
+        shell: bash -eo pipefail {0}
+        run: tar cf - gerbil | zstd -q -T0 > gerbil.tar.zst; ls -la gerbil.tar.zst
+      - uses: actions/upload-artifact@v4
+        with: { name: build, path: gerbil.tar.zst, retention-days: 3, compression-level: 0 }
+      - name: Test the build cache
+        working-directory: gerbil
+        run: |
+          if timeout 3600 ./build.sh test tools/... > "$LOGS/test-1.log" 2>&1; then echo "RESULT build cache passed"
+          else echo "RESULT build cache FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test-1.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -30 "$LOGS/test-1.log" | cut -c1-300; exit 1; fi
+      - name: Test the rest
+        if: ${{ !cancelled() }}
+        working-directory: gerbil
+        run: |
+          git apply ../check/patches/2-rest.patch
+          make tools > "$LOGS/build-2.log" 2>&1 || { tail -100 "$LOGS/build-2.log"; exit 1; }
+          if timeout 3600 ./build.sh test tools/... > "$LOGS/test-2.log" 2>&1; then echo "RESULT rest passed"
+          else echo "RESULT rest FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test-2.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -30 "$LOGS/test-2.log" | cut -c1-300; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: logs, path: logs, retention-days: 7 }
