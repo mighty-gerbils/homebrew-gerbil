@@ -282,7 +282,7 @@ index 79a08cf4c..4e28f5ed8 100644
  
  `gerbil env command argument ...` runs a command with the project's
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 9d84566af..71c9acae5 100644
+index 9d84566af..a3242b2ff 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -36,10 +36,12 @@
@@ -1065,7 +1065,7 @@ index 9d84566af..71c9acae5 100644
             (next (make-hash-table)))
        (when (> round 10)
          (for (name (hash-keys requests))
-@@ -1514,25 +1850,160 @@
+@@ -1514,25 +1850,181 @@
  ;; After a dependency is removed, drop what only it needed from the lock. If its
  ;; removal can change other versions, the lock stays out of date, and the next
  ;; install resolves them.
@@ -1130,12 +1130,20 @@ index 9d84566af..71c9acae5 100644
 +;; installed package needs. Someone's own work stays, with what it needs.
 +(def (uninstall-unneeded! before direct lock)
 +  (def own-directory (path-expand ".gerbil" (project-root)))
++  ;; Returns the names of the packages that stay if this fails: it can still be used,
++  ;; so also those that it needs.
 +  (def (uninstall! name)
-+    (with-catch
-+     (lambda (e)
-+       (displayln/err "*** WARNING " name " is not uninstalled: " (or (error-report e) e)))
-+     (cut pkg-uninstall name #t)))
-+  (if (or (symbolic-link-here? own-directory)
++    (let (needed (needed-packages [name]))
++      (with-catch
++       (lambda (e)
++         (displayln/err "*** WARNING " name " and what it needs stay installed: "
++                        (or (error-report e) e))
++         needed)
++       (lambda ()
++         (pkg-uninstall name #t)
++         []))))
++  (if (or (ormap (lambda (dir) (symbolic-link-here? (path-expand dir own-directory)))
++                 ["" "pkg" "lib" "lib/static" "bin"])
 +          (not (equal? (path-normalize* (pkg-root-dir))
 +                       (path-normalize* (path-expand "pkg" own-directory)))))
 +    (displayln "... nothing is uninstalled from " (gerbil-path) ", as other projects can use it")
@@ -1153,9 +1161,21 @@ index 9d84566af..71c9acae5 100644
 +          (cond
 +           ((pair? kept) (loop (append kept roots)))
 +           ((pair? unneeded)
-+            ;; a clean can load what the package needs
-+            (for-each uninstall! (reverse (pkg-build-order unneeded)))
++            ;; a clean can load what the package needs, so that is last
++            (foldl (lambda (name stay)
++                     (if (member name stay) stay (append (uninstall! name) stay)))
++                   [] (reverse (pkg-build-order unneeded)))
 +            (pkg-retag))))))))
++
++;; The first directory above a package that is a link, below the package root. What is
++;; there isn't only the project's.
++(def (linked-parent name)
++  (let loop ((parts (string-split name #\/)) (dir (path-expand "pkg" (gerbil-path))))
++    (match parts
++      ([part next . rest]
++       (let (dir (path-expand part dir))
++         (if (symbolic-link-here? dir) dir (loop (cons next rest) dir))))
++      (else #f))))
 +
 +;; What would be lost with a package that is uninstalled, or #f. If git can't
 +;; tell, the package stays too.
@@ -1166,6 +1186,8 @@ index 9d84566af..71c9acae5 100644
 +      (let (text (run-process ["git" args ...] directory: dir))
 +        (and (string? text) (not (string-empty? text)))))
 +    (cond
++     ((linked-parent name)
++      => (cut string-append "other projects can use it, as this is a link: " <>))
 +     ((symbolic-link-here? dir)
 +      "it is linked; use gxpkg unlink")
 +     ((not (equal? (git-line dir "rev-parse" "--git-dir") ".git"))
@@ -1177,13 +1199,12 @@ index 9d84566af..71c9acae5 100644
 +         (cond
 +          ((output "status" "--porcelain" "--untracked-files=normal" "--" "." ":!manifest.ss")
 +           (string-append "it has local changes in " dir))
++          ;; A tag of the checkout can be someone's own, so tags count as published
++          ;; only if the store has them.
 +          ((or (output "for-each-ref" "refs/stash")
-+               (apply output "rev-list" "-1" "HEAD" "--branches" "--not" "--remotes" "--tags"
-+                      (if (and commit (git-line dir "rev-parse" "-q" "--verify"
-+                                                (string-append commit "^{commit}")))
-+                        [commit]
-+                        [])))
-+           (string-append "it has your own commits in " dir))
++               (apply output "rev-list" "-1" "--ignore-missing" "HEAD" "--branches" "--tags"
++                      "--not" "--remotes" (append (if commit [commit] []) (store-tags name))))
++           (string-append "it has commits that may only be in " dir))
 +          (else #f))))))))
 +
 +;; See gxpkg/report for these two. deps-why returns #f if there is no answer.
@@ -1228,7 +1249,7 @@ index 9d84566af..71c9acae5 100644
      (when here?
        (check-repository! pkg dest)
        (check-local-changes! pkg dest frozen?))
-@@ -1703,9 +2174,7 @@
+@@ -1703,9 +2195,7 @@
        plist))))
  
  (def (pkg-plist-path pkg)
@@ -1241,10 +1262,10 @@ index 9d84566af..71c9acae5 100644
    (let* ((root (pkg-root-dir))
 diff --git a/src/tools/gxpkg/add-remove-test.ss b/src/tools/gxpkg/add-remove-test.ss
 new file mode 100644
-index 000000000..629b56aee
+index 000000000..78e720428
 --- /dev/null
 +++ b/src/tools/gxpkg/add-remove-test.ss
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,226 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +(import :std/test
@@ -1364,6 +1385,13 @@ index 000000000..629b56aee
 +                       (git d "commit" "-q" "-a" "-m" "mine")
 +                       (git d "checkout" "-q" "--detach" "origin/main")))
 +      (git (dir "mid") "branch" "-q" "-D" "mine")
++      ;; a commit that only has a tag of its own
++      (work-on "mid" (lambda (d)
++                       (edit! d)
++                       (git d "commit" "-q" "-a" "-m" "mine")
++                       (git d "tag" "mine")
++                       (git d "checkout" "-q" "--detach" "origin/main")))
++      (git (dir "mid") "tag" "-d" "mine")
 +      ;; git can't tell
 +      (work-on "mid" (lambda (d) (write-file-string (path-expand ".git/index" d) "broken")))
 +      (delete-file (path-expand ".git/index" (dir "mid")))
@@ -1371,6 +1399,22 @@ index 000000000..629b56aee
 +      (gxpkg "add" (url "mid"))
 +      (gxpkg "remove" "mid")
 +      (check (map there? ["mid" "base"]) => [#f #f])
++
++      ;; a tag of the repository isn't someone's own, also if no branch has it
++      (git (repository "mid") "checkout" "-q" "--detach")
++      (publish! "mid" "released" [(url "base")] "v7")
++      (git (repository "mid") "checkout" "-q" "main")
++      (gxpkg "add" (url "mid"))
++      (gxpkg "remove" "mid")
++      (check (map there? ["mid" "base"]) => [#f #f])
++
++      ;; a clean that fails: the package stays, and what it needs
++      (publish! "stuck" "1" [(url "base")]
++                files: [["build.ss" . "(when (member \"clean\" (command-line)) (exit 3))"]])
++      (gxpkg "add" (url "stuck") (url "mid"))
++      (check (says? (output "remove" "stuck" "mid") (string-append (url "stuck") " and what it needs stay")) => #t)
++      (check (map there? ["stuck" "mid" "base"]) => [#t #f #t])
++      (run-process ["rm" "-rf" (dir "stuck") (dir "base")] coprocess: void)
 +
 +      ;; a link
 +      (def source (test-path "source"))
@@ -1398,7 +1442,21 @@ index 000000000..629b56aee
 +      (gxpkg-process project shared "add" (url "mid"))
 +      (check (says? (gxpkg-process project shared "remove" "mid") "nothing is uninstalled") => #t)
 +      (check (depend) => [])
-+      (check (file-exists? (path-expand "pkg/locked.test/mid" shared)) => #t))
++      (check (file-exists? (path-expand "pkg/locked.test/mid" shared)) => #t)
++      ;; the same if a part of the project's own .gerbil is somewhere else
++      (for-each
++       (lambda (part)
++         (def elsewhere (test-path (string-append "elsewhere/" part)))
++         (new-project! project)
++         (gxpkg-process project #f "add" (url "mid"))
++         (create-directory* (path-directory elsewhere))
++         (rename-file (at (string-append ".gerbil/" part)) elsewhere)
++         (create-symbolic-link elsewhere (at (string-append ".gerbil/" part)))
++         (gxpkg-process project #f "remove" "mid")
++         (check (depend) => [])
++         (check (map there? ["mid" "base"]) => [#t #t])
++         (run-process ["rm" "-rf" (at ".gerbil") (test-path "elsewhere")] coprocess: void))
++       ["pkg" "pkg/locked.test" "lib"]))
 +
 +    (test-case "remove in a workspace"
 +      (def ws (test-path "ws"))
@@ -1872,6 +1930,37 @@ index d0baa906c..01e5d89bd 100644
  
  ;; #f is no setting at all
  (def (with-store setting thunk)
+diff --git a/src/tools/gxpkg/store.ss b/src/tools/gxpkg/store.ss
+index 8c26f6f5b..f095c99dc 100644
+--- a/src/tools/gxpkg/store.ss
++++ b/src/tools/gxpkg/store.ss
+@@ -7,7 +7,7 @@
+         (only-in :std/os/device device-close)
+         :std/os/flock
+         ./lock)
+-(export store-reset! store-offline? store-directory store-repository store-find store-commit
++(export store-tags store-reset! store-offline? store-directory store-repository store-find store-commit
+         store-locked-commit store-default-branch
+         temporary-path remove-temporary! writable-directory? with-file-lock git-run git-line)
+ 
+@@ -196,6 +196,17 @@
+    ((commit-prefix? ref) (find-commit path ref))
+    (else #f)))
+ 
++;; The objects of the tags that a package's repository had when it was last fetched.
++;; Unlike the tags of a checkout, none of them can be someone's own.
++(def (store-tags pkg)
++  (let (path (repository-path pkg))
++    (if (repository? path)
++      (filter (lambda (line) (not (string-empty? line)))
++              (string-split (run-process ["git" (in-repository path) "for-each-ref"
++                                          "--format=%(objectname)" "refs/tags"])
++                            #\newline))
++      [])))
++
+ ;; This very commit if the repository has it, or else #f.
+ (def (store-commit path commit)
+   (and (equal? (find-commit path commit) commit) commit))
 diff --git a/src/tools/gxpkg/why-test.ss b/src/tools/gxpkg/why-test.ss
 new file mode 100644
 index 000000000..64c9db74c

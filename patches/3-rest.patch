@@ -59,7 +59,7 @@ index 4e28f5ed8..cd07a4b52 100644
  
  `gerbil deps list` shows dependencies and `gerbil deps install` installs
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 71c9acae5..225f87d13 100644
+index a3242b2ff..e7694859f 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -40,7 +40,8 @@
@@ -348,12 +348,12 @@ index 000000000..b1db97a23
 +    ([item] item)
 +    (else #f)))
 diff --git a/src/tools/gxpkg/store.ss b/src/tools/gxpkg/store.ss
-index 8c26f6f5b..a974fdf91 100644
+index f095c99dc..9aa28e33d 100644
 --- a/src/tools/gxpkg/store.ss
 +++ b/src/tools/gxpkg/store.ss
 @@ -9,7 +9,8 @@
          ./lock)
- (export store-reset! store-offline? store-directory store-repository store-find store-commit
+ (export store-tags store-reset! store-offline? store-directory store-repository store-find store-commit
          store-locked-commit store-default-branch
 -        temporary-path remove-temporary! writable-directory? with-file-lock git-run git-line)
 +        temporary-path remove-temporary! writable-directory? with-file-lock git-run git-line
