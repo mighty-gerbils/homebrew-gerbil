@@ -645,19 +645,29 @@ index aa0998ca9..f908c2b14 100644
  (def (static-module-name idstr)
    (cond
 diff --git a/src/gerbil/expander/module.ss b/src/gerbil/expander/module.ss
-index 994fc8bdc..020ed9820 100644
+index 994fc8bdc..92714e97f 100644
 --- a/src/gerbil/expander/module.ss
 +++ b/src/gerbil/expander/module.ss
-@@ -14,6 +14,8 @@ namespace: gx
+@@ -14,6 +14,10 @@ namespace: gx
  (extern namespace: #f fetch-library-module)
  
  (def __module-registry (make-hash-table))
 +;; The compilation target of the expansion of each module, or #t if it is the same for all.
 +(def __module-targets (make-hash-table-eq weak-keys: #t))
++;; the module of each prelude context
++(def __prelude-modules (make-hash-table-eq weak-keys: #t))
  (def __module-pkg-cache (make-hash-table))
  
  (defstruct module-import (source name phi weak?)
-@@ -281,7 +283,38 @@ namespace: gx
+@@ -78,6 +82,7 @@ namespace: gx
+           (set! self.table (make-symbolic-table (length in) 0))
+           (set! self.path path)
+           (set! self.import in)
++          (hash-put! __prelude-modules self ctx)
+           (set! self.e e)
+           (for-each (cut core-bind-weak-import! <> self) in))
+         (begin
+@@ -281,7 +286,38 @@ namespace: gx
        (hash-put! __module-prelude-registry ctx pre)
        pre))))
  
@@ -696,7 +706,16 @@ index 994fc8bdc..020ed9820 100644
    (def (import-source path)
      (when (member path (current-expander-path))
        (raise-syntax-error #f "Cyclic expansion"
-@@ -342,6 +375,10 @@ namespace: gx
+@@ -307,6 +343,8 @@ namespace: gx
+                       (make-prelude-context #f)))
+                  (else
+                   (error "cannot import module; unknown prelude" rpath pre))))
++               ;; it can be a context from before, such as the language of gxi
++               (_ (check-module-target! (hash-get __prelude-modules prelude)))
+                ;; A file or package prelude is known only after reading the
+                ;; directives. Re-read only for a language that supplies a
+                ;; different reader. #lang has already read its own body.
+@@ -342,6 +380,10 @@ namespace: gx
                  (delay-atomic (eval-syntax* body)))
                (set! (&module-context-code ctx)
                  body)))
@@ -707,7 +726,7 @@ index 994fc8bdc..020ed9820 100644
            (hash-put! __module-registry path ctx)
            (hash-put! __module-registry id ctx)
            ctx))))
-@@ -362,7 +399,7 @@ namespace: gx
+@@ -362,7 +404,7 @@ namespace: gx
              (else ctx))))))
  
    (cond
@@ -716,7 +735,7 @@ index 994fc8bdc..020ed9820 100644
     ((list? rpath)
      (import-submodule rpath))
     ((core-library-module-path? rpath)
-@@ -373,7 +410,7 @@ namespace: gx
+@@ -373,7 +415,7 @@ namespace: gx
     (else
      (let (npath (path-normalize rpath))
        (cond
@@ -973,10 +992,10 @@ index e2097f501..fc4aec7d3 100644
  (def (module-file name) (string-append "std/" name ".ss"))
  
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index f098b7d97..c81934929 100644
+index f098b7d97..458c72199 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
-@@ -380,62 +380,163 @@
+@@ -380,62 +380,173 @@
                  (else #f))))
            (def (first-form path)
              (call-with-input-file path read))
@@ -1191,11 +1210,21 @@ index f098b7d97..c81934929 100644
 +          (write-prelude-user! "import-c" "language-c")
 +          (write-prelude-user! "prelude-js2" "language-c")
 +          (import! "import-c")
-+          (check-exception (compile! "prelude-js2" 'js) (refused? "language-c")))))))
++          (check-exception (compile! "prelude-js2" 'js) (refused? "language-c"))
++          ;; also the default one, as that of gxi -l
++          (for-each (lambda (name) (write-source! name '(export shown) '(def shown (show))))
++                    '("default-js" "default-c"))
++          (let (language (make-prelude-context (import! "language-c")))
++            (def (compile-default! name target)
++              (parameterize ((current-expander-module-prelude language))
++                (compile! name target)))
++            (check-exception (compile-default! "default-js" 'js) (refused? "language-c"))
++            (compile-default! "default-c" 'C)
++            (check (code "default-c" 'C) ? (cut string-contains <> "macro for C"))))))))
  
  (def (must-compile-and-execute path (dependencies []) (inspect-source #f))
    (let ((output-dir (make-temporary-file-name "compiler.out"))
-@@ -630,22 +731,25 @@
+@@ -630,22 +741,25 @@
        (call-with-temporary-directory "gxc-phase-data"
          (lambda (dir)
            (def src (path-expand "compiler-test-support/phase-data-provider.ss" (this-source-directory)))
