@@ -137,10 +137,10 @@ index d94de15cc..7dbfa17c1 100644
  (def (add-deps deps strict?)
 diff --git a/src/tools/gxpkg/dlx-test.ss b/src/tools/gxpkg/dlx-test.ss
 new file mode 100644
-index 000000000..181332ec3
+index 000000000..598c59252
 --- /dev/null
 +++ b/src/tools/gxpkg/dlx-test.ss
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,188 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +(import :std/test
@@ -304,7 +304,11 @@ index 000000000..181332ec3
 +                  ;; an update that finds nothing new, after something has put the program
 +                  ;; of the dependency there
 +                  (let* ((dir (test-path (string-append "store-" cache "/dlx")))
-+                         (project (find (cut string-contains <> "same") (directory-files dir)))
++                         ;; there is a lock file with the same name next to it
++                         (project (find (lambda (name)
++                                          (and (string-contains name "same")
++                                               (not (string-suffix? ".lock" name))))
++                                        (directory-files dir)))
 +                         (bin (path-expand (string-append project "/.gerbil/bin/cat") dir)))
 +                    (write-file-string bin "#!/bin/sh\necho helper\n")
 +                    (check (dlx cache "same") => "helper")
