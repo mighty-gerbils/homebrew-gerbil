@@ -41,16 +41,11 @@ jobs:
           run make -j"$(nproc)" stage1
           run make -j"$(nproc)"
           echo "RESULT built"
-      - name: Tests
-        working-directory: gerbil
-        run: |
-          failed=""
-          for t in std/make-test.ss gerbil/test/import-map-test.ss gerbil/test/... tools/...; do
-            n=$(echo "$t" | tr / _)
-            if timeout 3600 ./build.sh test "$t" > "$LOGS/test-$n.log" 2>&1; then echo "RESULT $t passed"
-            else echo "RESULT $t FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test-$n.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -20 "$LOGS/test-$n.log" | cut -c1-300; failed="$failed $t"; fi
-          done
-          [ -z "$failed" ]
+      - name: Pack the build
+        shell: bash -eo pipefail {0}
+        run: tar cf - gerbil | zstd -q -T0 > gerbil.tar.zst; ls -la gerbil.tar.zst
+      - uses: actions/upload-artifact@v4
+        with: { name: build, path: gerbil.tar.zst, retention-days: 7, compression-level: 0 }
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: logs, path: logs, retention-days: 7 }
