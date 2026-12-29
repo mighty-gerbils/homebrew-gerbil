@@ -33,7 +33,12 @@ ls lib | grep -qix 'sample~1.scm'; ok $? "sample~1.scm is there"
 ls -l lib
 GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe -e '(import :sample)' | grep -q loaded; ok $? "the module loads"
 # the name of a tool in capitals
-cmd //c 'GXI.EXE -e "(displayln 42)"' | grep -q 42; ok $? "GXI.EXE is gxi"
-cmd //c 'GXC.EXE -h' | grep -qi 'gxc'; ok $? "GXC.EXE is gxc"
-cmd //c 'gxi.EXE -e "(displayln 43)"' | grep -q 43; ok $? "gxi.EXE is gxi"
+echo '(displayln "started by " (path-strip-directory (car (command-line))))' > name.ss
+for name in gxi.exe GXI.EXE gxi.EXE GXI; do
+  out=$(cmd //c "$name name.ss" 2>&1); echo "$out" | head -5
+  echo "$out" | grep -q 'started by'; ok $? "$name is gxi"
+done
+for name in gxc.exe GXC.EXE; do
+  out=$(cmd //c "$name -h" 2>&1); echo "$out" | grep -q 'treat compiler warnings as errors'; ok $? "$name is gxc"
+done
 exit $failed
