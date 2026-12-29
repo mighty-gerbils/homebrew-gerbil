@@ -1,5 +1,5 @@
 diff --git a/src/guide/package-manager.md b/src/guide/package-manager.md
-index 1afcef729..d7cbd4cc8 100644
+index 1f2b7a11f..4adcfe293 100644
 --- a/src/guide/package-manager.md
 +++ b/src/guide/package-manager.md
 @@ -11,19 +11,26 @@ Run these commands in the directory containing `gerbil.pkg`.
@@ -97,15 +97,43 @@ index 1afcef729..d7cbd4cc8 100644
  
  A package that others in the workspace depend on has a `name:`. They then have
  that name in `depend:`, and always get the package in the workspace.
+@@ -164,6 +216,26 @@ A workspace is only used if its `gerbil.pkg` has the same owner as the one of
+ the package. The directories in `workspace:` have to be in the workspace, and not
+ links to somewhere else.
+ 
++## Run a program without installing it
++
++`gerbil pkg dlx` runs a program of a package, in the directory that you are in:
++
++```sh
++gerbil pkg dlx example.org/tool@v1 --help
++```
++
++What comes after the package goes to the program. Neither your project nor
++`~/.gerbil/bin` changes. The first time, the package is built, which can take a
++while. The messages of the build go to the standard error.
++
++The program is the one with the name of the package, or its only one. Choose
++another with `-c name`, before the package. Without a tag, gxpkg looks for a newer
++version once a day, or at once with `-u`.
++
++This runs code from the package on your machine, as building any package does.
++The programs are in `dlx` in the package store. You can delete that directory at
++any time.
++
+ ## Manage the installed packages
+ 
+ `gerbil pkg list` shows the packages in the active workspace. This
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index 862facda6..4b5cd025c 100644
+index 254e6d1e3..a387d9ed0 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
-@@ -22,6 +22,7 @@
-     "gxtest"
+@@ -23,6 +23,8 @@
      "gxpkg/lock"
      "gxpkg/store"
+     "gxpkg/cache"
 +    "gxpkg/report"
++    "gxpkg/dlx"
      "gxpkg"
      "gxdoc"
      "gxtags"
@@ -147,10 +175,10 @@ index f80395d24..f6efee8bd 100644
        (check (valid-pkg-name? "github.com/user/repo") => #t)
        (check (valid-pkg-name? "repo") => #t)
 diff --git a/src/tools/gxpkg.md b/src/tools/gxpkg.md
-index 02921f8ff..4e28f5ed8 100644
+index 02921f8ff..cd07a4b52 100644
 --- a/src/tools/gxpkg.md
 +++ b/src/tools/gxpkg.md
-@@ -27,6 +27,14 @@ into a command-line program.
+@@ -27,6 +27,20 @@ into a command-line program.
  `-n name` sets the project name (defaulting to the directory name).
  Use `-l public-name` to link the project under a public package name.
  
@@ -162,10 +190,16 @@ index 02921f8ff..4e28f5ed8 100644
 +different versions of a dependency are an error. See
 +[a project and its dependencies](../guide/package-manager.md#a-project-and-its-dependencies).
 +
++## dlx
++
++`gerbil pkg dlx [-u] [-c program] name[@tag] [argument ...]` runs a program of a
++package without installing it. See
++[run a program without installing it](../guide/package-manager.md#run-a-program-without-installing-it).
++
  ## deps
  
  `gerbil deps list` shows dependencies and `gerbil deps install` installs
-@@ -40,6 +48,10 @@ includes v0.19 and excludes v1.0. See [publishing a tagged release](../guide/pac
+@@ -40,6 +54,10 @@ includes v0.19 and excludes v1.0. See [publishing a tagged release](../guide/pac
  and later installs use those commits. See
  [the lock file](../guide/package-manager.md#the-lock-file).
  
@@ -177,22 +211,23 @@ index 02921f8ff..4e28f5ed8 100644
  | --- | --- |
  | `install --frozen` | Fail if `gerbil.lock` is missing or doesn't match `gerbil.pkg`, and never change it. For CI. |
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 37584b2ec..2fe766f88 100644
+index ae66a65c7..68babbbf3 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
-@@ -38,8 +38,9 @@
-         ./env
+@@ -39,8 +39,10 @@
          ./workspace
          ./gxpkg/lock
--        ./gxpkg/store)
+         ./gxpkg/store
+-        ./gxpkg/cache)
 -(export main
-+        ./gxpkg/store
-+        ./gxpkg/report)
++        ./gxpkg/cache
++        ./gxpkg/report
++        ./gxpkg/dlx)
 +(export main run-command
          ;; script api
          pkg-root-dir
          pkg-install pkg-uninstall pkg-update
-@@ -50,12 +51,44 @@
+@@ -51,12 +53,44 @@
          pkg-plist pkg-dependents pkg-dependents*
          pkg-compatible? pkg-search-results pkg-directory-urls
          pkg-tag-incompatible? pkg-tag-choose pkg-ref-choose
@@ -238,7 +273,7 @@ index 37584b2ec..2fe766f88 100644
    (def force-flag
      (flag 'force "-f" "--force"
        help: "force the action"))
-@@ -121,7 +154,16 @@
+@@ -122,7 +156,16 @@
            help: "don't download packages; fail if the package store lacks one")
          strict-flag packages)
        (command 'update help: "update dependencies and gerbil.lock" strict-flag packages)
@@ -256,7 +291,23 @@ index 37584b2ec..2fe766f88 100644
    (def list-cmd
      (command 'list
        global-env-flag
-@@ -166,6 +208,8 @@
+@@ -151,6 +194,15 @@
+       (command 'add help: "add directories" directories)
+       (command 'remove help: "remove directories" directories)))
+ 
++  (def dlx-cmd
++    (command 'dlx help: "run a program of a package without installing it in a project"
++      (option 'program "-c" "--command"
++        help: "the program to run, if the package has several")
++      (flag 'update "-u" "--update"
++        help: "look for a newer version now; without this, once a day")
++      (argument 'pkg help: "package with the program; use @tag for a specific tag")
++      (rest-arguments 'args help: "the arguments of the program")))
++
+   (def env-cmd
+     (command 'env help: "execute a command within the local package context"
+       (argument 'command help: "the command to execute")
+@@ -167,6 +219,8 @@
      new-cmd
      build-cmd
      clean-cmd
@@ -265,7 +316,15 @@ index 37584b2ec..2fe766f88 100644
      deps-cmd
      link-cmd
      unlink-cmd
-@@ -228,7 +272,11 @@
+@@ -177,6 +231,7 @@
+     retag-cmd
+     search-cmd
+     dir-cmd
++    dlx-cmd
+     env-cmd
+     version-cmd))
+ 
+@@ -229,7 +284,11 @@
                                           frozen?: .?frozen strict?: .?strict
                                           offline?: .?offline)))
          (update => (action (manage-deps .deps #f #f #t #f #f strict?: .?strict)))
@@ -278,10 +337,24 @@ index 37584b2ec..2fe766f88 100644
    (link => (action (link-pkg .pkg .src .?global-env)))
    (unlink => (action (unlink-pkgs .pkg .?force .?global-env)))
    (install => (action (install-pkgs .pkg .?global-env)))
-@@ -379,6 +427,22 @@
+@@ -241,6 +300,7 @@
+   (dir (list => (action (manage-dirs .directories #f #f .?global-env)))
+        (add => (action (manage-dirs .directories #t #f .?global-env)))
+        (remove => (action (manage-dirs .directories #f #t .?global-env))))
++  (dlx => (action (dlx .pkg .args .?program .?update)))
+   (env => (action (env-exec .command .command-args #f))))
+ 
+ ;;; commands
+@@ -380,6 +440,28 @@
     (parameterize ((store-offline? offline?))
       (pkg-deps-manage deps add? install? update? remove? frozen?: frozen? strict?: strict?))))
  
++(def (dlx spec args program update?)
++  (let ((values name _) (pkg+tag spec))
++    (unless (valid-pkg-name? name)
++      (error "Invalid package name" name))
++    (exit (run-package-program spec name args program update?))))
++
 +;; gxpkg add and remove are for the current project, also what is installed. The
 +;; deps commands of these names only change gerbil.pkg and gerbil.lock.
 +(def (add-deps deps strict?)
@@ -301,7 +374,7 @@ index 37584b2ec..2fe766f88 100644
  (def (setup-local-path!)
    (let* (($GERBIL_PATH (gerbil-path))
           ($PATH (getenv "PATH"))
-@@ -386,29 +450,18 @@
+@@ -387,29 +469,18 @@
      (setenv "PATH" $PATH)))
  
  ;;; action implementation -- script api
@@ -341,28 +414,40 @@ index 37584b2ec..2fe766f88 100644
  
  ;; The directory of a package in the package root. A package is a relative path, as
  ;; github.com/user/repo, so that uninstall's rm -rf and the others stay in the root:
-@@ -794,10 +847,16 @@
-               (build.ss (pkg-build-script pkg)))
-          (displayln "... build " pkg)
+@@ -809,16 +880,22 @@
+          ;; Run the build script that is in this copy of the source.
+          (def (run-build source home)
+            (displayln "... build " pkg)
+-           (run-process [(if (equal? home target)
+-                           []
+-                           ["env" "-u" "GERBIL_LOADPATH" (string-append "GERBIL_PATH=" home)]) ...
+-                         (build-script-command
+-                          (path-normalize* (path-expand (or (pgetq build: (pkg-plist pkg)) "build.ss")
+-                                                        source))) ...
+-                         "compile" build-options ...]
+-                        directory: source
+-                        coprocess: void
+-                        stdout-redirection: #f))
++           (with-catch
++            (lambda (e)
++              (if (process-error? e)
++                (error "The package failed to build; see its output above:" pkg)
++                (raise e)))
++            (lambda ()
++              (run-process [(if (equal? home target)
++                              []
++                              ["env" "-u" "GERBIL_LOADPATH" (string-append "GERBIL_PATH=" home)]) ...
++                            (build-script-command
++                             (path-normalize* (path-expand (or (pgetq build: (pkg-plist pkg)) "build.ss")
++                                                           source))) ...
++                            "compile" build-options ...]
++                           directory: source
++                           coprocess: void
++                           stdout-redirection: #f))))
           (pkg-manifest! pkg)
--         (run-process [(build-script-command build.ss) ... "compile" build-options ...]
--                      directory: path
--                      coprocess: void
--                      stdout-redirection: #f)
-+         (with-catch
-+          (lambda (e)
-+            (if (process-error? e)
-+              (error "The package failed to build; see its output above:" pkg)
-+              (raise e)))
-+          (lambda ()
-+            (run-process [(build-script-command build.ss) ... "compile" build-options ...]
-+                         directory: path
-+                         coprocess: void
-+                         stdout-redirection: #f)))
-          (pkg-build-env-status-set! pkg 'built)))))
- 
-   (with-pkg-build-env
-@@ -1198,8 +1257,7 @@
+          (if reuse?
+            (case (build-with-cache! key: (and (build-cache?) (pkg-build-key pkg)) name: pkg
+@@ -1264,8 +1341,7 @@
      (error "--frozen installs all dependencies; it takes no packages" deps))
    (when (and (store-offline?) (pair? deps))
      (error "--offline installs all dependencies; it takes no packages" deps))
@@ -372,7 +457,7 @@ index 37584b2ec..2fe766f88 100644
  
      (def (add-dep! dep)
        (let (name (pkg-name dep))
-@@ -1217,12 +1275,7 @@
+@@ -1283,12 +1359,7 @@
                    current-deps))))
  
      (def (write-deps!)
@@ -386,7 +471,7 @@ index 37584b2ec..2fe766f88 100644
  
      (with-pkg-build-env
       (if (null? deps)
-@@ -1275,6 +1328,15 @@
+@@ -1341,6 +1412,15 @@
          (else
           (error "unspecified action; use --add, --update or --remove")))))))
  
@@ -402,7 +487,7 @@ index 37584b2ec..2fe766f88 100644
  ;;; the locked dependencies of the project in the current directory
  
  ;; The directory with gerbil.lock and .gerbil: the current one, or the root of
-@@ -1711,6 +1773,140 @@
+@@ -1784,6 +1864,140 @@
                            names)
                (write-lock path direct (map (cut lock-entry lock <>) names)))))))))
  
@@ -726,6 +811,236 @@ index 000000000..d72f457e0
 +      (in "a" "remove" "b")
 +      (check (says? (read-file-string (path-expand "a/gerbil.pkg" ws)) "ws.test/b") => #f)
 +      (check (file-exists? (path-expand "b/gerbil.pkg" ws)) => #t))))
+diff --git a/src/tools/gxpkg/cache.ss b/src/tools/gxpkg/cache.ss
+index c081509d5..f14a3d662 100644
+--- a/src/tools/gxpkg/cache.ss
++++ b/src/tools/gxpkg/cache.ss
+@@ -10,7 +10,7 @@
+         :std/encoding/hex
+         :std/text/rx
+         ./store)
+-(export build-cache? build-key variables-read installed-key build-with-cache! forget-build! source-clean?)
++(export build-cache? build-key variables-read installed-key build-with-cache! forget-build! record-files source-clean?)
+ 
+ ;; A package is built from a clean copy of its commit, in a GERBIL_PATH of its own
+ ;; that has only the packages in its depend:, and theirs. So the result can't
+diff --git a/src/tools/gxpkg/dlx-test.ss b/src/tools/gxpkg/dlx-test.ss
+new file mode 100644
+index 000000000..c4dd039bc
+--- /dev/null
++++ b/src/tools/gxpkg/dlx-test.ss
+@@ -0,0 +1,106 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++(import :std/test
++        :std/misc/ports
++        :std/misc/process
++        ./dlx
++        "./test-support")
++(export dlx-test test-setup! test-cleanup!)
++
++(def (test-setup!) (setup-packages!))
++(def (test-cleanup!) (cleanup-packages!))
++
++(def (says? text part) (and (string-contains text part) #t))
++
++(def dlx-test
++  (test-suite "gxpkg dlx"
++    (test-case "which program of a package"
++      (def home (test-path "home"))
++      (def (programs! . names)
++        (run-process ["rm" "-rf" home] coprocess: void)
++        (create-directory* (path-expand "bin" home))
++        (for-each (lambda (name) (write-file-string (path-expand (string-append "bin/" name) home) ""))
++                  names))
++      (def (own! . names)
++        (create-directory* (path-expand "pkg/x.test" home))
++        (call-with-output-file (path-expand "pkg/x.test/tool.built" home)
++          (cut write [key: "k" time: 0 files: ["lib/a.ssi" (map (cut string-append "bin/" <>) names) ...]] <>)))
++      (def (chosen (program #f))
++        (let (result (failure (lambda () (set! path (find-program home "x.test/tool" program)))))
++          (if (eq? result 'ok) (path-strip-directory path) result)))
++      (def path #f)
++      (programs!)
++      (check (chosen) => "The package has no programs")
++      (programs! "other")
++      (check (chosen) => "other")
++      (check (chosen "tool") => "The package has no such program")
++      (programs! "other" "tool")
++      (check (chosen) => "tool")
++      (check (chosen "other") => "other")
++      (check (chosen "../bin/tool") => "The package has no such program")
++      (programs! "a" "b")
++      (check (chosen) => "The package has several programs; choose one with -c")
++      ;; b is that of a dependency
++      (own! "a")
++      (check (chosen) => "a")
++      (own! "a" "b")
++      (check (chosen) => "The package has several programs; choose one with -c"))
++
++    (test-case "the exit status is that of a shell"
++      (check (exit-code 0) => 0)
++      (check (exit-code 768) => 3)
++      (check (exit-code 15) => 143))
++
++    (test-case "run a program from anywhere"
++      (def here (test-path "here"))
++      (create-directory* here)
++      ;; what it prints, its status, and what gxpkg says
++      (def (dlx . args)
++        (def status #f)
++        (let* ((err (test-path "err"))
++               (out (run-process ["sh" "-c" "exec \"$@\" 2>\"$ERR\"" "sh"
++                                  "env" "-u" "GERBIL_PATH" (string-append "GERBIL_LOADPATH=" gxpkg-loadpath)
++                                  "gxpkg" "dlx" args ...]
++                                 directory: here
++                                 environment: (cons (string-append "ERR=" err)
++                                                    (map (lambda (setting)
++                                                           (string-append (car setting) "=" (cdr setting)))
++                                                         (get-environment-variables)))
++                                 check-status: (lambda (result _) (set! status (quotient result 256))))))
++          [out status (read-file-string err)]))
++      (def (program! version)
++        (publish! "tool" version ["locked.test/words"] (string-append "v" version)
++          files: [["build.ss" . "(import :std/build-script) (defbuild-script '((exe: \"main\" bin: \"tool\")))"]
++                  (cons "main.ss"
++                        (string-append
++                         "(import :words/main) (export main)\n"
++                         "(def (main . args) (write [greeting \"" version "\" args (getenv \"GERBIL_PATH\" #f)"
++                         " (path-strip-directory (path-strip-trailing-directory-separator (current-directory)))])"
++                         " (exit (length args)))"))]))
++      (publish! "words" "1" []
++                files: [["build.ss" . "(import :std/build-script) (defbuild-script '(\"main\"))"]
++                        ["main.ss" . "(export #t) (def greeting \"hi\")"]])
++      (program! "1")
++      (with ([out status err] (dlx "locked.test/tool" "-c" "--update" "a b"))
++        (check out => "(\"hi\" \"1\" (\"-c\" \"--update\" \"a b\") #f \"here\")")
++        (check status => 3)
++        (check (says? err "build locked.test/tool") => #t))
++      ;; nothing is left in the directory
++      (check (directory-files here) => [])
++
++      ;; there is a new version, but this one is recent; and no network is needed
++      (program! "2")
++      (rename-file (test-path "repos") (test-path "away"))
++      (check (dlx "locked.test/tool") => ["(\"hi\" \"1\" () #f \"here\")" 0 ""])
++      ;; an update that fails is an error, and the next one tries again
++      (check (cadr (dlx "-u" "locked.test/tool")) => 1)
++      (rename-file (test-path "away") (test-path "repos"))
++      (check (car (dlx "locked.test/tool")) => "(\"hi\" \"2\" () #f \"here\")")
++      ;; a version has a place of its own
++      (check (car (dlx "locked.test/tool@v1")) => "(\"hi\" \"1\" () #f \"here\")")
++      (check (car (dlx "locked.test/tool")) => "(\"hi\" \"2\" () #f \"here\")")
++
++      ;; mistakes
++      (check (says? (caddr (dlx "locked.test/words")) "The package has no programs") => #t)
++      (check (says? (caddr (dlx "-c" "nope" "locked.test/tool")) "The package has no such program") => #t)
++      (check (says? (caddr (dlx "../tool")) "Invalid package name") => #t))))
+diff --git a/src/tools/gxpkg/dlx.ss b/src/tools/gxpkg/dlx.ss
+new file mode 100644
+index 000000000..b1db97a23
+--- /dev/null
++++ b/src/tools/gxpkg/dlx.ss
+@@ -0,0 +1,99 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; gxpkg dlx: run a program of a package that isn't in the project
++(import :std/misc/process
++        ./cache
++        ./store)
++(export run-package-program find-program exit-code)
++
++;; How long to use what is there without looking for something newer, in seconds.
++(def +max-age+ (* 24 60 60))
++
++;; Run a program of a package with the environment and the directory of the
++;; caller, and return its exit status. The package is the dependency of a project
++;; of its own in the store. Its programs contain the modules that they need.
++(def (run-package-program spec name args program update?)
++  (let* ((project (project-directory spec))
++         (_ (with-file-lock project (cut prepare-project! project spec update?)))
++         (path (find-program (path-expand ".gerbil" project) name program))
++         (status 0))
++    (run-process (cons path args)
++                 stdin-redirection: #f stdout-redirection: #f stderr-redirection: #f
++                 check-status: (lambda (result _) (set! status result)))
++    (exit-code status)))
++
++;; As a shell has it: 128 and the signal for a program that was killed.
++(def (exit-code status)
++  (let (signal (bitwise-and status 127))
++    (if (zero? signal)
++      (quotient status 256)
++      (+ 128 signal))))
++
++;; What another version of Gerbil has built is of no use to this one.
++(def (project-directory spec)
++  (let (dir (path-expand "dlx" (store-directory)))
++    (create-directory* dir)
++    (path-expand (escape-name (string-append spec " " (gerbil-version-string))) dir)))
++
++(def (prepare-project! project spec update?)
++  (let (ready (path-expand "ready" project))
++    (when (or update? (not (recent? ready)))
++      ;; if this fails, the next one starts here again
++      (when (file-exists? ready) (delete-file ready))
++      (create-directory* (path-expand ".gerbil" project))
++      (call-with-output-file [path: (path-expand "gerbil.pkg" project) create: 'maybe truncate: #t]
++        (cut write [package: 'dlx depend: [spec]] <>))
++      (install! project)
++      (call-with-output-file [path: ready create: 'maybe truncate: #t] void))))
++
++(def (recent? path)
++  (and (file-exists? path)
++       (let (age (- (time->seconds (current-time))
++                    (time->seconds (file-info-last-modification-time (file-info path)))))
++         (< -1 age +max-age+))))
++
++;; In a process of its own: the package directory of this one can be in use, and
++;; what the builds print must not end up in the output of the program.
++(def (install! project)
++  (let (status 0)
++    (run-process ["sh" "-c" "exec \"$@\" >&2" "sh"
++                  (path-expand "bin/gxpkg" (gerbil-home)) "deps" "update"]
++                 directory: project
++                 environment: (cons (string-append "GERBIL_PATH=" (path-expand ".gerbil" project))
++                                    (filter (lambda (setting) (not (string-prefix? "GERBIL_PATH=" setting)))
++                                            (environment)))
++                 stdout-redirection: #f
++                 check-status: (lambda (result _) (set! status result)))
++    ;; it has said why
++    (unless (zero? status) (exit 1))))
++
++(def (environment)
++  (map (lambda (setting) (string-append (car setting) "=" (cdr setting)))
++       (get-environment-variables)))
++
++;; The program to run: the one that is asked for, or that has the name of the
++;; package, or the only one of the package or of all that it needs.
++(def (find-program home name program)
++  (let* ((bin (path-expand "bin" home))
++         (all (if (file-exists? bin) (list-sort string<? (directory-files bin)) []))
++         (record (path-expand (string-append "pkg/" name ".built") home))
++         (own (filter-map (lambda (file)
++                            (and (string-prefix? "bin/" file)
++                                 (substring file 4 (string-length file))))
++                          (record-files record)))
++         (choice (or program (path-strip-directory name))))
++    (path-expand
++     (cond
++      ((member choice all) choice)
++      (program (error "The package has no such program" program all))
++      ((null? all) (error "The package has no programs" name))
++      ((only own))
++      ((only all))
++      (else
++       (error "The package has several programs; choose one with -c" (if (null? own) all own))))
++     bin)))
++
++(def (only items)
++  (match items
++    ([item] item)
++    (else #f)))
 diff --git a/src/tools/gxpkg/install-test.ss b/src/tools/gxpkg/install-test.ss
 index 8532b0060..5061d1850 100644
 --- a/src/tools/gxpkg/install-test.ss
@@ -1125,6 +1440,20 @@ index d0baa906c..01e5d89bd 100644
  
  ;; #f is no setting at all
  (def (with-store setting thunk)
+diff --git a/src/tools/gxpkg/store.ss b/src/tools/gxpkg/store.ss
+index 8c26f6f5b..a974fdf91 100644
+--- a/src/tools/gxpkg/store.ss
++++ b/src/tools/gxpkg/store.ss
+@@ -9,7 +9,8 @@
+         ./lock)
+ (export store-reset! store-offline? store-directory store-repository store-find store-commit
+         store-locked-commit store-default-branch
+-        temporary-path remove-temporary! writable-directory? with-file-lock git-run git-line)
++        temporary-path remove-temporary! writable-directory? with-file-lock git-run git-line
++        escape-name)
+ 
+ ;; What this command knows about the store; see main in gxpkg.ss.
+ (def current-store #f)
 diff --git a/src/tools/gxpkg/why-test.ss b/src/tools/gxpkg/why-test.ss
 new file mode 100644
 index 000000000..a0034a369
@@ -1226,10 +1555,10 @@ index 000000000..a0034a369
 +        (check (with-output-to-string deps-outdated)
 +               => "Up to date: 2, outdated: 0, not checked: 0\n")))))
 diff --git a/src/tools/gxpkg/workspace-test.ss b/src/tools/gxpkg/workspace-test.ss
-index 32d7a8947..e1780c624 100644
+index f3a7dd0d9..cf5a4cb9b 100644
 --- a/src/tools/gxpkg/workspace-test.ss
 +++ b/src/tools/gxpkg/workspace-test.ss
-@@ -27,7 +27,7 @@
+@@ -28,7 +28,7 @@
  
  (def (run dir . args)
    (parameterize ((current-directory (at dir)))

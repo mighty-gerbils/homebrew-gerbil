@@ -1,5 +1,5 @@
 diff --git a/src/guide/package-manager.md b/src/guide/package-manager.md
-index ace929398..1afcef729 100644
+index c80a70422..1f2b7a11f 100644
 --- a/src/guide/package-manager.md
 +++ b/src/guide/package-manager.md
 @@ -87,6 +87,8 @@ pins its LMDB dependency to a Git tag.
@@ -54,7 +54,7 @@ index ace929398..1afcef729 100644
  `gerbil pkg list` shows the packages in the active workspace. This
  is usually the project's `.gerbil` directory when run at the project
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index a820db165..862facda6 100644
+index 0737a9e88..254e6d1e3 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
 @@ -1,7 +1,8 @@
@@ -107,7 +107,7 @@ index 79a08cf4c..02921f8ff 100644
  
  `gerbil env command argument ...` runs a command with the project's
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 240667282..37584b2ec 100644
+index 9d84566af..ae66a65c7 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -36,6 +36,7 @@
@@ -116,9 +116,9 @@ index 240667282..37584b2ec 100644
          ./env
 +        ./workspace
          ./gxpkg/lock
-         ./gxpkg/store)
- (export main
-@@ -269,7 +270,8 @@
+         ./gxpkg/store
+         ./gxpkg/cache)
+@@ -270,7 +271,8 @@
  
  (def (install-pkgs pkgs global?)
    (unless global?
@@ -128,7 +128,7 @@ index 240667282..37584b2ec 100644
    (fold-pkgs-retag pkgs pkg-install))
  
  (def (uninstall-pkgs pkgs force? global?)
-@@ -299,7 +301,8 @@
+@@ -300,7 +302,8 @@
  (def (update-pkgs pkgs global?)
    (with-pkg-build-env
     (unless global?
@@ -138,7 +138,7 @@ index 240667282..37584b2ec 100644
     (when (fold-pkgs pkgs pkg-update)
       ;; A tag selects the checkout. The package directory has no @tag suffix.
       (let (names (map pkg-name pkgs))
-@@ -322,14 +325,18 @@
+@@ -323,14 +326,18 @@
  (def (build-pkgs pkgs dependencies? dependents? release? optimized? debug? global?)
    (with-pkg-build-env
     (unless global?
@@ -159,7 +159,7 @@ index 240667282..37584b2ec 100644
  
  (def (clean-pkgs pkgs global?)
    (with-pkg-build-env
-@@ -337,7 +344,10 @@
+@@ -338,7 +345,10 @@
       (setup-local-pkg-env! #t))
     (if (null? pkgs)
       ;; do local clean
@@ -171,7 +171,7 @@ index 240667282..37584b2ec 100644
       (for-each pkg-clean pkgs))))
  
  (def (list-pkgs global?)
-@@ -408,15 +418,6 @@
+@@ -409,15 +419,6 @@
      (error "Invalid package name" pkg))
    (path-expand pkg (pkg-root-dir)))
  
@@ -187,7 +187,7 @@ index 240667282..37584b2ec 100644
  (def (pkg-new package-prefix package-name maybe-link)
    (with-pkg-build-env
     (def prefix (or package-prefix
-@@ -506,7 +507,9 @@
+@@ -507,7 +508,9 @@
  (def (pkg-install pkg (dependency? #f))
    (with-pkg-build-env
     (let* (((values pkg tag) (pkg+tag pkg))
@@ -198,19 +198,31 @@ index 240667282..37584b2ec 100644
       (def (install-it tag)
          (pkg-fetch pkg tag)
          (pkg-install-deps pkg)
-@@ -574,7 +577,10 @@
- 
- (def (pkg-fetch pkg tag)
+@@ -578,13 +581,16 @@
    ;; TODO: Insert any package name validation or support for "all"
--  (pkg-fetch-git pkg tag))
+   (def (commit)
+     (and (file-exists? (pkg-dir pkg)) (git-line (pkg-dir pkg) "rev-parse" "HEAD")))
+-  (let (before (commit))
+-    (pkg-fetch-git pkg tag)
+-    ;; what this command built before is another version
+-    (when (and (pkg-build-env)
+-               (eq? (pkg-build-env-status pkg) 'built)
+-               (not (equal? (commit) before)))
+-      (hash-remove! (pkg-build-env) pkg))))
 +  (if (symbolic-link-here? (pkg-dir pkg))
 +    ;; the source of someone who works on it, so leave it alone
 +    (displayln "... using " pkg " as it is")
-+    (pkg-fetch-git pkg tag)))
++    (let (before (commit))
++      (pkg-fetch-git pkg tag)
++      ;; what this command built before is another version
++      (when (and (pkg-build-env)
++                 (eq? (pkg-build-env-status pkg) 'built)
++                 (not (equal? (commit) before)))
++        (hash-remove! (pkg-build-env) pkg)))))
  
  (def (pkg-fetch-git pkg tag)
    (let* ((root (pkg-root-dir))
-@@ -645,10 +651,8 @@
+@@ -655,10 +661,8 @@
      (string-append dest ".tag")))
  
  (def (pkg-current-branch path)
@@ -223,7 +235,7 @@ index 240667282..37584b2ec 100644
  
  (def (pkg-tag-get pkg)
    (let ((tagf (pkg-tag-file pkg))
-@@ -804,11 +808,22 @@
+@@ -839,11 +843,22 @@
         (begin
           (displayln "... build in current directory")
           (pkg-manifest! pkg)
@@ -244,10 +256,10 @@ index 240667282..37584b2ec 100644
 +(def (has-build-script? dir)
 +  (in-directory dir (lambda () (file-exists? (current-build-script)))))
 +
- ;; The packages named in a package's depend: list, without their tags.
- (def (pkg-direct-dependencies pkg)
-   (map pkg-name (pgetq depend: (pkg-plist pkg) [])))
-@@ -942,7 +957,7 @@
+ ;; What an install last took from the build cache for a package; see gxpkg/cache.ss.
+ (def (pkg-build-record pkg)
+   (string-append (pkg-dir pkg) ".built"))
+@@ -1008,7 +1023,7 @@
        (for-each (cut pkg-clean <>) (map car sorted))))
     ((equal? pkg ".")
      (displayln "... clean current package")
@@ -256,7 +268,7 @@ index 240667282..37584b2ec 100644
        (run-process [(build-script-command build.ss) ... "clean"]
                     stdout-redirection: #f)))
     (else
-@@ -972,7 +987,8 @@
+@@ -1038,7 +1053,8 @@
            (cond
             ((file-exists? gerbil.pkg)
              (yield pkgpath))
@@ -266,7 +278,7 @@ index 240667282..37584b2ec 100644
              (walk yield path pkgpath)))))
      (directory-files dir)))
  
-@@ -1174,7 +1190,10 @@
+@@ -1240,7 +1256,10 @@
  ;; package dependency management
  (def (pkg-deps-manage deps add? install? update? remove?
                        frozen?: (frozen? #f) strict?: (strict? #f))
@@ -278,7 +290,7 @@ index 240667282..37584b2ec 100644
    (when (and frozen? (pair? deps))
      (error "--frozen installs all dependencies; it takes no packages" deps))
    (when (and (store-offline?) (pair? deps))
-@@ -1258,8 +1277,218 @@
+@@ -1324,8 +1343,225 @@
  
  ;;; the locked dependencies of the project in the current directory
  
@@ -367,7 +379,7 @@ index 240667282..37584b2ec 100644
 +        (delete-file (pkg-dir name))
 +        (hash-remove! +pkg-plist+ name))
 +      (let (links (append (filter (lambda (link) (not (member link gone))) others)
-+                          (filter-map (cut link-member! <> root own?) members)))
++                          (filter-map (cut link-member! <> root own? links) members)))
 +        (unless (equal? recorded links)
 +          (call-with-output-file [path: record create: 'maybe truncate: #t]
 +            (cut write links <>)))))))
@@ -382,7 +394,7 @@ index 240667282..37584b2ec 100644
 +         (dest (pkg-dir name)))
 +    (cond
 +     ((or (member-linked? this root)
-+          (find (lambda (link) (equal? (cadr link) name)) links))
++          (recorded-link name links))
 +      (void))
 +     ((symbolic-link-here? dest)
 +      (error "A package of the workspace is also linked to another directory; remove that link first"
@@ -390,21 +402,28 @@ index 240667282..37584b2ec 100644
 +     ((file-exists? dest)
 +      (error "A package of the workspace is also installed; uninstall it first" name)))))
 +
-+;; Returns what to record, or #f if the user made this link.
-+(def (link-member! this root own?)
++(def (recorded-link name links)
++  (find (match <> ([_ its-name _] (equal? its-name name))) links))
++
++;; Returns what to record, or #f if the user made this link, also if it is the same
++;; as the one that would be made here.
++(def (link-member! this root own? links)
 +  (let* ((name (member-name this))
 +         (dir (member-directory this))
 +         (dest (pkg-dir name))
 +         ;; from the directory of the link to the root
 +         (up (string-join (map (lambda (_) "..") (cons #f (string-split name #\/))) "/"))
 +         (target (if own? (string-append up "/" dir) (path-expand dir root))))
-+    (unless (member-linked? this root)
-+      (when (symbolic-link-here? dest) (delete-file dest))
-+      (create-directory* (path-directory dest))
-+      ;; create-symbolic-link makes the target absolute
-+      (run-process ["ln" "-s" target dest] coprocess: void))
-+    (and (equal? (link-target dest) target)
-+         [root name target])))
++    (if (member-linked? this root)
++      (match (recorded-link name links)
++        ([_ _ its-target] [root name its-target])
++        (else #f))
++      (begin
++        (when (symbolic-link-here? dest) (delete-file dest))
++        (create-directory* (path-directory dest))
++        ;; create-symbolic-link makes the target absolute
++        (run-process ["ln" "-s" target dest] coprocess: void)
++        [root name target]))))
 +
 +;; What a symbolic link says, or #f if it isn't one.
 +(def (link-target path)
@@ -498,7 +517,7 @@ index 240667282..37584b2ec 100644
  
  ;; The depend: list of an installed package. Other forms would be ignored
  ;; or fail later without naming the package.
-@@ -1280,14 +1509,18 @@
+@@ -1346,14 +1582,18 @@
  ;; first, then build each one once, after the packages that it depends on.
  ;; update is a list of packages whose locked commit to disregard, or 'all.
  ;; settled is called when the versions are known, before anything is built.
@@ -519,12 +538,12 @@ index 240667282..37584b2ec 100644
      (when (and frozen? (not current?))
        (error (if lock
                 "gerbil.lock doesn't match gerbil.pkg. Run gxpkg deps install, and commit gerbil.lock"
-@@ -1304,9 +1537,18 @@
+@@ -1370,9 +1610,18 @@
            (write-project-lock! path direct names chosen)))
        (settled)
        (unless (null? names)
--        (pkg-build-selected names #f #f)
-+        (pkg-build-selected (append names (needed-members names)) #f #f)
+-        (pkg-build-selected names #f #f reuse?: #t)
++        (pkg-build-selected (append names (needed-members names)) #f #f reuse?: #t)
          (pkg-retag)))))
  
 +;; Does the lock have the versions that win among those that the project and the
@@ -539,7 +558,7 @@ index 240667282..37584b2ec 100644
  (def (locked-packages)
    (alet (lock (read-lock (project-lock-path) valid-pkg-name?))
      (map car (pgetq packages: lock))))
-@@ -1330,24 +1572,28 @@
+@@ -1396,24 +1645,28 @@
      (if ref [name ref: ref commit: commit] [name commit: commit])))
  
  ;; What the project and these packages, which are installed, ask for: for each
@@ -577,7 +596,7 @@ index 240667282..37584b2ec 100644
  
  ;; The packages that these need, all of which are installed.
  (def (installed-closure direct)
-@@ -1356,12 +1602,12 @@
+@@ -1422,12 +1675,12 @@
        ([name . rest]
         (if (member name names)
           (loop rest names)
@@ -592,7 +611,7 @@ index 240667282..37584b2ec 100644
      (for (name names)
        (let* ((wants (hash-ref requests name []))
               (used (car (hash-ref chosen name)))
-@@ -1371,8 +1617,8 @@
+@@ -1437,8 +1690,8 @@
                   (message
                    (string-append
                     name ": using " used
@@ -603,7 +622,7 @@ index 240667282..37584b2ec 100644
                                       others)
                                  ", "))))
              (if strict?
-@@ -1395,7 +1641,7 @@
+@@ -1461,7 +1714,7 @@
                  (let (ref (pgetq ref: (cdr entry)))
                    (hash-put! chosen name
                               [ref (pkg-checkout name ref (pgetq commit: (cdr entry)) frozen?)])
@@ -612,7 +631,7 @@ index 240667282..37584b2ec 100644
            (else (loop rest (cons name missing)))))
          (else
           (cond
-@@ -1426,12 +1672,12 @@
+@@ -1492,12 +1745,12 @@
                 (loop rest)
                 (let (ref (hash-ref choices name asked))
                   (hash-put! used name [ref (pkg-checkout name ref (locked-commit name ref) #f)])
@@ -627,7 +646,7 @@ index 240667282..37584b2ec 100644
             (next (make-hash-table)))
        (when (> round 10)
          (for (name (hash-keys requests))
-@@ -1448,13 +1694,17 @@
+@@ -1514,13 +1767,17 @@
  ;; After a dependency is removed, drop what only it needed from the lock. If its
  ;; removal can change other versions, the lock stays out of date, and the next
  ;; install resolves them.
@@ -647,7 +666,7 @@ index 240667282..37584b2ec 100644
              (when (andmap (lambda (name)
                              (let (commit (lock-commit lock name (settle-requests (hash-ref requests name))))
                                (and commit (equal? commit (git-line (pkg-dir name) "rev-parse" "HEAD")))))
-@@ -1467,6 +1717,10 @@
+@@ -1533,6 +1790,10 @@
    (let* ((dest (pkg-dir pkg))
           (managed? (pkg-managed? pkg))
           (here? (and managed? (file-exists? dest))))
@@ -658,6 +677,19 @@ index 240667282..37584b2ec 100644
      (when here?
        (check-repository! pkg dest)
        (check-local-changes! pkg dest frozen?))
+diff --git a/src/tools/gxpkg/cache-test.ss b/src/tools/gxpkg/cache-test.ss
+index 31f5ccb35..27924915e 100644
+--- a/src/tools/gxpkg/cache-test.ss
++++ b/src/tools/gxpkg/cache-test.ss
+@@ -164,6 +164,8 @@
+         (setenv "GERBIL_PKG_BUILD_CACHE" "1")
+ 
+         ;; a local change is built, and is not given to others
++        ;; (std/make compares times in seconds, so not in the second of the last build)
++        (thread-sleep! 1)
+         (write-file-string (path-expand "main.ss" top) "(export #t) (def (top-value) 'changed)")
+         (let (output (install "install"))
+           (check (did output "build" "top") => #t)
 diff --git a/src/tools/gxpkg/lock.ss b/src/tools/gxpkg/lock.ss
 index e14d5a89e..b3e349592 100644
 --- a/src/tools/gxpkg/lock.ss
@@ -678,97 +710,16 @@ index e14d5a89e..b3e349592 100644
                       (else #t)))
                   depend))
      (null? depend)))
-diff --git a/src/tools/gxpkg/store-test.ss b/src/tools/gxpkg/store-test.ss
-index 20f66f370..d0baa906c 100644
---- a/src/tools/gxpkg/store-test.ss
-+++ b/src/tools/gxpkg/store-test.ss
-@@ -258,6 +258,7 @@
-       ;; module that this file imports, not the gxpkg in PATH.
-       (def (gxpkg . args)
-         (run-process ["env" (string-append "GERBIL_PATH=" (path-expand ".gerbil" (current-directory)))
-+                            (string-append "GERBIL_LOADPATH=" gxpkg-loadpath)
-                             (path-expand "~~bin/gxi")
-                             "-e" "(import :gerbil/tools/gxpkg)"
-                             "-e" (object->string ['main "deps" "install" args ...])]
-diff --git a/src/tools/gxpkg/test-support.ss b/src/tools/gxpkg/test-support.ss
-index 37119d395..b651ebdea 100644
---- a/src/tools/gxpkg/test-support.ss
-+++ b/src/tools/gxpkg/test-support.ss
-@@ -4,28 +4,43 @@
- (import :std/error
-         :std/misc/ports
-         :std/misc/process
--        :std/io/tempfile)
-+        :std/io/tempfile
-+        :std/iter)
- (export #t)
- 
- ;; A package root and a store of its own, so that nothing here touches ~/.gerbil.
--(def test-directory (make-temporary-file-name "gerbil-gxpkg-git-test-"))
-+;; The temporary directory of macOS is a symbolic link.
-+(def test-directory
-+  (let (path (make-temporary-file-name "gerbil-gxpkg-git-test-"))
-+    (path-expand (path-strip-directory path) (path-normalize (path-directory path)))))
- (def (test-path name) (path-expand name test-directory))
- 
- (def saved-environment [])
- 
-+;; for a gxpkg in a process of its own; setup-packages! clears it
-+(def gxpkg-loadpath (getenv "GERBIL_LOADPATH" ""))
-+
- (def (setup-packages!)
-   (create-directory* test-directory)
-   ;; Redirect the test repositories to disk only for this suite.
-   (let (settings [["GERBIL_PATH" . test-directory]
-                   (cons "GERBIL_PKG_STORE" (test-path "store"))
-+                  ["GERBIL_LOADPATH" . ""]
-                   ["GIT_CONFIG_COUNT" . "1"]
-                   (cons "GIT_CONFIG_KEY_0" (string-append "url." (test-path "repos/") ".insteadOf"))
-                   ["GIT_CONFIG_VALUE_0" . "https://locked.test/"]
-                   ["GIT_AUTHOR_NAME" . "test"] ["GIT_AUTHOR_EMAIL" . "test@locked.test"]
-                   ["GIT_COMMITTER_NAME" . "test"] ["GIT_COMMITTER_EMAIL" . "test@locked.test"]])
-     (set! saved-environment
--          (map (lambda (key) (cons key (getenv key #f))) (cons "PATH" (map car settings))))
--    (for-each (lambda (setting) (setenv (car setting) (cdr setting))) settings)))
-+          (map (lambda (key) (cons key (getenv key #f)))
-+               ["PATH" "GERBIL_HOME" "GERBIL_BUILD_PREFIX" (map car settings) ...]))
-+    (for-each (lambda (setting) (setenv (car setting) (cdr setting))) settings)
-+    ;; In a build tree, gxi and gxc don't look in GERBIL_PATH. Let them use it as
-+    ;; an installed Gerbil.
-+    (let (prefix (getenv "GERBIL_BUILD_PREFIX" #f))
-+      (when prefix
-+        (setenv "GERBIL_HOME" prefix)
-+        (setenv "GERBIL_BUILD_PREFIX")))))
- 
- (def (cleanup-packages!)
-   (for-each (lambda (setting)
-@@ -43,7 +58,7 @@
- 
- ;; Commit a version of a package, whose build adds its name to the file built.
- ;; manifest.ss is in git, as some packages have it.
--(def (publish! name version deps (tag #f))
-+(def (publish! name version deps (tag #f) files: (files []))
-   (let (dir (repository name))
-     (unless (file-exists? dir)
-       (create-directory* dir)
-@@ -56,6 +71,8 @@
-       (string-append
-        "(call-with-output-file [path: (path-expand \"built\" (getenv \"GERBIL_PATH\")) append: #t]"
-        " (lambda (port) (display \"" name " \" port)))"))
-+    (for ([file . text] files)
-+      (write-file-string (path-expand file dir) text))
-     (git dir "add" ".")
-     (git dir "commit" "-q" "-m" version)
-     (when tag (git dir "tag" tag))
 diff --git a/src/tools/gxpkg/workspace-test.ss b/src/tools/gxpkg/workspace-test.ss
 new file mode 100644
-index 000000000..32d7a8947
+index 000000000..f3a7dd0d9
 --- /dev/null
 +++ b/src/tools/gxpkg/workspace-test.ss
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,331 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +(import :std/test
++        :std/iter
 +        :std/error
 +        :std/misc/ports
 +        :std/misc/process
@@ -976,7 +927,33 @@ index 000000000..32d7a8947
 +      (create-symbolic-link mine dest)
 +      (package! (path-expand "b" ws) '(package: b))
 +      (install)
-+      (check (link-of dest) => mine))
++      (check (link-of dest) => mine)
++
++      ;; a link to the member itself also stays, but only if the user made it
++      (package! (path-expand "b" ws) '(package: b name: "ws.test/tool"))
++      (def (real-path path) (run-process ["readlink" "-f" path] coprocess: read-line))
++      (for (path [(path-expand ".gerbil" ws) (test-path "shared")])
++        (def dest (path-expand "pkg/ws.test/tool" path))
++        (def (install)
++          (check (run-process ["env" (string-append "GERBIL_PATH=" path)
++                                     (string-append "GERBIL_LOADPATH=" gxpkg-loadpath)
++                                     "gxpkg" "deps" "install"]
++                              directory: ws stderr-redirection: #t check-status: #f)
++                 ? (lambda (output) (not (string-contains output "ERROR")))))
++        (unless (eof-object? (link-of dest)) (delete-file dest))
++        (for (by-user? '(#t #f))
++          (when by-user?
++            (create-directory* (path-directory dest))
++            (create-symbolic-link (path-expand "b" ws) dest))
++          (package! ws '(workspace: ("b")))
++          (install)
++          (install)
++          (check (real-path dest) => (real-path (path-expand "b" ws)))
++          (package! ws '(workspace: ()))
++          (install)
++          (install)
++          (check (link-of dest) => (if by-user? (path-expand "b" ws) #!eof))
++          (when by-user? (delete-file dest)))))
 +
 +    ;; as people use it: in a process, where the packages are in .gerbil
 +    (test-case "the packages are in the .gerbil of the workspace"

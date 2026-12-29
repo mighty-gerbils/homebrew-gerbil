@@ -1,6 +1,6 @@
 # gxpkg on v0.19.1-staging: start from the build of an earlier run with
-# patches/built.patch, and test the build cache alone, then workspaces
-# and the later changes without it.
+# patches/built.patch and the build cache (merged), and test workspaces and then
+# the later changes on top.
 name: check gxpkg
 on:
   push:
@@ -36,19 +36,10 @@ jobs:
           git apply -R ../check/patches/built.patch
           git apply ../check/patches/1-build-cache.patch
           git status --short
-          make tools > "$LOGS/build-1.log" 2>&1 || { tail -100 "$LOGS/build-1.log"; exit 1; }
-      - name: Test the build cache
-        if: ${{ !cancelled() }}
-        working-directory: gerbil
-        run: |
-          make tools > "$LOGS/build-1.log" 2>&1 || { tail -100 "$LOGS/build-1.log"; exit 1; }
-          if timeout 3600 ./build.sh test tools/... > "$LOGS/test-1.log" 2>&1; then echo "RESULT the build cache passed"
-          else echo "RESULT the build cache FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test-1.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -30 "$LOGS/test-1.log" | cut -c1-300; exit 1; fi
       - name: Test workspaces
         if: ${{ !cancelled() }}
         working-directory: gerbil
         run: |
-          git apply -R ../check/patches/1-build-cache.patch
           git apply ../check/patches/2-workspaces.patch
           make tools > "$LOGS/build-2.log" 2>&1 || { tail -100 "$LOGS/build-2.log"; exit 1; }
           if timeout 3600 ./build.sh test tools/... > "$LOGS/test-2.log" 2>&1; then echo "RESULT workspaces passed"
