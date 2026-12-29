@@ -1,5 +1,5 @@
 diff --git a/src/guide/package-manager.md b/src/guide/package-manager.md
-index ec574aaca..ed05afc34 100644
+index cd6ee01fc..371705f11 100644
 --- a/src/guide/package-manager.md
 +++ b/src/guide/package-manager.md
 @@ -11,19 +11,26 @@ Run these commands in the directory containing `gerbil.pkg`.
@@ -292,7 +292,7 @@ index 79a08cf4c..cd07a4b52 100644
  
  `gerbil env command argument ...` runs a command with the project's
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index f830a002c..e31b66e00 100644
+index b1a89e454..8910b59aa 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -36,10 +36,13 @@
@@ -511,7 +511,47 @@ index f830a002c..e31b66e00 100644
  (def (setup-local-path!)
    (let* (($GERBIL_PATH (gerbil-path))
           ($PATH (getenv "PATH"))
-@@ -409,15 +501,6 @@
+@@ -377,29 +469,18 @@
+     (setenv "PATH" $PATH)))
+ 
+ ;;; action implementation -- script api
+-(def +root-dir+
+-  (delay (gerbil-path)))
+-(def +pkg-root-dir+
+-  (delay (path-expand "pkg" (force +root-dir+))))
+-(def +pkg-lib-dir+
+-  (delay (path-expand "lib" (force +root-dir+))))
+-(def +pkg-lib-static-dir+
+-  (delay (path-expand "static" (force +pkg-lib-dir+))))
+-(def +pkg-bin-dir+
+-  (delay (path-expand "bin" (force +root-dir+))))
+-
++;; It makes the directories the first time, and when GERBIL_PATH has changed.
+ (def pkg-root-dir
+-  (let (once
+-        (delay
+-          (begin
+-            (create-directory* (force +root-dir+))
+-            (create-directory* (force +pkg-root-dir+))
+-            (create-directory* (force +pkg-lib-dir+))
+-            (create-directory* (force +pkg-lib-static-dir+))
+-            (create-directory* (force +pkg-bin-dir+)))))
++  (let ((root #f) (dir #f))
+     (lambda ()
+-      (force once)
+-      (force +pkg-root-dir+))))
++      (let (path (gerbil-path))
++        (unless (equal? path root)
++          (set! dir (path-expand "pkg" path))
++          (for-each create-directory*
++                    [path dir (path-expand "lib" path) (path-expand "lib/static" path)
++                          (path-expand "bin" path)])
++          (set! root path))
++        dir))))
+ 
+ ;; The directory of a package in the package root. A package is a relative path, as
+ ;; github.com/user/repo, so that uninstall's rm -rf and the others stay in the root:
+@@ -409,15 +490,6 @@
      (error "Invalid package name" pkg))
    (path-expand pkg (pkg-root-dir)))
  
@@ -527,7 +567,7 @@ index f830a002c..e31b66e00 100644
  (def (pkg-new package-prefix package-name maybe-link)
    (with-pkg-build-env
     (def prefix (or package-prefix
-@@ -507,7 +590,9 @@
+@@ -507,7 +579,9 @@
  (def (pkg-install pkg (dependency? #f))
    (with-pkg-build-env
     (let* (((values pkg tag) (pkg+tag pkg))
@@ -538,7 +578,7 @@ index f830a002c..e31b66e00 100644
       (def (install-it tag)
          (pkg-fetch pkg tag)
          (pkg-install-deps pkg)
-@@ -578,13 +663,16 @@
+@@ -578,13 +652,16 @@
    ;; TODO: Insert any package name validation or support for "all"
    (def (commit)
      (and (file-exists? (pkg-dir pkg)) (git-line (pkg-dir pkg) "rev-parse" "HEAD")))
@@ -562,7 +602,7 @@ index f830a002c..e31b66e00 100644
  
  (def (pkg-fetch-git pkg tag)
    (let* ((root (pkg-root-dir))
-@@ -655,10 +743,8 @@
+@@ -655,10 +732,8 @@
      (string-append dest ".tag")))
  
  (def (pkg-current-branch path)
@@ -575,7 +615,7 @@ index f830a002c..e31b66e00 100644
  
  (def (pkg-tag-get pkg)
    (let ((tagf (pkg-tag-file pkg))
-@@ -805,16 +891,22 @@
+@@ -805,16 +880,22 @@
           ;; Run the build script that is in this copy of the source.
           (def (run-build source home)
             (displayln "... build " pkg)
@@ -608,7 +648,7 @@ index f830a002c..e31b66e00 100644
           (pkg-manifest! pkg)
           (if reuse?
             (case (build-with-cache! key: (pkg-build-key pkg) name: pkg
-@@ -839,11 +931,22 @@
+@@ -839,11 +920,22 @@
         (begin
           (displayln "... build in current directory")
           (pkg-manifest! pkg)
@@ -632,7 +672,7 @@ index f830a002c..e31b66e00 100644
  ;; What an install last took from the build cache for a package; see gxpkg/cache.ss.
  (def (pkg-build-record pkg)
    (string-append (pkg-dir pkg) ".built"))
-@@ -1003,7 +1106,7 @@
+@@ -1008,7 +1100,7 @@
        (for-each (cut pkg-clean <>) (map car sorted))))
     ((equal? pkg ".")
      (displayln "... clean current package")
@@ -641,7 +681,7 @@ index f830a002c..e31b66e00 100644
        (run-process [(build-script-command build.ss) ... "clean"]
                     stdout-redirection: #f)))
     (else
-@@ -1033,7 +1136,8 @@
+@@ -1038,7 +1130,8 @@
            (cond
             ((file-exists? gerbil.pkg)
              (yield pkgpath))
@@ -651,7 +691,7 @@ index f830a002c..e31b66e00 100644
              (walk yield path pkgpath)))))
      (directory-files dir)))
  
-@@ -1235,13 +1339,15 @@
+@@ -1240,13 +1333,15 @@
  ;; package dependency management
  (def (pkg-deps-manage deps add? install? update? remove?
                        frozen?: (frozen? #f) strict?: (strict? #f))
@@ -670,7 +710,7 @@ index f830a002c..e31b66e00 100644
  
      (def (add-dep! dep)
        (let (name (pkg-name dep))
-@@ -1259,12 +1365,7 @@
+@@ -1264,12 +1359,7 @@
                    current-deps))))
  
      (def (write-deps!)
@@ -684,7 +724,7 @@ index f830a002c..e31b66e00 100644
  
      (with-pkg-build-env
       (if (null? deps)
-@@ -1317,10 +1418,203 @@
+@@ -1322,10 +1412,203 @@
          (else
           (error "unspecified action; use --add, --update or --remove")))))))
  
@@ -889,7 +929,7 @@ index f830a002c..e31b66e00 100644
  
  ;; The depend: list of an installed package. Other forms would be ignored
  ;; or fail later without naming the package.
-@@ -1341,11 +1635,15 @@
+@@ -1346,11 +1629,15 @@
  ;; first, then build each one once, after the packages that it depends on.
  ;; update is a list of packages whose locked commit to disregard, or 'all.
  ;; settled is called when the versions are known, before anything is built.
@@ -906,7 +946,7 @@ index f830a002c..e31b66e00 100644
    (let* ((path (project-lock-path))
           (lock (read-lock path valid-pkg-name?))
           (current? (lock-current? lock direct)))
-@@ -1365,7 +1663,7 @@
+@@ -1370,7 +1657,7 @@
            (write-project-lock! path direct names chosen)))
        (settled)
        (unless (null? names)
@@ -915,7 +955,7 @@ index f830a002c..e31b66e00 100644
          (pkg-retag)))))
  
  (def (locked-packages)
-@@ -1391,24 +1689,28 @@
+@@ -1396,24 +1683,28 @@
      (if ref [name ref: ref commit: commit] [name commit: commit])))
  
  ;; What the project and these packages, which are installed, ask for: for each
@@ -953,7 +993,7 @@ index f830a002c..e31b66e00 100644
  
  ;; The packages that these need, all of which are installed.
  (def (installed-closure direct)
-@@ -1417,12 +1719,12 @@
+@@ -1422,12 +1713,12 @@
        ([name . rest]
         (if (member name names)
           (loop rest names)
@@ -968,7 +1008,7 @@ index f830a002c..e31b66e00 100644
      (for (name names)
        (let* ((wants (hash-ref requests name []))
               (used (car (hash-ref chosen name)))
-@@ -1432,8 +1734,8 @@
+@@ -1437,8 +1728,8 @@
                   (message
                    (string-append
                     name ": using " used
@@ -979,7 +1019,7 @@ index f830a002c..e31b66e00 100644
                                       others)
                                  ", "))))
              (if strict?
-@@ -1456,7 +1758,7 @@
+@@ -1461,7 +1752,7 @@
                  (let (ref (pgetq ref: (cdr entry)))
                    (hash-put! chosen name
                               [ref (pkg-checkout name ref (pgetq commit: (cdr entry)) frozen?)])
@@ -988,7 +1028,7 @@ index f830a002c..e31b66e00 100644
            (else (loop rest (cons name missing)))))
          (else
           (cond
-@@ -1487,12 +1789,12 @@
+@@ -1492,12 +1783,12 @@
                 (loop rest)
                 (let (ref (hash-ref choices name asked))
                   (hash-put! used name [ref (pkg-checkout name ref (locked-commit name ref) #f)])
@@ -1003,7 +1043,7 @@ index f830a002c..e31b66e00 100644
             (next (make-hash-table)))
        (when (> round 10)
          (for (name (hash-keys requests))
-@@ -1509,25 +1811,167 @@
+@@ -1514,25 +1805,167 @@
  ;; After a dependency is removed, drop what only it needed from the lock. If its
  ;; removal can change other versions, the lock stays out of date, and the next
  ;; install resolves them.
@@ -1357,7 +1397,7 @@ index 000000000..d72f457e0
 +      (check (says? (read-file-string (path-expand "a/gerbil.pkg" ws)) "ws.test/b") => #f)
 +      (check (file-exists? (path-expand "b/gerbil.pkg" ws)) => #t))))
 diff --git a/src/tools/gxpkg/cache-test.ss b/src/tools/gxpkg/cache-test.ss
-index c2df0c13d..faa2a04f9 100644
+index 11355c913..cde921283 100644
 --- a/src/tools/gxpkg/cache-test.ss
 +++ b/src/tools/gxpkg/cache-test.ss
 @@ -30,7 +30,7 @@
@@ -1369,7 +1409,7 @@ index c2df0c13d..faa2a04f9 100644
        (def (did output what pkg)
          (and (string-contains output (string-append "... " what " locked.test/" pkg "\n")) #t))
        (def (value)
-@@ -115,7 +115,7 @@
+@@ -124,7 +124,7 @@
              (cut write ['package: 'project
                          'depend: (map (cut string-append "locked.test/" <>) depend)] <>))
            (parameterize ((current-directory dir))
@@ -1378,7 +1418,7 @@ index c2df0c13d..faa2a04f9 100644
        (def (new-project!)
          (rm! (test-path "lib") (test-path "bin") (test-path "pkg/locked.test")))
        (def (cached? output pkg)
-@@ -185,7 +185,7 @@
+@@ -217,7 +217,7 @@
        (write-file-string file "mine")
        (publish! "tilde" "1" []
                  files: [["build.ss" . "(import :std/misc/process) (when (member \"compile\" (command-line)) (let (dir (string-append (getenv \"GERBIL_PATH\") \"/lib/~\")) (run-process [\"mkdir\" \"-p\" dir]) (run-process [\"touch\" (string-append dir \"/file\")])))"]])
@@ -1387,7 +1427,7 @@ index c2df0c13d..faa2a04f9 100644
        (unwind-protect
          (begin
            (setenv "HOME" (test-path "home"))
-@@ -194,7 +194,7 @@
+@@ -226,7 +226,7 @@
            (rm! (installed "tilde") (string-append (installed "tilde") ".built"))
            (check (and (string-contains (install) "... using cached build of locked.test/tilde") #t)
                   => #t)
@@ -1396,7 +1436,7 @@ index c2df0c13d..faa2a04f9 100644
            (check (file-exists? tilde) => #f)
            (check (read-file-string file) => "mine"))
          (begin
-@@ -205,7 +205,7 @@
+@@ -237,7 +237,7 @@
        (def dir (test-path "pkg/locked.test/leaver"))
        (publish! "leaver" "1" []
                  files: [["build.ss" . "(call-with-output-file \"generated.so\" (cut display 1 <>))"]])
@@ -1406,7 +1446,7 @@ index c2df0c13d..faa2a04f9 100644
        (check (file-exists? (path-expand "generated.so" dir)) => #t)
        (rm! dir (string-append dir ".built"))
 diff --git a/src/tools/gxpkg/cache.ss b/src/tools/gxpkg/cache.ss
-index e02edcb05..3ba447482 100644
+index 477041aa6..865f4a87b 100644
 --- a/src/tools/gxpkg/cache.ss
 +++ b/src/tools/gxpkg/cache.ss
 @@ -10,7 +10,7 @@
@@ -1418,7 +1458,7 @@ index e02edcb05..3ba447482 100644
  
  ;; A package is built from a clean copy of its commit, in a GERBIL_PATH of its own
  ;; that has only the packages in its depend:, and theirs. So the result can't
-@@ -214,7 +214,7 @@
+@@ -273,7 +273,7 @@
                 target home work)
    (let (before (file-stamps home))
      (cond
@@ -1427,6 +1467,15 @@ index e02edcb05..3ba447482 100644
                         (lambda () (build copy home) #t)))
        (give-up "it can't be built with only the packages in its depend:"))
       ((pair? (filter (lambda (line)
+@@ -281,7 +281,7 @@
+                      (source-changes copy "--ignored")))
+       (give-up "it leaves files in its source directory"))
+      ((mentions? [(path-below home "lib") (path-below home "bin")] [home target])
+-      (give-up "it has the path of the directory that it was built in"))
++      (give-up "it has, or can have, the path of the directory that it was built in"))
+      (else
+       (remove-intermediate-files! home)
+       (let* ((after (file-stamps home))
 diff --git a/src/tools/gxpkg/dlx-test.ss b/src/tools/gxpkg/dlx-test.ss
 new file mode 100644
 index 000000000..c4dd039bc
