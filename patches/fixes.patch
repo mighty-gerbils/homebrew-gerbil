@@ -1256,7 +1256,7 @@ index f098b7d97..458c72199 100644
        (must-compile-and-execute "compiler-test-support/phase-data-client.ss"
          ["compiler-test-support/phase-data-provider.ss"]))))
 diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
-index bb137d6a4..f648c447c 100644
+index bb137d6a4..eed44b775 100644
 --- a/src/gerbil/test/gxc-test.ss
 +++ b/src/gerbil/test/gxc-test.ss
 @@ -35,6 +35,12 @@
@@ -1300,7 +1300,7 @@ index bb137d6a4..f648c447c 100644
           (result (read-line proc)))
      (unless (zero? (process-status proc))
        (error "execution failed"))
-@@ -920,7 +943,221 @@
+@@ -920,7 +943,229 @@
                [[] ["-full-program-optimization"]]))
            (setenv "GERBIL_PATH" gerbil-path))))
  
@@ -1445,6 +1445,7 @@ index bb137d6a4..f648c447c 100644
 +          (lambda (dir write-source! compile!)
 +            (def bin (path-expand "signal.js" dir))
 +            (def host (path-expand "host.cjs" dir))
++            (def real-time? (cond-expand (linux #t) (else #f)))
 +            (write-source! "signal.ss"
 +              '((import :std/os/signal)
 +                (export main)
@@ -1452,12 +1453,13 @@ index bb137d6a4..f648c447c 100644
 +                  (display (with-catch (lambda (e) "error ") (lambda () (kill 42 signo) "ok "))))
 +                (def (main . args)
 +                  (for-each try-kill [0 SIGTERM SIGUSR2])
++                  (cond-expand (linux (for-each try-kill [SIGRTMIN SIGRTMAX])) (else (void)))
 +                  (force-output))))
 +            (compile! "signal.ss" #t "-target" "js" "-exe" "-o" bin)
 +            ;; a process whose kill only prints, with the signals in $SIGNALS, or with none to ask for
 +            (call-with-output-file host
 +              (cut write-string #<<END
-+const signals = JSON.parse(process.env.SIGNALS), real = process.getBuiltinModule;
++const signals = JSON.parse(process.env.SIGNALS), real = process.getBuiltinModule ?? require;
 +process.getBuiltinModule = signals
 +  ? (name) => name === 'os' ? { ...real(name), constants: { signals } } : real(name)
 +  : undefined;
@@ -1468,9 +1470,15 @@ index bb137d6a4..f648c447c 100644
 +            (def (run signals)
 +              (list-sort string<?
 +                (string-split (execute "env" (string-append "SIGNALS=" signals) "node" "-r" host bin) #\space)))
-+            (check (run "{\"SIGTERM\":15,\"SIGUSR2\":12}") => '("42:0" "42:12" "42:15" "ok" "ok" "ok"))
-+            (check (run "{\"SIGTERM\":15}") => '("42:0" "42:15" "error" "ok" "ok"))
-+            (check (run "null") => '("42:0" "error" "error" "ok")))))
++            ;; node has no real-time signals
++            (def missing (if real-time? ["error" "error"] []))
++            (check (run "{\"SIGTERM\":15,\"SIGUSR2\":12}")
++                   => ["42:0" "42:12" "42:15" missing ... "ok" "ok" "ok"])
++            (check (run "{\"SIGTERM\":15}") => ["42:0" "42:15" "error" missing ... "ok" "ok"])
++            (check (run "null") => ["42:0" "error" "error" missing ... "ok"])
++            (when real-time?
++              (check (run "{\"SIGRTMIN\":34,\"SIGRTMAX\":64}")
++                     => '("42:0" "42:34" "42:64" "error" "error" "ok" "ok" "ok"))))))
 +
 +      (test-case "the targets have separate libraries in GERBIL_PATH"
 +        (call-with-test-compiler "gxc-js-library"
@@ -1523,7 +1531,7 @@ index bb137d6a4..f648c447c 100644
        (test-case "static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".static-bin"))
            (check (compile-exe program-source-file bin "-static") => 0)
-@@ -932,7 +1169,7 @@
+@@ -932,7 +1177,7 @@
          (check (exe-leftovers bin) => [])
          (check (execute bin) => (string-append "hello " (gerbil-system-version-string)))))
  
@@ -1532,7 +1540,7 @@ index bb137d6a4..f648c447c 100644
        (test-case "optimized static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".opt-static-bin"))
            (check (compile-exe program-source-file bin "-static" "-full-program-optimization") => 0)
-@@ -948,7 +1185,7 @@
+@@ -948,7 +1193,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
@@ -1541,7 +1549,7 @@ index bb137d6a4..f648c447c 100644
        (test-case "build static executable"
          (when (file-exists? gerbil-path)
            (delete-file-or-directory gerbil-path #t))
-@@ -965,7 +1202,7 @@
+@@ -965,7 +1210,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
@@ -2388,7 +2396,7 @@ index 988990b05..5f5a5960e 100644
     (def (make-signal-handler)
       => :t
 diff --git a/src/std/os/signal.ss b/src/std/os/signal.ss
-index ee37da334..105f87839 100644
+index ee37da334..22a48614f 100644
 --- a/src/std/os/signal.ss
 +++ b/src/std/os/signal.ss
 @@ -2,8 +2,7 @@
@@ -2401,7 +2409,7 @@ index ee37da334..105f87839 100644
  
  (export
    SIGHUP SIGINT SIGQUIT SIGILL SIGTRAP SIGABRT SIGBUS SIGFPE
-@@ -71,97 +70,158 @@
+@@ -71,102 +70,164 @@
    => :fixnum
    (do-syscall (ffi-sigismember sigset signo)))
  
@@ -2609,9 +2617,8 @@ index ee37da334..105f87839 100644
 +
 +   (cond-expand
 +     (linux
-+      (def-js-signal* SIGIOT SIGSTKFLT SIGPOLL SIGPWR)
-+      (def SIGRTMIN 34)
-+      (def SIGRTMAX 64))
++      (def-js-signal* SIGIOT SIGSTKFLT SIGPOLL SIGPWR SIGRTMIN SIGRTMAX)
++      (def NSIG 65))
 +     (bsd
 +      (def-js-signal* SIGEMT SIGINFO)
 +      (def NSIG 32)))
@@ -2649,6 +2656,14 @@ index ee37da334..105f87839 100644
  
  (def SIGMAX
    (cond-expand
+-    (linux
++    ((and linux ,(compilation-target? C))
+      (fx1+ SIGRTMAX))
++    (linux
++     NSIG)
+     (bsd
+      NSIG)
+     (else #f)))
 diff --git a/src/tools/gxc.md b/src/tools/gxc.md
 index b508b046c..962b9dd06 100644
 --- a/src/tools/gxc.md
