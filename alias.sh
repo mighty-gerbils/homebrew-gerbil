@@ -23,7 +23,7 @@ loads() {
   GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe -e '(import :sample)' | grep -q loaded; ok $? "the module loads"
 }
 # without objects, there is no other place for the Scheme file
-for mode in "-S" "-target js"; do
+for mode in "-S" "-target js -compile-source -o js.packet"; do
   timeout 120 gxc.exe $mode -d lib sample.ss > out.txt 2>&1; s=$?
   tail -5 out.txt
   [ $s != 0 ] && [ $s != 124 ]; ok $? "gxc $mode fails ($s)"
