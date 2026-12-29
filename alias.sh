@@ -74,6 +74,19 @@ ls lib lib/short~
 ls lib | grep -q '^shapes~1.o[0-9]*$'; ok $? "shapes~1 has its object in the library"
 GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe use.ss > out.txt 2>&1; head -5 out.txt
 grep -q 'again again 35' out.txt; ok $? "a new gxi imports both"
+# the files of shapesandmore that are newer, or have a higher number, aren't those of shapes~1
+both() {
+  GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe use.ss > out.txt 2>&1; head -5 out.txt
+  grep -q 'again again 35' out.txt; ok $? "$1"
+}
+for n in 1 2 3; do timeout 120 gxc.exe -d lib shapesandmore.ss || ok 1 "gxc shapesandmore"; done
+cmd //c 'dir /x lib' | grep -i 'shapes'
+both "gxi imports both after shapesandmore is newer"
+GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe -e '(import :shapesandmore :shapes)' -e '(do-twice (void))' -e '(for-each (lambda (m) (displayln (car m) " " (cdr m))) (filter (lambda (m) (string-prefix? "shapes" (car m))) (list-modules)))' | tee out.txt
+grep -q 'shapes~1 .*shapes~1.o[0-9]' out.txt; ok $? "shapes~1 comes from its own object"
+# without the other files there are gaps in the numbers
+rm lib/shapesandmore*
+GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe -e '(import :shapes)' -e '(do-twice (display "again "))' | grep -q 'again again'; ok $? "gxi imports shapes without shapesandmore"
 # the name of a tool in capitals
 echo '(displayln "started by " (path-strip-directory (car (command-line))))' > name.ss
 for name in gxi.exe GXI.EXE gxi.EXE GXI; do
