@@ -65,12 +65,12 @@ E
 for name in shapesandmore shapes; do
   timeout 120 gxc.exe -compile-source -d lib -o $name.packet $name.ss; ok $? "gxc -compile-source $name"
 done
-grep -q '~short.*shapes~1.scm' shapes.packet; ok $? "the packet has the redirected file"
+grep -q 'short~.*shapes~1.scm' shapes.packet; ok $? "the packet has the redirected file"
 cmd //c 'dir /x lib' | grep -i shapes
 for name in shapesandmore shapes; do
   timeout 200 gxi.exe jobs.ss $name.packet; ok $? "the jobs of $name"
 done
-ls lib lib/~short
+ls lib lib/short~
 ls lib | grep -q '^shapes~1.o[0-9]*$'; ok $? "shapes~1 has its object in the library"
 GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe use.ss > out.txt 2>&1; head -5 out.txt
 grep -q 'again again 35' out.txt; ok $? "a new gxi imports both"

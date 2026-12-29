@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Mon, 28 Dec 2026 23:51:52 -0700
+Date: Tue, 29 Dec 2026 00:07:28 -0700
 Subject: [PATCH] Build Gerbil natively on Windows
 
 ---
@@ -318,7 +318,7 @@ index c10d8484a..235643758 100644
  
  char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index aa0998ca9..e2b091993 100644
+index aa0998ca9..e977cc900 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -477,6 +477,9 @@ namespace: gxc
@@ -448,7 +448,7 @@ index aa0998ca9..e2b091993 100644
 +              ;; the loader looks for Scheme files without objects next to those of the module
 +              (unless (or (current-compile-native-job-collector) (current-compile-invoke-gsc))
 +                (raise-compile-error "Windows has this file name as the short name of another file" path))
-+              (let (dir (path-expand "~short" (path-directory path)))
++              (let (dir (path-expand "short~" (path-directory path)))
 +                (with-driver-mutex (create-directory* dir))
 +                (hash-put! other-files n (path-expand (path-strip-directory path) dir))))))
 +         (_ (void)))
