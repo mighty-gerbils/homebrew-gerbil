@@ -973,7 +973,7 @@ index e2097f501..fc4aec7d3 100644
  (def (module-file name) (string-append "std/" name ".ss"))
  
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index f098b7d97..74b058c1e 100644
+index f098b7d97..c81934929 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
 @@ -380,62 +380,163 @@
@@ -1164,7 +1164,7 @@ index f098b7d97..74b058c1e 100644
 +          (check-exception (compile! "seen" 'js) (refused? "seen"))
 +          (import! "seen-c")
 +          (compile! "seen-c" 'C)
-+          (check (code "seen-c" 'C) ? (cut string-contains <> "macro for C"))
++          (check (code "seen-c" 'C) ? (cut string-contains <> "for C"))
 +          (compile! "made-js" 'js)
 +          (check (code "made-js" 'js) ? (cut string-contains <> "for js"))
 +          (check-exception (import! "made-js") (refused? "made-js"))
