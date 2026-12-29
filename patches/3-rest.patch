@@ -1,5 +1,5 @@
 diff --git a/src/guide/package-manager.md b/src/guide/package-manager.md
-index 1f2b7a11f..4adcfe293 100644
+index 95297c280..4adcfe293 100644
 --- a/src/guide/package-manager.md
 +++ b/src/guide/package-manager.md
 @@ -11,19 +11,26 @@ Run these commands in the directory containing `gerbil.pkg`.
@@ -36,59 +36,7 @@ index 1f2b7a11f..4adcfe293 100644
  
  ### The lock file
  
-@@ -67,6 +74,51 @@ incompatibility usually shows as a build error or a failing test. Add
- `example.org/util@v1` to your project to choose another version, or use
- `--strict` to make each difference an error.
- 
-+### Inspect the dependencies
-+
-+`gerbil deps why` shows why a package is there. It prints every path from the
-+project to the package:
-+
-+```text
-+$ gerbil deps why util
-+PACKAGE             WANTED  IN USE
-+example.org/a       any     75ee5eea517f
-+  example.org/util  v1      v2 5803d4360c3b
-+
-+example.org/b       any     88049e5fc31e
-+  example.org/util  v2      v2 5803d4360c3b
-+```
-+
-+`WANTED` is the version that the package above, or the project, asks for.
-+`IN USE` is the tag or branch and the commit in `gerbil.lock`. The last part of
-+the name is enough if only one package has it. The command reads the installed
-+packages and doesn't use the network. The exit status is 1 if the package isn't a
-+dependency, or if the short name fits several.
-+
-+`gerbil deps outdated` asks each repository for its branches and tags, and lists
-+the packages in `gerbil.lock` that have something newer. It changes nothing.
-+
-+```text
-+$ gerbil deps outdated
-+PACKAGE           LOCKED           UPDATE        NEWER TAGS
-+example.org/a     75ee5eea517f     ec1f1b8c2148
-+example.org/util  v2 5803d4360c3b  same          v3 v2.1
-+
-+Up to date: 1, outdated: 2, not checked: 0
-+```
-+
-+`UPDATE` is the commit that `gerbil deps update` would choose for the same tag or
-+branch. An updated package can ask for other versions of its own dependencies,
-+which shows only after the update. `NEWER TAGS` has the version tags, such as
-+`v3` or `v2.1`, that are greater than the locked one. `update` doesn't choose
-+these: use `gerbil deps add -i name@tag`. For a package locked at a branch or a
-+commit, they are compared with the version tag of that commit, if it has one.
-+
-+A linked package isn't checked. If a repository can't be reached, there is a
-+warning and the others are still checked. The exit status is 0 in all these cases,
-+whether or not something is outdated. It isn't 0 after an error, such as a missing
-+or invalid `gerbil.lock`.
-+
- ## The package manifest
- 
- A `gerbil.pkg` file marks the root of a package. It contains a single
-@@ -144,7 +196,7 @@ each directory there that has a `gerbil.pkg`.
+@@ -189,7 +196,7 @@ each directory there that has a `gerbil.pkg`.
  They share the `.gerbil` directory and the `gerbil.lock` of that root, so each
  dependency is installed and built once. All commands work in the root and in
  the directory of each package. `gerbil deps add` changes the package that you
@@ -97,7 +45,7 @@ index 1f2b7a11f..4adcfe293 100644
  
  A package that others in the workspace depend on has a `name:`. They then have
  that name in `depend:`, and always get the package in the workspace.
-@@ -164,6 +216,26 @@ A workspace is only used if its `gerbil.pkg` has the same owner as the one of
+@@ -209,6 +216,26 @@ A workspace is only used if its `gerbil.pkg` has the same owner as the one of
  the package. The directories in `workspace:` have to be in the workspace, and not
  links to somewhere else.
  
@@ -125,57 +73,19 @@ index 1f2b7a11f..4adcfe293 100644
  
  `gerbil pkg list` shows the packages in the active workspace. This
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index 254e6d1e3..a387d9ed0 100644
+index d1a8acb93..a387d9ed0 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
-@@ -23,6 +23,8 @@
-     "gxpkg/lock"
+@@ -24,6 +24,7 @@
      "gxpkg/store"
      "gxpkg/cache"
-+    "gxpkg/report"
+     "gxpkg/report"
 +    "gxpkg/dlx"
      "gxpkg"
      "gxdoc"
      "gxtags"
-diff --git a/src/tools/gxpkg-test.ss b/src/tools/gxpkg-test.ss
-index f80395d24..f6efee8bd 100644
---- a/src/tools/gxpkg-test.ss
-+++ b/src/tools/gxpkg-test.ss
-@@ -4,7 +4,8 @@
- (import :std/test
-         :std/error
-         :std/misc/ports
--        (only-in "./gxpkg/test-support" setup-packages! cleanup-packages! test-path)
-+        :std/misc/process
-+        (only-in "./gxpkg/test-support" setup-packages! cleanup-packages! test-path gxpkg-loadpath)
-         ./gxpkg)
- (export gxpkg-test test-setup! test-cleanup!)
- 
-@@ -72,7 +73,7 @@
-              " (lambda (port) (display \"" name "\" port)))"))))
-       (def (check-order . args)
-         (write-file-string (test-path "order") "")
--        (apply main "build" "-g" args)
-+        (apply run-command "build" "-g" args)
-         (check (read-file-string (test-path "order")) => "abc"))
-       (package "a" [])
-       (package "b" ["a"])
-@@ -118,6 +119,13 @@
-       (check (pkg-ref-choose "v1" "v2") => "v2")
-       (check (pkg-ref-choose "v2" "v1") => "v2")
-       (check (pkg-ref-choose "stable" "v2") => "stable"))
-+    (test-case "an error is one line that says what failed"
-+      (def (report . args)
-+        (run-process ["env" (string-append "GERBIL_LOADPATH=" gxpkg-loadpath) "gxpkg" args ...] stderr-redirection: #t check-status: #f))
-+      (def output (report "uninstall" "-g" "example.org/../.."))
-+      (check (and (string-contains output "*** ERROR ") #t) => #t)
-+      (check (and (string-contains output "example.org/../..") #t) => #t)
-+      (check (string-contains output "backtrace") => #f))
-     (test-case "package names stay in the package root"
-       (check (valid-pkg-name? "github.com/user/repo") => #t)
-       (check (valid-pkg-name? "repo") => #t)
 diff --git a/src/tools/gxpkg.md b/src/tools/gxpkg.md
-index 02921f8ff..cd07a4b52 100644
+index a3fccad60..cd07a4b52 100644
 --- a/src/tools/gxpkg.md
 +++ b/src/tools/gxpkg.md
 @@ -27,6 +27,20 @@ into a command-line program.
@@ -199,89 +109,24 @@ index 02921f8ff..cd07a4b52 100644
  ## deps
  
  `gerbil deps list` shows dependencies and `gerbil deps install` installs
-@@ -40,6 +54,10 @@ includes v0.19 and excludes v1.0. See [publishing a tagged release](../guide/pac
- and later installs use those commits. See
- [the lock file](../guide/package-manager.md#the-lock-file).
- 
-+`gerbil deps why name` prints each path of dependencies from the project to a
-+package, and `gerbil deps outdated` lists the locked packages that have something
-+newer. See [inspecting dependencies](../guide/package-manager.md#inspect-the-dependencies).
-+
- | Option | Effect |
- | --- | --- |
- | `install --frozen` | Fail if `gerbil.lock` is missing or doesn't match `gerbil.pkg`, and never change it. For CI. |
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index ae66a65c7..68babbbf3 100644
+index 0061f0c45..1084908b5 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
-@@ -39,8 +39,10 @@
-         ./workspace
+@@ -40,7 +40,8 @@
          ./gxpkg/lock
          ./gxpkg/store
--        ./gxpkg/cache)
--(export main
-+        ./gxpkg/cache
+         ./gxpkg/cache
+-        ./gxpkg/report)
 +        ./gxpkg/report
 +        ./gxpkg/dlx)
-+(export main run-command
+ (export main run-command
          ;; script api
          pkg-root-dir
-         pkg-install pkg-uninstall pkg-update
-@@ -51,12 +53,44 @@
-         pkg-plist pkg-dependents pkg-dependents*
-         pkg-compatible? pkg-search-results pkg-directory-urls
-         pkg-tag-incompatible? pkg-tag-choose pkg-ref-choose
--        valid-pkg-name?)
-+        valid-pkg-name?
-+        deps-why deps-outdated)
- 
- ;; TODO: have a generic version command, and a DSL to describe the API
- ;; with all of both CLI, REPL, JSON-RPC and Gerbil actor variants.
- 
-+;; What fails here is a package, a repository or the network, so say what it is.
-+;; A backtrace of gxpkg helps only if it is gxpkg itself that is wrong.
- (def (main . args)
-+  (with-catch
-+   (lambda (e)
-+     (cond
-+      ((error-report e)
-+       => (lambda (report)
-+            (force-output (current-output-port))
-+            (displayln/err "*** ERROR " report)
-+            (exit 1)))
-+      (else (raise e))))
-+   (cut apply run-command args)))
-+
-+;; A line about an error that a user can do something about, or #f.
-+(def (error-report e)
-+  (cond
-+   ((process-error? e)
-+    (match (error-irritants e)
-+      ([path status settings . _]
-+       (string-append (string-join (cons path (pgetq arguments: settings [])) " ")
-+                      ": exit status " (number->string (quotient status 256))))
-+      (else #f)))
-+   ((and (Error? e) (not (ContractViolation? e)) (string? (error-message e)))
-+    (call-with-output-string
-+     (lambda (port)
-+       (display (error-message e) port)
-+       (for-each (lambda (irritant) (display " " port) (display irritant port))
-+                 (error-irritants e)))))
-+   (else #f)))
-+
-+(def (run-command . args)
-   (def force-flag
-     (flag 'force "-f" "--force"
-       help: "force the action"))
-@@ -122,7 +156,16 @@
-           help: "don't download packages; fail if the package store lacks one")
-         strict-flag packages)
-       (command 'update help: "update dependencies and gerbil.lock" strict-flag packages)
--      (command 'remove help: "remove dependencies" packages)))
-+      (command 'remove help: "remove dependencies" packages)
-+      (command 'why help: "show why a package is a dependency"
-+        (argument 'pkg help: "package name; the last part is enough if only one package has it"))
-+      (command 'outdated help: "show the packages in gerbil.lock that have something newer")))
+@@ -159,6 +160,12 @@
+       (command 'why help: "show why a package is a dependency"
+         (argument 'pkg help: "package name; the last part is enough if only one package has it"))
+       (command 'outdated help: "show the packages in gerbil.lock that have something newer")))
 +  (def add-cmd
 +    (command 'add help: "add dependencies to the current project and install them"
 +      strict-flag packages))
@@ -291,7 +136,7 @@ index ae66a65c7..68babbbf3 100644
    (def list-cmd
      (command 'list
        global-env-flag
-@@ -151,6 +194,15 @@
+@@ -187,6 +194,15 @@
        (command 'add help: "add directories" directories)
        (command 'remove help: "remove directories" directories)))
  
@@ -307,7 +152,7 @@ index ae66a65c7..68babbbf3 100644
    (def env-cmd
      (command 'env help: "execute a command within the local package context"
        (argument 'command help: "the command to execute")
-@@ -167,6 +219,8 @@
+@@ -203,6 +219,8 @@
      new-cmd
      build-cmd
      clean-cmd
@@ -316,7 +161,7 @@ index ae66a65c7..68babbbf3 100644
      deps-cmd
      link-cmd
      unlink-cmd
-@@ -177,6 +231,7 @@
+@@ -213,6 +231,7 @@
      retag-cmd
      search-cmd
      dir-cmd
@@ -324,20 +169,16 @@ index ae66a65c7..68babbbf3 100644
      env-cmd
      version-cmd))
  
-@@ -229,7 +284,11 @@
-                                          frozen?: .?frozen strict?: .?strict
-                                          offline?: .?offline)))
-         (update => (action (manage-deps .deps #f #f #t #f #f strict?: .?strict)))
--        (remove => (action (manage-deps .deps #f #f #f #t #f))))
-+        (remove => (action (manage-deps .deps #f #f #f #t #f)))
-+        (why => (action (unless (deps-why .pkg) (exit 1))))
-+        (outdated => (lambda (_) (deps-outdated))))
+@@ -268,6 +287,8 @@
+         (remove => (action (manage-deps .deps #f #f #f #t #f)))
+         (why => (action (unless (deps-why .pkg) (exit 1))))
+         (outdated => (lambda (_) (deps-outdated))))
 +  (add => (action (add-deps .deps .?strict)))
 +  (remove => (action (remove-deps .deps)))
    (link => (action (link-pkg .pkg .src .?global-env)))
    (unlink => (action (unlink-pkgs .pkg .?force .?global-env)))
    (install => (action (install-pkgs .pkg .?global-env)))
-@@ -241,6 +300,7 @@
+@@ -279,6 +300,7 @@
    (dir (list => (action (manage-dirs .directories #f #f .?global-env)))
         (add => (action (manage-dirs .directories #t #f .?global-env)))
         (remove => (action (manage-dirs .directories #f #t .?global-env))))
@@ -345,7 +186,7 @@ index ae66a65c7..68babbbf3 100644
    (env => (action (env-exec .command .command-args #f))))
  
  ;;; commands
-@@ -380,6 +440,28 @@
+@@ -418,6 +440,28 @@
     (parameterize ((store-offline? offline?))
       (pkg-deps-manage deps add? install? update? remove? frozen?: frozen? strict?: strict?))))
  
@@ -374,7 +215,7 @@ index ae66a65c7..68babbbf3 100644
  (def (setup-local-path!)
    (let* (($GERBIL_PATH (gerbil-path))
           ($PATH (getenv "PATH"))
-@@ -387,29 +469,18 @@
+@@ -425,29 +469,18 @@
      (setenv "PATH" $PATH)))
  
  ;;; action implementation -- script api
@@ -414,40 +255,16 @@ index ae66a65c7..68babbbf3 100644
  
  ;; The directory of a package in the package root. A package is a relative path, as
  ;; github.com/user/repo, so that uninstall's rm -rf and the others stay in the root:
-@@ -809,16 +880,22 @@
-          ;; Run the build script that is in this copy of the source.
-          (def (run-build source home)
-            (displayln "... build " pkg)
--           (run-process [(if (equal? home target)
--                           []
--                           ["env" "-u" "GERBIL_LOADPATH" (string-append "GERBIL_PATH=" home)]) ...
--                         (build-script-command
--                          (path-normalize* (path-expand (or (pgetq build: (pkg-plist pkg)) "build.ss")
--                                                        source))) ...
--                         "compile" build-options ...]
--                        directory: source
--                        coprocess: void
--                        stdout-redirection: #f))
-+           (with-catch
-+            (lambda (e)
-+              (if (process-error? e)
-+                (error "The package failed to build; see its output above:" pkg)
-+                (raise e)))
-+            (lambda ()
-+              (run-process [(if (equal? home target)
-+                              []
-+                              ["env" "-u" "GERBIL_LOADPATH" (string-append "GERBIL_PATH=" home)]) ...
-+                            (build-script-command
-+                             (path-normalize* (path-expand (or (pgetq build: (pkg-plist pkg)) "build.ss")
-+                                                           source))) ...
-+                            "compile" build-options ...]
-+                           directory: source
-+                           coprocess: void
-+                           stdout-redirection: #f))))
-          (pkg-manifest! pkg)
-          (if reuse?
-            (case (build-with-cache! key: (and (build-cache?) (pkg-build-key pkg)) name: pkg
-@@ -1264,8 +1341,7 @@
+@@ -456,7 +489,7 @@
+   (unless (valid-pkg-name? pkg)
+     (error "Invalid package name" pkg))
+   ;; pkg-root-dir would create it
+-  (path-expand pkg (force +pkg-root-dir+)))
++  (path-expand pkg (path-expand "pkg" (gerbil-path))))
+ 
+ (def (pkg-new package-prefix package-name maybe-link)
+   (with-pkg-build-env
+@@ -1309,8 +1342,7 @@
      (error "--frozen installs all dependencies; it takes no packages" deps))
    (when (and (store-offline?) (pair? deps))
      (error "--offline installs all dependencies; it takes no packages" deps))
@@ -457,7 +274,7 @@ index ae66a65c7..68babbbf3 100644
  
      (def (add-dep! dep)
        (let (name (pkg-name dep))
-@@ -1283,12 +1359,7 @@
+@@ -1328,12 +1360,7 @@
                    current-deps))))
  
      (def (write-deps!)
@@ -471,7 +288,7 @@ index ae66a65c7..68babbbf3 100644
  
      (with-pkg-build-env
       (if (null? deps)
-@@ -1341,6 +1412,15 @@
+@@ -1386,6 +1413,15 @@
          (else
           (error "unspecified action; use --add, --update or --remove")))))))
  
@@ -487,7 +304,7 @@ index ae66a65c7..68babbbf3 100644
  ;;; the locked dependencies of the project in the current directory
  
  ;; The directory with gerbil.lock and .gerbil: the current one, or the root of
-@@ -1784,6 +1864,140 @@
+@@ -1835,6 +1871,104 @@
                            names)
                (write-lock path direct (map (cut lock-entry lock <>) names)))))))))
  
@@ -589,45 +406,9 @@ index ae66a65c7..68babbbf3 100644
 +           (string-append "it has your own commits in " dir))
 +          (else #f))))))))
 +
-+;; See gxpkg/report for these two. deps-why returns #f if there is no answer.
-+(def (deps-why pkg)
-+  (setup-local-pkg-env! #t)
-+  (def (split specs)
-+    (map (lambda (spec) (let ((values name ref) (pkg+tag spec)) (cons name ref))) specs))
-+  (call-with-project-specs (pkg-depend ".")
-+    (lambda (specs)
-+      ;; each package of a workspace is the start of a path
-+      (def members
-+        (if (project-members)
-+          (filter-map (match <>
-+                        ([from _ specs] (and (pair? specs) (cons from (split specs)))))
-+                      (current-origins))
-+          []))
-+      (report-why (pkg-name pkg)
-+                  (if (null? members) (split specs) (map (lambda (member) [(car member) . #f]) members))
-+                  (read-lock (project-lock-path) valid-pkg-name?)
-+                  (lambda (name)
-+                    (cond
-+                     ((assoc name members) => cdr)
-+                     ((file-exists? (pkg-plist-path name)) (split (pkg-needs name)))
-+                     (else #f)))
-+                  pkg-managed?
-+                  (map car members)))))
-+
-+(def (deps-outdated)
-+  (setup-local-pkg-env! #t)
-+  (let (lock (read-lock (project-lock-path) valid-pkg-name?))
-+    (unless lock
-+      (error "There is no gerbil.lock. Run gxpkg deps install" (project-lock-path)))
-+    (unless (call-with-project-specs (pkg-depend ".") (cut lock-current? lock <>))
-+      (displayln/err "*** WARNING gerbil.lock doesn't match gerbil.pkg. Run gxpkg deps install"))
-+    (report-outdated lock pkg-managed?
-+                     (lambda (tag) (and (pkg-tag-semver? tag) (pkg-tag-semver tag)))
-+                     git-clone-url)))
-+
- ;; Check a package out at a commit, or at what ref (by default the default
- ;; branch) is now. Return the commit, or #f if the package isn't managed.
- (def (pkg-checkout pkg ref locked frozen?)
+ ;; See gxpkg/report for these two. deps-why returns #f if there is no answer.
+ (def (deps-why pkg)
+   (setup-local-pkg-env! #f)
 diff --git a/src/tools/gxpkg/add-remove-test.ss b/src/tools/gxpkg/add-remove-test.ss
 new file mode 100644
 index 000000000..d72f457e0
@@ -1041,405 +822,6 @@ index 000000000..b1db97a23
 +  (match items
 +    ([item] item)
 +    (else #f)))
-diff --git a/src/tools/gxpkg/install-test.ss b/src/tools/gxpkg/install-test.ss
-index 8532b0060..5061d1850 100644
---- a/src/tools/gxpkg/install-test.ss
-+++ b/src/tools/gxpkg/install-test.ss
-@@ -24,7 +24,7 @@
-           (cut write [package: 'project depend: deps] <>)))
-       (def (deps . args)
-         (write-file-string (test-path "built") "")
--        (apply main "deps" args)
-+        (apply run-command "deps" args)
-         (read-file-string (test-path "built")))
-       (def (lock) (read-lock (path-expand "gerbil.lock" project) valid-pkg-name?))
-       (def (forget!)
-diff --git a/src/tools/gxpkg/report-test.ss b/src/tools/gxpkg/report-test.ss
-new file mode 100644
-index 000000000..4e2dc80fa
---- /dev/null
-+++ b/src/tools/gxpkg/report-test.ss
-@@ -0,0 +1,62 @@
-+;;; -*- Gerbil -*-
-+;;; © Gerbil contributors
-+(import :std/test
-+        ./report)
-+(export report-test)
-+
-+(def commit-a (make-string 40 #\a))
-+(def commit-b (make-string 40 #\b))
-+(def commit-c (make-string 40 #\c))
-+
-+(def report-test
-+  (test-suite "gxpkg deps why and outdated"
-+    (test-case "a short name is the end of a full one"
-+      (def names ["example.org/a/util" "example.org/b/util" "example.org/a/my-lib" "lib"])
-+      (check (find-packages "my-lib" names) => ["example.org/a/my-lib"])
-+      (check (find-packages "a/util" names) => ["example.org/a/util"])
-+      (check (find-packages "example.org/b/util" names) => ["example.org/b/util"])
-+      (check (find-packages "lib" names) => ["lib"])
-+      (check (find-packages "til" names) => [])
-+      (check (find-packages "util" names) => ["example.org/a/util" "example.org/b/util"]))
-+    (test-case "every path is found, also with cycles"
-+      (def packages
-+        [["a" ["b" . "v1"] ["c" . #f]]
-+         ["b" ["a" . #f] ["c" . "v2"]]
-+         ["c" ["c" . #f] ["b" . #f]]
-+         ["d" ["gone" . #f]]])
-+      (def (depend name)
-+        (alet (package (assoc name packages)) (cdr package)))
-+      (def (paths target . direct)
-+        (map (cut map car <>)
-+             (dependency-paths target (map (cut cons <> #f) direct) depend)))
-+      (check (paths "c" "a" "d") => [["a" "b" "c"] ["a" "c"]])
-+      (check (paths "c" "c" "b") => [["c"] ["b" "a" "c"] ["b" "c"]])
-+      (check (paths "gone" "a" "d") => [["d" "gone"]])
-+      (check (paths "none" "a" "d") => [])
-+      (check (dependency-paths "c" [["b" . "v3"]] depend)
-+             => [[["b" . "v3"] ["a" . #f] ["c" . #f]] [["b" . "v3"] ["c" . "v2"]]]))
-+    (test-case "tags of a repository"
-+      (def refs
-+        (parse-refs
-+         [(string-append commit-a "\tHEAD")
-+          "warning: something\tof ssh"
-+          (string-append commit-b "\trefs/tags/v1.9")
-+          ;; an annotated tag, and its commit
-+          (string-append commit-c "\trefs/tags/v1.10")
-+          (string-append commit-a "\trefs/tags/v1.10^{}")
-+          (string-append commit-c "\trefs/tags/v2.0-rc1")
-+          (string-append commit-c "\trefs/tags/v2")
-+          ""]))
-+      (def (version tag)
-+        (assget tag [["v1" 1] ["v1.9" 1 9] ["v1.9.0" 1 9 0] ["v1.10" 1 10] ["v2" 2] ["v2.0" 2 0]]))
-+      (def (newer ref commit) (newer-tags refs ref commit version))
-+      (check (hash-get refs "HEAD") => commit-a)
-+      (check (hash-get refs "refs/tags/v1.10") => commit-a)
-+      (check (hash-length refs) => 5)
-+      (check (newer "v1" commit-b) => ["v2" "v1.10" "v1.9"])
-+      (check (newer "v1.9.0" commit-b) => ["v2" "v1.10"])
-+      (check (newer "v2.0" commit-b) => [])
-+      ;; a branch has the version of its commit
-+      (check (newer #f commit-a) => ["v2"])
-+      (check (newer "main" commit-b) => ["v2" "v1.10"])
-+      (check (newer #f (make-string 40 #\d)) => []))))
-diff --git a/src/tools/gxpkg/report.ss b/src/tools/gxpkg/report.ss
-new file mode 100644
-index 000000000..081b6168c
---- /dev/null
-+++ b/src/tools/gxpkg/report.ss
-@@ -0,0 +1,268 @@
-+;;; -*- Gerbil -*-
-+;;; © Gerbil contributors
-+;;; gxpkg deps why and outdated: what a project depends on, and what is newer
-+(import :std/error
-+        :std/misc/process
-+        :std/string/misc
-+        ./lock)
-+(export report-why report-outdated find-packages dependency-paths parse-refs newer-tags)
-+
-+;; gxpkg.ss imports this file, so what is needed from there comes as arguments:
-+;;   direct      the project's dependencies, a list of (name . ref); ref can be #f
-+;;   depend      the same for a package by name, or #f if it isn't installed
-+;;   managed?    is the package from git, and not linked?
-+;;   version     the numbers in a version tag, as (1 2 3) for v1.2.3, or #f
-+;;   clone-url   the URL of a package's repository
-+;;   members     the names in direct that are packages of the workspace
-+
-+(def (displayln/err . args)
-+  (parameterize ((current-output-port (current-error-port)))
-+    (apply displayln args)))
-+
-+(def (warning . args)
-+  (apply displayln/err "*** WARNING " args))
-+
-+(def (short-commit commit)
-+  (substring commit 0 12))
-+
-+;; ref and commit of a package in gerbil.lock
-+(def (locked-version entry)
-+  (match entry
-+    ([_ ref: ref commit: commit] (string-append ref " " (short-commit commit)))
-+    ([_ commit: commit] (short-commit commit))
-+    (else "not locked")))
-+
-+;; Lists of strings as lines with aligned columns; [] is an empty line.
-+(def (display-table rows)
-+  (def (widths row result)
-+    (match row
-+      ([cell . rest]
-+       (cons (max (string-length cell) (if (pair? result) (car result) 0))
-+             (widths rest (if (pair? result) (cdr result) []))))
-+      (else result)))
-+  (def columns (foldl widths [] rows))
-+  (def (pad cell width)
-+    (string-append cell (make-string (- width (string-length cell)) #\space)))
-+  (for-each (lambda (row)
-+              (displayln (string-trim-right (string-join (map pad row columns) "  "))))
-+            rows))
-+
-+(def (string-trim-right str)
-+  (let loop ((end (string-length str)))
-+    (if (and (> end 0) (char=? (string-ref str (1- end)) #\space))
-+      (loop (1- end))
-+      (substring str 0 end))))
-+
-+;;; why
-+
-+;; Print the paths to a package, or say why there are none and return #f.
-+(def (report-why pkg direct lock depend managed? (members []))
-+  (def needed
-+    (filter (lambda (name) (not (member name members))) (all-dependencies direct depend)))
-+  (def locked (if lock (map car (pgetq packages: lock)) []))
-+  (def absent (filter (lambda (name) (not (depend name))) needed))
-+  (def matches
-+    (find-packages pkg (append needed (filter (lambda (name) (not (member name needed))) locked))))
-+  (def name (and (= (length matches) 1) (car matches)))
-+  (def (in-use name)
-+    (cond
-+     ((not (managed? name)) "linked or not from git")
-+     ((depend name) (locked-version (lock-entry lock name)))
-+     (else (string-append (locked-version (lock-entry lock name)) ", not installed"))))
-+  (def (path-rows path)
-+    (let loop ((rest path) (indent ""))
-+      (match rest
-+        ([[name . ref] . rest]
-+         (cons (if (member name members)
-+                 [name "" "in the workspace"]
-+                 [(string-append indent name) (or ref "any") (in-use name)])
-+               (loop rest (string-append indent "  "))))
-+        (else []))))
-+  (unless (null? absent)
-+    (warning "not installed, so what they depend on is unknown: " (string-join absent ", ")))
-+  (cond
-+   ((and name (member name needed))
-+    (display-table
-+     (cons ["PACKAGE" "WANTED" "IN USE"]
-+           (let loop ((rest (dependency-paths name direct depend)))
-+             (match rest
-+               ([path] (path-rows path))
-+               ([path . rest] (append (path-rows path) [[]] (loop rest)))
-+               (else [])))))
-+    #t)
-+   (else
-+    (displayln/err
-+     (cond
-+      ((> (length matches) 1)
-+       (string-append pkg " can be any of these; use the full name: " (string-join matches ", ")))
-+      ((pair? absent)
-+       (string-append "Found no dependency on " pkg ". Run gxpkg deps install, and try again"))
-+      (name
-+       (string-append "Nothing depends on " name ", but it is in gerbil.lock. Run gxpkg deps install"))
-+      (else
-+       (string-append pkg " is not a dependency of this project"))))
-+    #f)))
-+
-+;; The packages that a full or short name can mean.
-+(def (find-packages pkg names)
-+  (if (member pkg names)
-+    [pkg]
-+    (filter (cut string-suffix? (string-append "/" pkg) <>) names)))
-+
-+;; The names of all direct and indirect dependencies.
-+(def (all-dependencies direct depend)
-+  (let loop ((rest (map car direct)) (names []))
-+    (match rest
-+      ([name . rest]
-+       (if (member name names)
-+         (loop rest names)
-+         (loop (append rest (map car (or (depend name) []))) (cons name names))))
-+      (else (reverse names)))))
-+
-+;; Each way from the project to a package, as a list of (name . ref). No
-+;; package is twice in a path, so a dependency cycle ends.
-+(def (dependency-paths target direct depend)
-+  ;; the packages that lead to the target; the others need no visit
-+  (def leading
-+    (let (names (all-dependencies direct depend))
-+      (let loop ((found [target]))
-+        (let (more (filter (lambda (name)
-+                             (and (not (member name found))
-+                                  (ormap (lambda (dep) (member (car dep) found))
-+                                         (or (depend name) []))))
-+                           names))
-+          (if (null? more) found (loop (append more found)))))))
-+  (def (paths deps visited)
-+    (def (from dep)
-+      (let (name (car dep))
-+        (cond
-+         ((equal? name target) [[dep]])
-+         ((or (member name visited) (not (member name leading))) [])
-+         (else (map (cut cons dep <>) (paths (or (depend name) []) (cons name visited)))))))
-+    (apply append (map from deps)))
-+  (paths direct []))
-+
-+;;; outdated
-+
-+(def (report-outdated lock managed? version clone-url)
-+  (def packages (pgetq packages: lock))
-+  (def linked (filter (lambda (entry) (not (managed? (car entry)))) packages))
-+  (def current 0)
-+  (def unknown [])
-+
-+  ;; The row of a package that has something newer, or #f.
-+  (def (check entry)
-+    (let* ((name (car entry))
-+           (ref (pgetq ref: (cdr entry)))
-+           (locked (pgetq commit: (cdr entry)))
-+           (refs (remote-refs (clone-url name) ref))
-+           (commit (or (ref-commit refs ref locked)
-+                       (error (string-append "the repository has no " (or ref "default branch")))))
-+           (tags (newer-tags refs ref locked version)))
-+      (cond
-+       ((and (equal? commit locked) (null? tags))
-+        (set! current (1+ current))
-+        #f)
-+       (else
-+        [name (locked-version entry)
-+              (if (equal? commit locked) "same" (short-commit commit))
-+              (string-join tags " ")]))))
-+
-+  (def rows
-+    (filter-map
-+     (lambda (entry)
-+       (with-catch
-+        (lambda (e)
-+          (warning "cannot check " (car entry) ": " (if (Error? e) (error-message e) e))
-+          (set! unknown (cons (car entry) unknown))
-+          #f)
-+        (cut check entry)))
-+     (filter (lambda (entry) (not (memq entry linked))) packages)))
-+
-+  (unless (null? rows)
-+    (display-table (cons ["PACKAGE" "LOCKED" "UPDATE" "NEWER TAGS"] rows))
-+    (newline))
-+  (displayln "Up to date: " current
-+             ", outdated: " (length rows)
-+             ", not checked: " (+ (length unknown) (length linked)))
-+  (unless (null? linked)
-+    (displayln "Linked or not from git, so not checked: " (string-join (map car linked) ", "))))
-+
-+;; The default branch, the tags and a branch of a repository, without a clone.
-+(def (remote-refs url ref)
-+  (def status 0)
-+  ;; A server asks for a password if the repository doesn't exist.
-+  (unless (getenv "GIT_TERMINAL_PROMPT" #f)
-+    (setenv "GIT_TERMINAL_PROMPT" "0"))
-+  (def output
-+    (run-process ["git" "ls-remote" "--" url "HEAD" "refs/tags/*"
-+                  (if ref [(string-append "refs/heads/" ref)] []) ...]
-+                 stderr-redirection: #t
-+                 check-status: (lambda (exit-status _) (set! status exit-status))))
-+  (def lines (string-split (if (string? output) output "") #\newline))
-+  (unless (zero? status)
-+    (error (or (find (cut string-prefix? "fatal: " <>) lines) "git ls-remote failed")))
-+  (parse-refs lines))
-+
-+;; A table from the name of a ref to its commit. An annotated tag is an object
-+;; of its own; its commit is in another line, where the name ends in ^{}.
-+(def (parse-refs lines)
-+  (def refs (make-hash-table))
-+  (def peeled (make-hash-table))
-+  (for-each
-+   (lambda (line)
-+     (let (tab (string-index line #\tab))
-+       (when (and tab (commit-id? (substring line 0 tab)))
-+         (let ((commit (substring line 0 tab))
-+               (name (substring line (1+ tab) (string-length line))))
-+           (if (string-suffix? "^{}" name)
-+             (hash-put! peeled (string-trim-suffix "^{}" name) commit)
-+             (hash-put! refs name commit))))))
-+   lines)
-+  (hash-for-each (lambda (name commit) (hash-put! refs name commit)) peeled)
-+  refs)
-+
-+;; What deps update chooses for a ref: see store-find in store.ss.
-+(def (ref-commit refs ref locked)
-+  (cond
-+   ((not ref) (hash-get refs "HEAD"))
-+   ((commit-id? ref) ref)
-+   ((hash-get refs (string-append "refs/tags/" ref)))
-+   ((hash-get refs (string-append "refs/heads/" ref)))
-+   ;; an abbreviated commit
-+   ((and (commit-prefix? ref) (string-prefix? ref locked)) locked)
-+   (else #f)))
-+
-+;; The version tags greater than the locked one, the greatest first. A package
-+;; locked at a branch or a commit has the version of the tags of that commit,
-+;; if any; without one there is nothing to compare.
-+(def (newer-tags refs ref locked version)
-+  (def tags
-+    (filter-map
-+     (lambda (name)
-+       (and (string-prefix? "refs/tags/" name)
-+            (let (tag (string-trim-prefix "refs/tags/" name))
-+              (alet (numbers (version tag)) (cons tag numbers)))))
-+     (hash-keys refs)))
-+  (def (newer? a b) (version<? (cdr b) (cdr a)))
-+  (def current
-+    (or (and ref (version ref))
-+        (match (list-sort newer?
-+                          (filter (lambda (tag)
-+                                    (equal? (hash-get refs (string-append "refs/tags/" (car tag)))
-+                                            locked))
-+                                  tags))
-+          ([[_ . numbers] . _] numbers)
-+          (else #f))))
-+  (if current
-+    (map car (list-sort newer? (filter (lambda (tag) (version<? current (cdr tag))) tags)))
-+    []))
-+
-+;; Missing numbers are zero: v1 is v1.0.
-+(def (version<? a b)
-+  (and (or (pair? a) (pair? b))
-+       (let ((x (if (pair? a) (car a) 0))
-+             (y (if (pair? b) (car b) 0)))
-+         (or (< x y)
-+             (and (= x y)
-+                  (version<? (if (pair? a) (cdr a) []) (if (pair? b) (cdr b) [])))))))
-diff --git a/src/tools/gxpkg/resolve-test.ss b/src/tools/gxpkg/resolve-test.ss
-index f65fa789a..65c8bf3d9 100644
---- a/src/tools/gxpkg/resolve-test.ss
-+++ b/src/tools/gxpkg/resolve-test.ss
-@@ -31,7 +31,7 @@
- 
- (def (deps . args)
-   (parameterize ((current-directory project))
--    (apply main "deps" args)))
-+    (apply run-command "deps" args)))
- 
- (def (fails? . args)
-   (not (eq? (failure (lambda () (apply deps args))) 'ok)))
-@@ -143,7 +143,7 @@
-       (deps "install")
-       (git (repository "d") "checkout" "-q" "dev")
-       (def d2 (publish! "d" "d2" []))
--      (main "update" "-g" (dep "d"))
-+      (run-command "update" "-g" (dep "d"))
-       (check (installed-version "d") => "d2")
-       (git (repository "d") "checkout" "-q" "main")
-       (git (repository "d") "branch" "-q" "-D" "dev")
-diff --git a/src/tools/gxpkg/store-test.ss b/src/tools/gxpkg/store-test.ss
-index d0baa906c..01e5d89bd 100644
---- a/src/tools/gxpkg/store-test.ss
-+++ b/src/tools/gxpkg/store-test.ss
-@@ -17,7 +17,7 @@
-       (def c1 (publish! "c" "c1" [] "v1"))
-       (def project (test-path "store-project"))
-       (def store (test-path "store/git/locked.test%2Fc.git"))
--      (def (deps . args) (apply main "deps" args))
-+      (def (deps . args) (apply run-command "deps" args))
-       (def (forget!) (rm! (installed "c")))
-       (def (away! thunk)
-         (rename-file (test-path "repos") (test-path "away"))
-@@ -329,7 +329,7 @@
-     (call-with-output-file [path: (path-expand "gerbil.pkg" project) create: 'maybe truncate: #t]
-       (cut write ['package: 'project 'depend: (map (cut string-append "locked.test/" <>) depend)] <>))
-     (parameterize ((current-directory project))
--      (proc (lambda args (apply main "deps" args))))))
-+      (proc (lambda args (apply run-command "deps" args))))))
- 
- ;; #f is no setting at all
- (def (with-store setting thunk)
 diff --git a/src/tools/gxpkg/store.ss b/src/tools/gxpkg/store.ss
 index 8c26f6f5b..a974fdf91 100644
 --- a/src/tools/gxpkg/store.ss
@@ -1454,116 +836,3 @@ index 8c26f6f5b..a974fdf91 100644
  
  ;; What this command knows about the store; see main in gxpkg.ss.
  (def current-store #f)
-diff --git a/src/tools/gxpkg/why-test.ss b/src/tools/gxpkg/why-test.ss
-new file mode 100644
-index 000000000..a0034a369
---- /dev/null
-+++ b/src/tools/gxpkg/why-test.ss
-@@ -0,0 +1,94 @@
-+;;; -*- Gerbil -*-
-+;;; © Gerbil contributors
-+(import :std/test
-+        :std/misc/ports
-+        :std/string/misc
-+        ../gxpkg
-+        "./test-support")
-+(export why-test test-setup! test-cleanup!)
-+
-+(def (test-setup!) (setup-packages!))
-+(def (test-cleanup!) (cleanup-packages!))
-+
-+(def why-test
-+  (test-suite "deps why and outdated"
-+    (test-case "deps why and outdated report without changing anything"
-+      (def (short commit) (substring commit 0 12))
-+      (def tool1 (publish! "tool" "1" [] "v1.9"))
-+      (def left1 (publish! "left" "1" ["locked.test/tool@v1.9"]))
-+      (def right1 (publish! "right" "1" ["locked.test/tool"]))
-+      (def gone1 (publish! "gone" "1" []))
-+      (def project (test-path "report"))
-+      (def (report thunk) (with-output-to-string thunk))
-+      (def (lines . strings) (string-append (string-join strings "\n") "\n"))
-+      (create-directory* project)
-+      (call-with-output-file (path-expand "gerbil.pkg" project)
-+        (cut write [package: 'project
-+                    depend: ["locked.test/left" "locked.test/right" "locked.test/gone"]] <>))
-+      (parameterize ((current-directory project))
-+        (check (string-prefix? "There is no gerbil.lock" (failure deps-outdated)) => #t)
-+        ;; nothing is installed yet
-+        (check (deps-why "tool") => #f)
-+        (check (report (cut deps-why "left"))
-+               => (lines "PACKAGE           WANTED  IN USE"
-+                         "locked.test/left  any     not locked, not installed"))
-+        (run-command "deps" "install")
-+        (def lock (read-file-string "gerbil.lock"))
-+        (def why-tool
-+          (lines "PACKAGE             WANTED  IN USE"
-+                 (string-append "locked.test/left    any     " (short left1))
-+                 (string-append "  locked.test/tool  v1.9    v1.9 " (short tool1))
-+                 ""
-+                 (string-append "locked.test/right   any     " (short right1))
-+                 (string-append "  locked.test/tool  any     v1.9 " (short tool1))))
-+        (check (report (cut deps-why "tool")) => why-tool)
-+        (check (report (cut deps-why "locked.test/tool")) => why-tool)
-+        (check (deps-why "none") => #f)
-+        (check (report deps-outdated) => "Up to date: 4, outdated: 0, not checked: 0\n")
-+
-+        ;; a moved branch, an annotated tag, a tag that isn't a version, and no repository
-+        (def left2 (publish! "left" "2" []))
-+        (publish! "tool" "2" [] "v1.10-rc1")
-+        (publish! "tool" "3" [])
-+        (git (repository "tool") "tag" "-a" "-m" "release" "v1.10")
-+        (rename-file (repository "gone") (test-path "repos/moved"))
-+        (check (report deps-outdated)
-+               => (lines "PACKAGE           LOCKED             UPDATE        NEWER TAGS"
-+                         (string-append "locked.test/left  " (short left1) "       " (short left2))
-+                         (string-append "locked.test/tool  v1.9 " (short tool1) "  same          v1.10")
-+                         ""
-+                         "Up to date: 1, outdated: 2, not checked: 1"))
-+        (check (read-file-string "gerbil.lock") => lock)
-+        (check (installed-version "left") => "1")
-+        (check (git (installed "tool") "tag") => "v1.9")
-+
-+        ;; update chooses the commits that outdated showed, here that of an annotated tag
-+        (rename-file (test-path "repos/moved") (repository "gone"))
-+        (run-command "deps" "add" "-i" "locked.test/tool@v1.10")
-+        (run-command "deps" "update")
-+        (check (installed-version "left") => "2")
-+        (check (report deps-outdated) => "Up to date: 4, outdated: 0, not checked: 0\n")))
-+    (test-case "in a workspace, the paths start at its packages"
-+      (publish! "base" "1" [] "v1")
-+      (publish! "mid" "1" ["locked.test/base@v1"])
-+      (def root (test-path "ws"))
-+      (def (package! dir plist)
-+        (create-directory* (path-expand dir root))
-+        (call-with-output-file (path-expand "gerbil.pkg" (path-expand dir root))
-+          (cut write plist <>)))
-+      (package! "." '(workspace: ("server" "util")))
-+      (package! "server" '(package: server depend: ("ws.test/util" "locked.test/mid")))
-+      (package! "util" '(package: util name: "ws.test/util" depend: ("locked.test/base")))
-+      (for-each (lambda (dir)
-+                  (write-file-string (path-expand (string-append dir "/build.ss") root) "(void)"))
-+                ["server" "util"])
-+      (parameterize ((current-directory (path-expand "server" root)))
-+        (run-command "deps" "install")
-+        (def output (with-output-to-string (cut deps-why "base")))
-+        (check (map (lambda (line) (car (string-split (string-append (string-trim line) " ") #\space)))
-+                    (string-split output #\newline))
-+               => ["PACKAGE" "server" "locked.test/mid" "locked.test/base" "" "util" "locked.test/base"])
-+        ;; a package of the workspace isn't a dependency
-+        (check (deps-why "util") => #f)
-+        (check (with-output-to-string deps-outdated)
-+               => "Up to date: 2, outdated: 0, not checked: 0\n")))))
-diff --git a/src/tools/gxpkg/workspace-test.ss b/src/tools/gxpkg/workspace-test.ss
-index f3a7dd0d9..cf5a4cb9b 100644
---- a/src/tools/gxpkg/workspace-test.ss
-+++ b/src/tools/gxpkg/workspace-test.ss
-@@ -28,7 +28,7 @@
- 
- (def (run dir . args)
-   (parameterize ((current-directory (at dir)))
--    (with-output-to-string (lambda () (apply main args)))))
-+    (with-output-to-string (lambda () (apply run-command args)))))
- 
- (def (value expr module)
-   (run-process ["gxi" "-e" (string-append "(import " module ")") "-e" (string-append "(display " expr ")")]))
