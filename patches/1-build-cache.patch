@@ -1,8 +1,8 @@
 diff --git a/src/guide/package-manager.md b/src/guide/package-manager.md
-index ace929398..76079fca7 100644
+index ace929398..c80a70422 100644
 --- a/src/guide/package-manager.md
 +++ b/src/guide/package-manager.md
-@@ -165,6 +165,49 @@ directory, for example one that a CI service caches.
+@@ -165,6 +165,60 @@ directory, for example one that a CI service caches.
  If you can't write to your home directory, as in some containers, the store is
  in the `.gerbil` directory of the project.
  
@@ -22,8 +22,19 @@ index ace929398..76079fca7 100644
 +environment variables that its source reads. **It can still be out of date:**
 +`gxpkg` doesn't compare C libraries, headers or other programs that a build uses.
 +So use it where those stay the same, as in a CI service that always starts from
-+the same image. After they change, delete `build` in the store.
-+`gerbil pkg build` always runs the build script.
++the same image. `gerbil pkg build` always runs the build script.
++
++After such a change, delete the directory `build` in the store. Projects still
++have what they copied, so build that again in each of them, without the cache:
++
++```sh
++unset GERBIL_PKG_BUILD_CACHE
++gerbil pkg clean all
++gerbil pkg build all
++```
++
++Any value other than `1` leaves the cache off. It is also off if you can't write
++to the store.
 +
 +`gxpkg` finds the variables by looking for `(getenv "NAME")` in all files of the
 +package except `.md` files. If `getenv` is used in another way, the package isn't
@@ -231,10 +242,10 @@ index 240667282..9d84566af 100644
  (def (locked-packages)
 diff --git a/src/tools/gxpkg/cache-test.ss b/src/tools/gxpkg/cache-test.ss
 new file mode 100644
-index 000000000..2991160fb
+index 000000000..31f5ccb35
 --- /dev/null
 +++ b/src/tools/gxpkg/cache-test.ss
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,308 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +(import :std/iter
@@ -366,7 +377,7 @@ index 000000000..2991160fb
 +          (check (value) => "1"))
 +
 +        ;; only the one who runs gxpkg can turn it on
-+        (for (setting '(#f "0" ""))
++        (for (setting '(#f "0" "" "false"))
 +          (new-project!)
 +          (if setting
 +            (setenv "GERBIL_PKG_BUILD_CACHE" setting)
@@ -381,11 +392,24 @@ index 000000000..2991160fb
 +        (install "install")
 +
 +        ;; a debug build has the path of its source, so it isn't tried
-+        (setenv "GERBIL_BUILD_DEBUG" "1")
-+        (let (output (install "install"))
-+          (check (did output "build" "base") => #t)
-+          (check (string-contains output "cached") => #f))
++        (for (setting '("1" ""))
++          (setenv "GERBIL_BUILD_DEBUG" setting)
++          (let (output (install "install"))
++            (check (did output "build" "base") => #t)
++            (check (string-contains output "cached") => #f)))
 +        (setenv "GERBIL_BUILD_DEBUG")
++
++        ;; build everything again, as after a change that isn't in the key
++        (install "install")
++        (setenv "GERBIL_PKG_BUILD_CACHE")
++        (with-output-to-string (cut main "clean" "-g" "all"))
++        (check (file-exists? (test-path "lib/top/main.ssi")) => #f)
++        (check (file-exists? (test-path "lib/base/main.ssi")) => #f)
++        (let (output (with-output-to-string (cut main "build" "-g" "all")))
++          (check (did output "build" "base") => #t)
++          (check (did output "build" "top") => #t)
++          (check (value) => "1"))
++        (setenv "GERBIL_PKG_BUILD_CACHE" "1")
 +
 +        ;; a local change is built, and is not given to others
 +        (write-file-string (path-expand "main.ss" top) "(export #t) (def (top-value) 'changed)")
@@ -532,10 +556,10 @@ index 000000000..2991160fb
 +      (check (file-exists? (path-expand "generated.so" dir)) => #t))))
 diff --git a/src/tools/gxpkg/cache.ss b/src/tools/gxpkg/cache.ss
 new file mode 100644
-index 000000000..64afe3ede
+index 000000000..c081509d5
 --- /dev/null
 +++ b/src/tools/gxpkg/cache.ss
-@@ -0,0 +1,540 @@
+@@ -0,0 +1,541 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; The build cache: what a package builds, for each set of its inputs
@@ -562,7 +586,7 @@ index 000000000..64afe3ede
 +;; build uses: C libraries and headers, and other programs, aren't in the key.
 +;; Nothing in a package can turn it on.
 +(def (build-cache?)
-+  (not (member (getenv "GERBIL_PKG_BUILD_CACHE" "") '("" "0"))))
++  (equal? (getenv "GERBIL_PKG_BUILD_CACHE" #f) "1"))
 +
 +;; What the output depends on, as far as gxpkg can tell.
 +;; dependencies is a list of [name . key]. variables is a list of the environment
@@ -575,7 +599,7 @@ index 000000000..64afe3ede
 +             ;; libraries from elsewhere aren't in the key
 +             (string-empty? (getenv "GERBIL_LOADPATH" ""))
 +             ;; with debug information, the output has the path of the source
-+             (string-empty? (getenv "GERBIL_BUILD_DEBUG" ""))
++             (not (getenv "GERBIL_BUILD_DEBUG" #f))
 +             (or variables (source-variables name source))))
 +    (and variables
 +         (hex-encode
@@ -830,9 +854,10 @@ index 000000000..64afe3ede
 +                            (begin (install! key entry target record) #t)))))
 +      (cond
 +       ((uncached?) (build-in-target!))
-+       ((not (writable-directory? directory)) (if (install?) 'cached (build-in-target!)))
++       ;; Taking an entry also needs the lock, as another process can replace a
++       ;; damaged one. So a store that is only readable isn't used.
++       ((not (writable-directory? directory)) (build-in-target!))
 +       (else
-+        ;; also to take an entry, as another process can replace a damaged one
 +        (with-file-lock entry
 +          (lambda ()
 +            (cond

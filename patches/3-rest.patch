@@ -177,7 +177,7 @@ index 02921f8ff..4e28f5ed8 100644
  | --- | --- |
  | `install --frozen` | Fail if `gerbil.lock` is missing or doesn't match `gerbil.pkg`, and never change it. For CI. |
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 132a70bb0..10533142a 100644
+index 37584b2ec..2fe766f88 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -38,8 +38,9 @@
@@ -402,7 +402,7 @@ index 132a70bb0..10533142a 100644
  ;;; the locked dependencies of the project in the current directory
  
  ;; The directory with gerbil.lock and .gerbil: the current one, or the root of
-@@ -1676,6 +1738,140 @@
+@@ -1711,6 +1773,140 @@
                            names)
                (write-lock path direct (map (cut lock-entry lock <>) names)))))))))
  
@@ -1226,7 +1226,7 @@ index 000000000..a0034a369
 +        (check (with-output-to-string deps-outdated)
 +               => "Up to date: 2, outdated: 0, not checked: 0\n")))))
 diff --git a/src/tools/gxpkg/workspace-test.ss b/src/tools/gxpkg/workspace-test.ss
-index d9027c982..2ba2af530 100644
+index 32d7a8947..e1780c624 100644
 --- a/src/tools/gxpkg/workspace-test.ss
 +++ b/src/tools/gxpkg/workspace-test.ss
 @@ -27,7 +27,7 @@

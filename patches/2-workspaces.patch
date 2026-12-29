@@ -107,7 +107,7 @@ index 79a08cf4c..02921f8ff 100644
  
  `gerbil env command argument ...` runs a command with the project's
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 240667282..132a70bb0 100644
+index 240667282..37584b2ec 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -36,6 +36,7 @@
@@ -278,7 +278,7 @@ index 240667282..132a70bb0 100644
    (when (and frozen? (pair? deps))
      (error "--frozen installs all dependencies; it takes no packages" deps))
    (when (and (store-offline?) (pair? deps))
-@@ -1258,8 +1277,192 @@
+@@ -1258,8 +1277,218 @@
  
  ;;; the locked dependencies of the project in the current directory
  
@@ -342,32 +342,55 @@ index 240667282..132a70bb0 100644
 +        (proc here-specs)))))
 +
 +;; A member with a name is in .gerbil/pkg like any package. The link is relative,
-+;; so that the workspace can be moved, or mounted in a container. The names are in
-+;; a file, to remove the link of a package that has left the workspace, but none
-+;; that the user made.
++;; so that the workspace can be moved, or mounted in a container. A file has the
++;; links made here, as [root name target]: only those are replaced, or removed when
++;; the package has left the workspace. Several projects can use the same GERBIL_PATH.
 +(def (link-workspace!)
 +  (let* ((root (project-root))
 +         (members (filter member-name (or (project-members) [])))
 +         (names (map member-name members))
 +         (own? (equal? (path-normalize* (gerbil-path)) (path-expand ".gerbil" root)))
 +         (record (path-expand ".workspace" (path-expand "pkg" (gerbil-path))))
-+         ;; several projects can use the same GERBIL_PATH
-+         (old-names (match (and (file-exists? record)
-+                                (with-catch (lambda (_) #f) (cut call-with-input-file record read)))
-+                      ([old-root . names]
-+                       (if (and (or own? (equal? old-root root)) (andmap valid-pkg-name? names))
-+                         names
-+                         []))
-+                      (else []))))
-+    (for (name old-names)
-+      (when (and (not (member name names)) (symbolic-link-here? (pkg-dir name)))
++         (recorded (if (file-exists? record)
++                     (with-catch (lambda (_) []) (cut call-with-input-file record read))
++                     []))
++         (links (filter (match <>
++                          ([(? string?) (? valid-pkg-name? name) (? string? target)]
++                           (equal? (link-target (pkg-dir name)) target))
++                          (else #f))
++                        (if (list? recorded) recorded []))))
++    ;; before anything changes
++    (for-each (cut check-member-link <> root links) members)
++    (let* ((others (filter (match <> ([_ name _] (not (member name names)))) links))
++           (gone (filter (match <> ([its-root _ _] (or own? (equal? its-root root)))) others)))
++      (for ([_ name _] gone)
 +        (delete-file (pkg-dir name))
-+        (hash-remove! +pkg-plist+ name)))
-+    (for-each (cut link-member! <> root own?) members)
-+    (unless (equal? old-names names)
-+      (call-with-output-file [path: record create: 'maybe truncate: #t]
-+        (cut write (cons root names) <>)))))
++        (hash-remove! +pkg-plist+ name))
++      (let (links (append (filter (lambda (link) (not (member link gone))) others)
++                          (filter-map (cut link-member! <> root own?) members)))
++        (unless (equal? recorded links)
++          (call-with-output-file [path: record create: 'maybe truncate: #t]
++            (cut write links <>)))))))
 +
++(def (member-linked? this root)
++  (let (dest (pkg-dir (member-name this)))
++    (and (file-exists? dest)
++         (equal? (path-normalize* dest) (path-normalize* (path-expand (member-directory this) root))))))
++
++(def (check-member-link this root links)
++  (let* ((name (member-name this))
++         (dest (pkg-dir name)))
++    (cond
++     ((or (member-linked? this root)
++          (find (lambda (link) (equal? (cadr link) name)) links))
++      (void))
++     ((symbolic-link-here? dest)
++      (error "A package of the workspace is also linked to another directory; remove that link first"
++        name dest))
++     ((file-exists? dest)
++      (error "A package of the workspace is also installed; uninstall it first" name)))))
++
++;; Returns what to record, or #f if the user made this link.
 +(def (link-member! this root own?)
 +  (let* ((name (member-name this))
 +         (dir (member-directory this))
@@ -375,15 +398,18 @@ index 240667282..132a70bb0 100644
 +         ;; from the directory of the link to the root
 +         (up (string-join (map (lambda (_) "..") (cons #f (string-split name #\/))) "/"))
 +         (target (if own? (string-append up "/" dir) (path-expand dir root))))
-+    (unless (and (file-exists? dest)
-+                 (equal? (path-normalize* dest) (path-normalize* (path-expand dir root))))
-+      (cond
-+       ((symbolic-link-here? dest) (delete-file dest))
-+       ((file-exists? dest)
-+        (error "A package of the workspace is also installed; uninstall it first" name)))
++    (unless (member-linked? this root)
++      (when (symbolic-link-here? dest) (delete-file dest))
 +      (create-directory* (path-directory dest))
 +      ;; create-symbolic-link makes the target absolute
-+      (run-process ["ln" "-s" target dest] coprocess: void))))
++      (run-process ["ln" "-s" target dest] coprocess: void))
++    (and (equal? (link-target dest) target)
++         [root name target])))
++
++;; What a symbolic link says, or #f if it isn't one.
++(def (link-target path)
++  (and (symbolic-link-here? path)
++       (run-process ["readlink" path] coprocess: read-line)))
 +
 +(def (symbolic-link-here? path)
 +  (with-catch (lambda (_) #f) (cut file-symbolic-link? path)))
@@ -472,7 +498,7 @@ index 240667282..132a70bb0 100644
  
  ;; The depend: list of an installed package. Other forms would be ignored
  ;; or fail later without naming the package.
-@@ -1280,11 +1483,15 @@
+@@ -1280,14 +1509,18 @@
  ;; first, then build each one once, after the packages that it depends on.
  ;; update is a list of packages whose locked commit to disregard, or 'all.
  ;; settled is called when the versions are known, before anything is built.
@@ -488,8 +514,12 @@ index 240667282..132a70bb0 100644
 +(def (project-install* direct update frozen? strict? settled)
    (let* ((path (project-lock-path))
           (lock (read-lock path valid-pkg-name?))
-          (current? (lock-current? lock direct)))
-@@ -1304,7 +1511,7 @@
+-         (current? (lock-current? lock direct)))
++         (current? (and (lock-current? lock direct) (locked-as-asked? lock))))
+     (when (and frozen? (not current?))
+       (error (if lock
+                "gerbil.lock doesn't match gerbil.pkg. Run gxpkg deps install, and commit gerbil.lock"
+@@ -1304,9 +1537,18 @@
            (write-project-lock! path direct names chosen)))
        (settled)
        (unless (null? names)
@@ -497,8 +527,19 @@ index 240667282..132a70bb0 100644
 +        (pkg-build-selected (append names (needed-members names)) #f #f)
          (pkg-retag)))))
  
++;; Does the lock have the versions that win among those that the project and the
++;; members of its workspace ask for? Who asks can change, with the same list for all.
++(def (locked-as-asked? lock)
++  (let (requests (pkg-requests []))
++    (andmap (lambda (name)
++              (let (ref (settle-requests (hash-ref requests name)))
++                (or (not ref) (lock-commit lock name ref))))
++            (hash-keys requests))))
++
  (def (locked-packages)
-@@ -1330,24 +1537,28 @@
+   (alet (lock (read-lock (project-lock-path) valid-pkg-name?))
+     (map car (pgetq packages: lock))))
+@@ -1330,24 +1572,28 @@
      (if ref [name ref: ref commit: commit] [name commit: commit])))
  
  ;; What the project and these packages, which are installed, ask for: for each
@@ -536,7 +577,7 @@ index 240667282..132a70bb0 100644
  
  ;; The packages that these need, all of which are installed.
  (def (installed-closure direct)
-@@ -1356,12 +1567,12 @@
+@@ -1356,12 +1602,12 @@
        ([name . rest]
         (if (member name names)
           (loop rest names)
@@ -551,7 +592,7 @@ index 240667282..132a70bb0 100644
      (for (name names)
        (let* ((wants (hash-ref requests name []))
               (used (car (hash-ref chosen name)))
-@@ -1371,8 +1582,8 @@
+@@ -1371,8 +1617,8 @@
                   (message
                    (string-append
                     name ": using " used
@@ -562,7 +603,7 @@ index 240667282..132a70bb0 100644
                                       others)
                                  ", "))))
              (if strict?
-@@ -1395,7 +1606,7 @@
+@@ -1395,7 +1641,7 @@
                  (let (ref (pgetq ref: (cdr entry)))
                    (hash-put! chosen name
                               [ref (pkg-checkout name ref (pgetq commit: (cdr entry)) frozen?)])
@@ -571,7 +612,7 @@ index 240667282..132a70bb0 100644
            (else (loop rest (cons name missing)))))
          (else
           (cond
-@@ -1426,12 +1637,12 @@
+@@ -1426,12 +1672,12 @@
                 (loop rest)
                 (let (ref (hash-ref choices name asked))
                   (hash-put! used name [ref (pkg-checkout name ref (locked-commit name ref) #f)])
@@ -586,7 +627,7 @@ index 240667282..132a70bb0 100644
             (next (make-hash-table)))
        (when (> round 10)
          (for (name (hash-keys requests))
-@@ -1448,13 +1659,17 @@
+@@ -1448,13 +1694,17 @@
  ;; After a dependency is removed, drop what only it needed from the lock. If its
  ;; removal can change other versions, the lock stays out of date, and the next
  ;; install resolves them.
@@ -606,7 +647,7 @@ index 240667282..132a70bb0 100644
              (when (andmap (lambda (name)
                              (let (commit (lock-commit lock name (settle-requests (hash-ref requests name))))
                                (and commit (equal? commit (git-line (pkg-dir name) "rev-parse" "HEAD")))))
-@@ -1467,6 +1682,10 @@
+@@ -1467,6 +1717,10 @@
    (let* ((dest (pkg-dir pkg))
           (managed? (pkg-managed? pkg))
           (here? (and managed? (file-exists? dest))))
@@ -721,10 +762,10 @@ index 37119d395..b651ebdea 100644
      (when tag (git dir "tag" tag))
 diff --git a/src/tools/gxpkg/workspace-test.ss b/src/tools/gxpkg/workspace-test.ss
 new file mode 100644
-index 000000000..d9027c982
+index 000000000..32d7a8947
 --- /dev/null
 +++ b/src/tools/gxpkg/workspace-test.ss
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,304 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +(import :std/test
@@ -794,6 +835,50 @@ index 000000000..d9027c982
 +          (check (getenv "GERBIL_PATH") => (at ".gerbil")))
 +        (setenv "GERBIL_PATH" saved)))
 +
++    (test-case "a member is in the workspace, also with links"
++      (def root (test-path "links"))
++      ;; its path starts like the one of the workspace
++      (def outside (test-path "links-outside"))
++      (def (manifest! dir plist)
++        (create-directory* dir)
++        (call-with-output-file [path: (path-expand "gerbil.pkg" dir) create: 'maybe truncate: #t]
++          (cut write plist <>)))
++      (def (link! to name) (create-symbolic-link to (path-expand name root)))
++      (def (members . patterns)
++        (manifest! root ['workspace: patterns])
++        (with-catch error-message (lambda () (map member-directory (workspace-members root)))))
++      (def (found? dir) (equal? (find-workspace (path-expand dir root)) root))
++      (def not-inside "A directory in workspace: is outside of the workspace")
++      (manifest! (path-expand "libs/a" root) '(package: a))
++      (manifest! (path-expand "more/b" root) '(package: b))
++      (manifest! (path-expand "c" outside) '(package: c))
++      (link! outside "linked")
++      (link! (path-expand "c" outside) "c")
++      (link! (path-expand "c" outside) "more/c")
++      (link! (path-expand "libs/a" root) "again")
++      (link! root "self")
++
++      (check (members "libs/*") => ["libs/a"])
++      (check (found? "libs/a") => #t)
++      ;; a link inside of the workspace is the same member
++      (check (members "again" "libs/*") => ["again"])
++      (check (found? "again") => #t)
++      (check (found? "libs/a") => #t)
++      (for-each (lambda (pattern)
++                  (check (members "libs/*" pattern) => not-inside)
++                  (check (found? "c") => #f)
++                  (check (found? "linked/c") => #f)
++                  ;; the others are still in the workspace, and get the error
++                  (check (found? "libs/a") => #t))
++                ["c" "more/*" "linked/c" "linked/*" "self" "self/*"])
++
++      ;; only root can test this
++      (def b (path-expand "more/b/gerbil.pkg" root))
++      (run-process ["chown" "12345" b] check-status: #f stderr-redirection: #t)
++      (when (= (file-info-owner (file-info b)) 12345)
++        (check (members "more/b") => "The gerbil.pkg of a package in the workspace has another owner")
++        (check (found? "more/b") => #f)))
++
 +    (test-case "one lock and one build for all"
 +      (publish! "u" "1" [] "v1")
 +      (publish! "u" "2" [] "v2")
@@ -832,7 +917,66 @@ index 000000000..d9027c982
 +             => "Packages want different versions")
 +      (run "." "deps" "add" "-i" "locked.test/u@v1")
 +      (check (locked-ref "u") => "v1")
-+      (check (pgetq workspace: (read-manifest root)) => ["server" "libs/*"]))
++      (check (pgetq workspace: (read-manifest root)) => ["server" "libs/*"])
++      ;; server also asks for v1, so the versions that are asked for stay the same
++      (def (root! . options)
++        (package! "." ['workspace: ["server" "libs/*"] options ...]))
++      (def (install-frozen) (error-of (lambda () (run "." "deps" "install" "--frozen"))))
++      (def stale "gerbil.lock doesn't match gerbil.pkg. Run gxpkg deps install, and commit gerbil.lock")
++      (check (install-frozen) => #f)
++      (root!)
++      (check (install-frozen) => stale)
++      (run "." "deps" "install")
++      (check (locked-ref "u") => "v2")
++      (check (install-frozen) => #f)
++      (root! 'depend: ["locked.test/u@v1"])
++      (check (install-frozen) => stale)
++      (run "." "deps" "install")
++      (check (locked-ref "u") => "v1")
++      (check (install-frozen) => #f))
++
++    (test-case "a link that the user made"
++      (def ws (test-path "linked-ws"))
++      (def mine (test-path "mine"))
++      (def dest (path-expand ".gerbil/pkg/ws.test/tool" ws))
++      (def (package! dir plist)
++        (create-directory* dir)
++        (call-with-output-file [path: (path-expand "gerbil.pkg" dir) create: 'maybe truncate: #t]
++          (cut write plist <>)))
++      (def (install)
++        (run-process ["env" "-u" "GERBIL_PATH" (string-append "GERBIL_LOADPATH=" gxpkg-loadpath)
++                            "gxpkg" "deps" "install"]
++                     directory: ws stderr-redirection: #t check-status: #f))
++      (def (link-of path) (run-process ["readlink" path] coprocess: read-line check-status: #f))
++      (def conflict "is also linked to another directory")
++      (package! mine '(package: mine))
++      (package! ws '(workspace: ("a")))
++      (package! (path-expand "a" ws) '(package: a))
++      (package! (path-expand "b" ws) '(package: b))
++      (create-directory* (path-directory dest))
++      (create-symbolic-link mine dest)
++      ;; it isn't replaced by a member of that name, nor removed with it
++      (package! (path-expand "a" ws) '(package: a name: "ws.test/tool"))
++      (check (and (string-contains (install) conflict) #t) => #t)
++      (check (link-of dest) => mine)
++      (package! (path-expand "a" ws) '(package: a))
++      (install)
++      (check (link-of dest) => mine)
++      ;; once it is gone, the link is the one of the workspace, and follows the member
++      (delete-file dest)
++      (package! (path-expand "a" ws) '(package: a name: "ws.test/tool"))
++      (install)
++      (check (link-of dest) => "../../../a")
++      (package! ws '(workspace: ("b")))
++      (package! (path-expand "b" ws) '(package: b name: "ws.test/tool"))
++      (install)
++      (check (link-of dest) => "../../../b")
++      ;; the user has replaced it
++      (delete-file dest)
++      (create-symbolic-link mine dest)
++      (package! (path-expand "b" ws) '(package: b))
++      (install)
++      (check (link-of dest) => mine))
 +
 +    ;; as people use it: in a process, where the packages are in .gerbil
 +    (test-case "the packages are in the .gerbil of the workspace"
@@ -928,10 +1072,10 @@ index 000000000..d9027c982
 +      (check (find-workspace (at "other")) => #f))))
 diff --git a/src/tools/workspace.ss b/src/tools/workspace.ss
 new file mode 100644
-index 000000000..81da9a4d9
+index 000000000..88055f774
 --- /dev/null
 +++ b/src/tools/workspace.ss
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,162 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; Workspaces: several packages that are developed together
@@ -1007,7 +1151,26 @@ index 000000000..81da9a4d9
 +         (loop rest (cons name names)))
 +        (else members)))))
 +
++;; The directories of the members. This decides who is one, for workspace-members and
++;; for find-workspace: a member is really below the root, also if there are links in
++;; its path, and its gerbil.pkg has the owner of the one of the root. Unless strict?,
++;; mistakes are left out.
 +(def (workspace-directories root (strict? #t))
++  (def real-root (directory-path root))
++  (def owner (file-owner (path-expand "gerbil.pkg" root)))
++  (def (real-path dir) (directory-path (path-expand dir root)))
++  (def (reject message dir)
++    (and strict? (error message root dir)))
++  (def (inside? dir)
++    (let (path (real-path dir))
++      (or (and (not (equal? path real-root))
++               (string-prefix? (if (string-suffix? "/" real-root) real-root (string-append real-root "/"))
++                               path))
++          (reject "A directory in workspace: is outside of the workspace" dir))))
++  (def (trusted? dir)
++    (and (inside? dir)
++         (or (= owner (file-owner (path-expand "gerbil.pkg" (path-expand dir root))))
++             (reject "The gerbil.pkg of a package in the workspace has another owner" dir))))
 +  (def (expand pattern)
 +    (cond
 +     ((not (valid-pattern? pattern))
@@ -1017,20 +1180,25 @@ index 000000000..81da9a4d9
 +     ((string-suffix? "/*" pattern)
 +      (let* ((parent (substring pattern 0 (- (string-length pattern) 2)))
 +             (path (path-expand parent root)))
-+        (if (file-exists? path)
-+          (filter (lambda (dir) (manifest? (path-expand dir root)))
++        (if (and (file-exists? path) (inside? parent))
++          (filter (lambda (dir) (and (manifest? (path-expand dir root)) (trusted? dir)))
 +                  (map (lambda (name) (string-append parent "/" name))
 +                       (list-sort string<? (directory-files path))))
 +          [])))
-+     ((manifest? (path-expand pattern root)) [pattern])
++     ((manifest? (path-expand pattern root)) (if (trusted? pattern) [pattern] []))
 +     (strict? (error "No gerbil.pkg in a directory of the workspace" root pattern))
 +     (else [])))
 +  (let (patterns (pgetq workspace: (read-manifest root) []))
 +    (unless (list? patterns)
 +      (error "Invalid workspace: in gerbil.pkg; expected a list of directories" root))
-+    (let loop ((rest (apply append (map expand patterns))) (dirs []))
++    ;; each once, also if a link has it too
++    (let loop ((rest (apply append (map expand patterns))) (dirs []) (paths []))
 +      (match rest
-+        ([dir . rest] (loop rest (if (member dir dirs) dirs (cons dir dirs))))
++        ([dir . rest]
++         (let (path (real-path dir))
++           (if (member path paths)
++             (loop rest dirs paths)
++             (loop rest (cons dir dirs) (cons path paths)))))
 +        (else (reverse dirs))))))
 +
 +(def (valid-pattern? pattern)
