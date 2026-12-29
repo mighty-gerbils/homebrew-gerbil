@@ -42,6 +42,38 @@ sleep 16
 timeout 120 gxc.exe -d lib sample.ss; ok $? "gxc works later"
 ls lib | grep -qix 'sample~1.scm'; ok $? "sample~1.scm is there"
 loads
+# as std/make does it: gxc -compile-source, and another process runs the jobs later
+rm -rf lib; mkdir lib
+cat > shapesandmore.ss <<'E'
+(export #t)
+(defstruct other (a))
+(begin-syntax (def (g x) x))
+(defsyntax (m2 stx) (syntax-case stx () ((_ x) (g #'x))))
+E
+cat > shapes.ss <<'E'
+(export #t)
+(defstruct point (x y))
+(begin-syntax (def (twice x) [#'begin x x]))
+(defsyntax (do-twice stx) (syntax-case stx () ((_ x) (twice #'x))))
+E
+echo '(import :shapesandmore :shapes) (do-twice (display "again ")) (displayln (point-x (make-point 3 4)) (other-a (make-other (m2 5))))' > use.ss
+cat > jobs.ss <<'E'
+(import :gerbil/compiler/driver)
+(for-each execute-native-compile-job!
+  (source-build-native-jobs (call-with-input-file (last (command-line)) read)))
+E
+for name in shapesandmore shapes; do
+  timeout 120 gxc.exe -compile-source -d lib -o $name.packet $name.ss; ok $? "gxc -compile-source $name"
+done
+grep -q '~short.*shapes~1.scm' shapes.packet; ok $? "the packet has the redirected file"
+cmd //c 'dir /x lib' | grep -i shapes
+for name in shapesandmore shapes; do
+  timeout 200 gxi.exe jobs.ss $name.packet; ok $? "the jobs of $name"
+done
+ls lib lib/~short
+ls lib | grep -q '^shapes~1.o[0-9]*$'; ok $? "shapes~1 has its object in the library"
+GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe use.ss > out.txt 2>&1; head -5 out.txt
+grep -q 'again again 35' out.txt; ok $? "a new gxi imports both"
 # the name of a tool in capitals
 echo '(displayln "started by " (path-strip-directory (car (command-line))))' > name.ss
 for name in gxi.exe GXI.EXE gxi.EXE GXI; do
