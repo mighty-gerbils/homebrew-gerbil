@@ -1,10 +1,10 @@
-# Which test that make check runs before std/number/decimal-test.ss makes it
-# segfault: v0.19.1-staging with its own Gambit pin, decimal-test after each of
-# them, then after halves of the list.
+# The decimal-test segfault: v0.19.1-staging with Gambit 906ef1b7 (gerbil-patches),
+# without and with the fix for ##fast-call on a redefined global. Gambit's
+# gambit-patches tests, decimal-test after ll1-test, and make check.
 name: check
 on:
   push:
-    branches: ["check/decimal-pairs"]
+    branches: ["check/decimal-fix"]
 permissions:
   contents: read
 defaults:
@@ -12,8 +12,14 @@ defaults:
     shell: bash -xeuo pipefail {0}
 env:
   GERBIL: e8438f575ba8b52e213cdfe05a93bd4032f37c09
+  GAMBIT: 906ef1b7b1a35deb679785bc8d6ed456ea0a581c
 jobs:
-  pairs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        fix: [without, with]
+    name: ${{ matrix.fix }}
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     timeout-minutes: 350
@@ -22,7 +28,7 @@ jobs:
     steps:
       - run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates gcc g++ gdb git libc6-dev \
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
             libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
           git config --global --add safe.directory '*'
       - uses: actions/checkout@v4
@@ -31,14 +37,67 @@ jobs:
           git clone https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
           cd /var/tmp/gerbil
           git -c advice.detachedHead=false checkout -q "$GERBIL"
+          git submodule update --init --force src/gambit
+          git -C src/gambit fetch origin gerbil-patches
+          git -C src/gambit -c advice.detachedHead=false checkout "$GAMBIT"
+          if [ ${{ matrix.fix }} = with ]; then
+            git -C src/gambit -c user.name=check -c user.email=check@localhost \
+              am "$GITHUB_WORKSPACE"/patches/gambit-fast-call-rebound.patch
+          else
+            cp "$GITHUB_WORKSPACE"/patches/gambit-fast-call-rebound.patch /var/tmp/
+            git -C src/gambit apply --include='gambit-patches/test-fast-call-rebound.sh' \
+              /var/tmp/gambit-fast-call-rebound.patch
+          fi
+          git -C src/gambit log --oneline -2
       - name: Build
         working-directory: /var/tmp/gerbil
         run: |
-          ./configure --prefix=/var/tmp/prefix --enable-march=
+          ./configure --prefix=/var/tmp/prefix --enable-march= \
+            --with-gambit="$(git -C src/gambit rev-parse HEAD)"
           git -C src/gambit log --oneline -1
           make -j4
-      - name: Pairs and halves
+      - name: Gambit's gambit-patches tests
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil/src/gambit
+        run: |
+          fail=0
+          for t in fast-call-rebound c-entries condvar-overflow file-times host-abi \
+                   inline-host-expression raw-ownership raw-release thread-affinity; do
+            rc=0; GAMBOPT="~~=$PWD" ./gambit-patches/test-$t.sh || rc=$?
+            echo "TEST $t rc=$rc"
+            [ $rc = 0 ] || fail=1
+          done
+          exit $fail
+      - name: Is ll1 interpreted after ll1-test is imported?
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./build.sh env gxi -e '(import :gerbil/expander :std/text/parser/ll1)' -e '
+            (def (kind)
+              (let (v (##global-var-ref (##make-global-var (quote std/text/parser/ll1#ll1-skip-char*))))
+                (cond ((##interp-procedure? v) (quote interpreted))
+                      ((##closure? v) (quote closure))
+                      (else (quote compiled)))))
+            (displayln "before: " (kind))
+            (import-module "std/text/parser/ll1-test.ss" #t #t)
+            (displayln "after: " (kind))' || true
+      - name: decimal-test after ll1-test, 3 times
+        if: ${{ !cancelled() }}
         working-directory: /var/tmp/gerbil
         run: |
           ulimit -c 0
-          "$GITHUB_WORKSPACE"/check/pairs.sh "$GITHUB_WORKSPACE"/check/before-decimal.txt
+          . ./build-env.sh
+          cd src
+          fail=0
+          for i in 1 2 3; do
+            rc=0; ./build.sh env gxtest std/number/decimal-test.ss std/text/parser/ll1-test.ss || rc=$?
+            echo "PAIR $i rc=$rc"
+            [ $rc = 0 ] || fail=1
+          done
+          exit $fail
+      - name: make check
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          ulimit -c 0
+          make check

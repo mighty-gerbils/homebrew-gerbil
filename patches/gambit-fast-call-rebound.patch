@@ -1,0 +1,123 @@
+From bbb63692fa98081b0e551804c417c9df02ac5011 Mon Sep 17 00:00:00 2001
+From: Drew Crampsie <me@drewc.ca>
+Date: Mon, 28 Dec 2026 17:33:57 -0700
+Subject: [PATCH] Take the checked entry when a ##fast-call global was
+ redefined
+
+##fast-call trusts that the global still holds the procedure the caller
+was compiled against and jumps to the INTRO record before its label. When
+the global holds a closure, an interpreted procedure or an inner label,
+that record is another label, and the jump runs the wrong code. Check that
+the value is the first procedure of a host, and otherwise jump through the
+checked entry.
+---
+ gambit-patches/README.md                 | 14 +++++++
+ gambit-patches/test-fast-call-rebound.sh | 48 ++++++++++++++++++++++++
+ include/gambit.h.in                      | 12 +++++-
+ 3 files changed, 73 insertions(+), 1 deletion(-)
+ create mode 100755 gambit-patches/test-fast-call-rebound.sh
+
+diff --git a/gambit-patches/README.md b/gambit-patches/README.md
+index 40d3a937..092fb84c 100644
+--- a/gambit-patches/README.md
++++ b/gambit-patches/README.md
+@@ -270,3 +270,17 @@ was an error.
+ `tests/unit-tests/11-network/epoll.scm` runs with and without it, and changes
+ from one to the other while threads wait. To run all tests with it, set
+ `GAMBOPT=epoll=yes`.
++
++## ##fast-call on a redefined global
++
++`##fast-call` jumps to the fixed entry of a global, past the arity check.
++The global can be defined again after the caller was compiled, for example
++when the interpreter evaluates the module's source. The call now takes the
++fixed entry only when the global's value is the first procedure of a host,
++which has an INTRO record before it. A closure, an interpreted procedure or
++an inner procedure goes through the checked entry, with the number of
++arguments set. A compiled procedure of another arity that replaces it is
++still trusted.
++
++Run `gambit-patches/test-fast-call-rebound.sh` from a configured Gambit
++build directory.
+diff --git a/gambit-patches/test-fast-call-rebound.sh b/gambit-patches/test-fast-call-rebound.sh
+new file mode 100755
+index 00000000..7737313b
+--- /dev/null
++++ b/gambit-patches/test-fast-call-rebound.sh
+@@ -0,0 +1,48 @@
++#!/bin/sh
++# ##fast-call on a global that was defined again after the caller was
++# compiled: by the interpreter, with a closure, or with a procedure that
++# isn't the first of its host. Run from a configured Gambit build directory.
++set -eu
++root=$PWD
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT
++cd "$work"
++compile() {
++    "$root/gsc/gsc" -:~~bin="$root/bin",~~lib="$root/lib",~~include="$root/include" -f "$@"
++}
++
++cat > callee.scm <<'SCM'
++(declare (standard-bindings) (extended-bindings))
++(define (f x) (##fx+ x 1))
++(define (make-adder n) (lambda (x) (##fx+ n x)))
++(define inner (let () (lambda (x) (##fx- x))))
++SCM
++cat > caller.scm <<'SCM'
++(declare (standard-bindings) (extended-bindings))
++(define (call-f x) (##list (##fast-call f x)))
++(define (expect result expected)
++  (if (not (equal? result expected))
++      (error "bad result" result expected)))
++(define original f)
++(expect (call-f 41) '(42))
++(eval '(set! f (lambda (x) (* x 2))))
++(expect (call-f 21) '(42))
++(set! f (make-adder 40))
++(expect (call-f 2) '(42))
++(set! f inner)
++(expect (call-f -42) '(42))
++(set! f original)
++(expect (call-f 41) '(42))
++(display "ok")
++(newline)
++SCM
++
++for mode in -no-c-entries -c-entries; do
++    compile $mode -c callee.scm
++    compile $mode -c caller.scm
++    grep -q 'JUMPGLOFIXED' caller.c
++    compile -exe -o check callee.c caller.c
++    result=$(./check -:dq)
++    test "$result" = ok
++    echo "$mode $result"
++done
+diff --git a/include/gambit.h.in b/include/gambit.h.in
+index 30cc465a..7896307f 100644
+--- a/include/gambit.h.in
++++ b/include/gambit.h.in
+@@ -9135,9 +9135,19 @@ ___JUMPINTHOST(___NOTHING,___FIXED_ENTRY_PC(prc),lbl,host)
+   ___pc = ___FIXED_ENTRY_PC(___temp); \
+   ___HOST_PROC_UPDATE_PC_ALL \
+   ___TAIL_CALL_VOID(___LABEL_HOST_GET(___temp)(___HOST_PROC_PARAMS_ID)); }
++/* The global may have been redefined since the caller was compiled,
++   e.g. by the interpreter.  Only the first label of a host has the
++   INTRO record before it; anything else takes the checked entry. */
++#define ___IS_FIXED_ENTRY_PROC(obj) \
++(___PROCEDUREP(obj) && \
++ ___LABEL_ENTRY_GET(obj) == obj && \
++ ___TESTHEADERTAG(___SUBTYPED_TO_BODY(obj)[-___LABEL_SIZE-1],___sVECTOR))
+ #define ___JUMPGLOFIXED(nargs,i,glo) \
+ { ___SELF=___GLO(i,glo); \
+-  ___JUMPPRMFIXED(nargs,___LABEL_ENTRY_GET(___SELF)) }
++  if (___EXPECT_TRUE(___IS_FIXED_ENTRY_PROC(___SELF))) \
++    ___JUMPPRMFIXED(nargs,___SELF) \
++  else \
++    ___JUMPGLOSAFE(nargs,i,glo) }
+ #else
+ #define ___JUMPPRMFIXED(nargs,val)___JUMPPRM(nargs,val)
+ #define ___JUMPGLOFIXED(nargs,i,glo)___JUMPGLOSAFE(nargs,i,glo)
+-- 
+2.56.1
+
