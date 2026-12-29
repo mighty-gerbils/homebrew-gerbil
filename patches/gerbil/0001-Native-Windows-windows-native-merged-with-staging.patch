@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Mon, 28 Dec 2026 22:20:32 -0700
-Subject: [PATCH] Native Windows: windows-native merged with staging
+Date: Mon, 28 Dec 2026 22:31:34 -0700
+Subject: [PATCH] Build Gerbil natively on Windows
 
 ---
  configure                         |  16 +++-
@@ -318,7 +318,7 @@ index c10d8484a..235643758 100644
  
  char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index aa0998ca9..432cef9c6 100644
+index aa0998ca9..48c41f7ce 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -477,6 +477,9 @@ namespace: gxc
@@ -428,36 +428,36 @@ index aa0998ca9..432cef9c6 100644
 +         (_ (void)))
 +       phi-code))
 +
++   ;; Only names that nothing has are claimed: a file that is there is never opened, moved or
++   ;; removed. If path is the short name of another file, that is an error.
++   ;;
 +   ;; NTFS remembers a removed name for 15 seconds: a file made by the short name then gets
-+   ;; the long name that went with it. So wait when that would happen, which is rare.
++   ;; the long name that went with it. So wait and create it again, which is rare.
 +   (def (claim-file-name! path)
 +     (let* ((path (path-expand path))
 +            (dir (path-directory path))
-+            (name (path-strip-directory path))
-+            (tmp (string-append path ".tmp")))
++            (name (path-strip-directory path)))
 +       (def (listed?)
 +         (ormap (cut string-ci=? name <>) (directory-files dir)))
++       ;; => #f if there is a file; another compiler can have made it just now
 +       (def (create-file)
-+         (call-with-output-file path void))
-+       ;; path is the short name of another file; => the path of that file
-+       (def (move-owner!)
-+         (let (files (directory-files dir))
-+           (rename-file path tmp)
-+           (let (rest (directory-files dir))
-+             (path-expand (find (lambda (file) (not (member file rest))) files) dir))))
++         (with-catch
++          (lambda (exn)
++            (if (file-exists? path) #f (raise exn)))
++          (lambda ()
++            (close-port (open-output-file [path: path create: #t]))
++            #t)))
 +       (with-driver-mutex
 +        (unless (listed?)
-+          (let (owner (and (file-exists? path) (move-owner!)))
-+            (when owner (thread-sleep! 16))
-+            (create-file)
-+            (unless (listed?)
-+              (delete-file path)
-+              (thread-sleep! 16)
-+              (create-file))
-+            (when owner (rename-file tmp owner))
-+            (unless (listed?)
-+              (raise-compile-error "Windows has this file name as the short name of another file"
-+                                   path))))))))
++          (when (and (create-file) (not (listed?)))
++            (delete-file path)
++            (thread-sleep! 16)
++            (when (and (create-file) (not (listed?)))
++              (delete-file path)))
++          (unless (listed?)
++            (raise-compile-error
++             "Windows has this file name as the short name of another file; remove the compiled files of the module and compile it again"
++             path)))))))
 +  (else
 +   (defrule (claim-section-files! ctx phi-code) (void))))
 +

@@ -68,6 +68,8 @@ jobs:
         timeout-minutes: 60
       - run: ./smoke.sh 2>&1 | tee logs/smoke.log
         timeout-minutes: 20
+      - run: ./alias.sh 2>&1 | tee logs/alias.log
+        timeout-minutes: 20
 
       - if: always()
         run: cp gerbil/src/gambit/config.log gerbil/src/gambit/include/config.h logs/ || true
