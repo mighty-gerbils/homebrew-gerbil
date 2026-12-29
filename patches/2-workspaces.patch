@@ -282,7 +282,7 @@ index 79a08cf4c..4e28f5ed8 100644
  
  `gerbil env command argument ...` runs a command with the project's
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 9d84566af..a3242b2ff 100644
+index 9d84566af..d94de15cc 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -36,10 +36,12 @@
@@ -1065,7 +1065,7 @@ index 9d84566af..a3242b2ff 100644
             (next (make-hash-table)))
        (when (> round 10)
          (for (name (hash-keys requests))
-@@ -1514,25 +1850,181 @@
+@@ -1514,25 +1850,182 @@
  ;; After a dependency is removed, drop what only it needed from the lock. If its
  ;; removal can change other versions, the lock stays out of date, and the next
  ;; install resolves them.
@@ -1142,8 +1142,9 @@ index 9d84566af..a3242b2ff 100644
 +       (lambda ()
 +         (pkg-uninstall name #t)
 +         []))))
-+  (if (or (ormap (lambda (dir) (symbolic-link-here? (path-expand dir own-directory)))
-+                 ["" "pkg" "lib" "lib/static" "bin"])
++  (if (or (symbolic-link-here? own-directory)
++          (ormap (lambda (dir) (symbolic-link-here? (path-expand dir own-directory)))
++                 ["pkg" "lib" "lib/static" "bin"])
 +          (not (equal? (path-normalize* (pkg-root-dir))
 +                       (path-normalize* (path-expand "pkg" own-directory)))))
 +    (displayln "... nothing is uninstalled from " (gerbil-path) ", as other projects can use it")
@@ -1249,7 +1250,7 @@ index 9d84566af..a3242b2ff 100644
      (when here?
        (check-repository! pkg dest)
        (check-local-changes! pkg dest frozen?))
-@@ -1703,9 +2195,7 @@
+@@ -1703,9 +2196,7 @@
        plist))))
  
  (def (pkg-plist-path pkg)
@@ -1262,7 +1263,7 @@ index 9d84566af..a3242b2ff 100644
    (let* ((root (pkg-root-dir))
 diff --git a/src/tools/gxpkg/add-remove-test.ss b/src/tools/gxpkg/add-remove-test.ss
 new file mode 100644
-index 000000000..78e720428
+index 000000000..9742c1ad0
 --- /dev/null
 +++ b/src/tools/gxpkg/add-remove-test.ss
 @@ -0,0 +1,226 @@
@@ -1450,13 +1451,13 @@ index 000000000..78e720428
 +         (new-project! project)
 +         (gxpkg-process project #f "add" (url "mid"))
 +         (create-directory* (path-directory elsewhere))
-+         (rename-file (at (string-append ".gerbil/" part)) elsewhere)
-+         (create-symbolic-link elsewhere (at (string-append ".gerbil/" part)))
++         (rename-file (at part) elsewhere)
++         (create-symbolic-link elsewhere (at part))
 +         (gxpkg-process project #f "remove" "mid")
 +         (check (depend) => [])
 +         (check (map there? ["mid" "base"]) => [#t #t])
 +         (run-process ["rm" "-rf" (at ".gerbil") (test-path "elsewhere")] coprocess: void))
-+       ["pkg" "pkg/locked.test" "lib"]))
++       [".gerbil" ".gerbil/pkg" ".gerbil/pkg/locked.test" ".gerbil/lib"]))
 +
 +    (test-case "remove in a workspace"
 +      (def ws (test-path "ws"))

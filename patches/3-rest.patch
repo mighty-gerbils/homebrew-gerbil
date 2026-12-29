@@ -59,7 +59,7 @@ index 4e28f5ed8..cd07a4b52 100644
  
  `gerbil deps list` shows dependencies and `gerbil deps install` installs
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index a3242b2ff..e7694859f 100644
+index d94de15cc..d4599337d 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -40,7 +40,8 @@
@@ -132,10 +132,10 @@ index c081509d5..f14a3d662 100644
  ;; that has only the packages in its depend:, and theirs. So the result can't
 diff --git a/src/tools/gxpkg/dlx-test.ss b/src/tools/gxpkg/dlx-test.ss
 new file mode 100644
-index 000000000..c4dd039bc
+index 000000000..a9ed65d1e
 --- /dev/null
 +++ b/src/tools/gxpkg/dlx-test.ss
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,112 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +(import :std/test
@@ -206,9 +206,10 @@ index 000000000..c4dd039bc
 +                                                         (get-environment-variables)))
 +                                 check-status: (lambda (result _) (set! status (quotient result 256))))))
 +          [out status (read-file-string err)]))
-+      (def (program! version)
++      (def (program! version (bin "tool"))
 +        (publish! "tool" version ["locked.test/words"] (string-append "v" version)
-+          files: [["build.ss" . "(import :std/build-script) (defbuild-script '((exe: \"main\" bin: \"tool\")))"]
++          files: [(cons "build.ss"
++                        (string-append "(import :std/build-script) (defbuild-script '((exe: \"main\" bin: \"" bin "\")))"))
 +                  (cons "main.ss"
 +                        (string-append
 +                         "(import :words/main) (export main)\n"
@@ -238,16 +239,21 @@ index 000000000..c4dd039bc
 +      (check (car (dlx "locked.test/tool@v1")) => "(\"hi\" \"1\" () #f \"here\")")
 +      (check (car (dlx "locked.test/tool")) => "(\"hi\" \"2\" () #f \"here\")")
 +
++      ;; a program that the new version doesn't have isn't there anymore
++      (program! "3" "renamed")
++      (check (car (dlx "-u" "locked.test/tool")) => "(\"hi\" \"3\" () #f \"here\")")
++      (check (says? (caddr (dlx "-c" "tool" "locked.test/tool")) "The package has no such program") => #t)
++
 +      ;; mistakes
 +      (check (says? (caddr (dlx "locked.test/words")) "The package has no programs") => #t)
 +      (check (says? (caddr (dlx "-c" "nope" "locked.test/tool")) "The package has no such program") => #t)
 +      (check (says? (caddr (dlx "../tool")) "Invalid package name") => #t))))
 diff --git a/src/tools/gxpkg/dlx.ss b/src/tools/gxpkg/dlx.ss
 new file mode 100644
-index 000000000..b1db97a23
+index 000000000..319bcc0a1
 --- /dev/null
 +++ b/src/tools/gxpkg/dlx.ss
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,103 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; gxpkg dlx: run a program of a package that isn't in the project
@@ -264,8 +270,10 @@ index 000000000..b1db97a23
 +;; of its own in the store. Its programs contain the modules that they need.
 +(def (run-package-program spec name args program update?)
 +  (let* ((project (project-directory spec))
-+         (_ (with-file-lock project (cut prepare-project! project spec update?)))
-+         (path (find-program (path-expand ".gerbil" project) name program))
++         (path (with-file-lock project
++                 (lambda ()
++                   (prepare-project! project spec update?)
++                   (find-program (path-expand ".gerbil" project) name program))))
 +         (status 0))
 +    (run-process (cons path args)
 +                 stdin-redirection: #f stdout-redirection: #f stderr-redirection: #f
@@ -291,6 +299,8 @@ index 000000000..b1db97a23
 +      ;; if this fails, the next one starts here again
 +      (when (file-exists? ready) (delete-file ready))
 +      (create-directory* (path-expand ".gerbil" project))
++      ;; the programs of the last version, as the new one can have others
++      (run-process ["rm" "-rf" (path-expand ".gerbil/bin" project)] coprocess: void)
 +      (call-with-output-file [path: (path-expand "gerbil.pkg" project) create: 'maybe truncate: #t]
 +        (cut write [package: 'dlx depend: [spec]] <>))
 +      (install! project)
