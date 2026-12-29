@@ -15,23 +15,33 @@ owner=sample-with-a-long-name.scm
 echo "the owner" > lib/$owner
 cmd //c 'dir /x lib' | grep -i sample
 cmd //c 'if exist lib\SAMPLE~1.SCM echo yes' | grep -q yes; ok $? "SAMPLE~1.SCM is a short name here"
-for mode in "" "-S"; do
-  timeout 120 gxc.exe $mode -d lib sample.ss > out.txt 2>&1; s=$?
-  tail -5 out.txt
-  [ $s != 0 ] && [ $s != 124 ]; ok $? "gxc $mode fails ($s)"
-  grep -q 'short name of another file' out.txt; ok $? "gxc $mode says why"
+kept() {
   ls lib | grep -qx "$owner"; ok $? "the owner has its name"
   [ "$(cat lib/$owner)" = "the owner" ]; ok $? "the owner has its contents"
+}
+loads() {
+  GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe -e '(import :sample)' | grep -q loaded; ok $? "the module loads"
+}
+# without objects, there is no other place for the Scheme file
+timeout 120 gxc.exe -S -d lib sample.ss > out.txt 2>&1; s=$?
+tail -5 out.txt
+[ $s != 0 ] && [ $s != 124 ]; ok $? "gxc -S fails ($s)"
+grep -q 'short name of another file' out.txt; ok $? "gxc -S says why"
+kept
+for mode in "" "-g"; do
+  timeout 120 gxc.exe $mode -d lib sample.ss; ok $? "gxc $mode works next to the owner"
+  kept; loads
 done
-ls -l lib
+cmd //c 'dir /x lib'; ls -lR lib
 # NTFS gives a file made now with the short name the long name of the removed one
 rm lib/$owner
-start=$SECONDS
-timeout 120 gxc.exe -s -d lib sample.ss; ok $? "gxc works without the owner, $((SECONDS - start)) s"
+timeout 120 gxc.exe -d lib sample.ss; ok $? "gxc works without the owner"
+! ls lib | grep -qx "$owner"; ok $? "the removed name isn't there"
+loads
+sleep 16
+timeout 120 gxc.exe -d lib sample.ss; ok $? "gxc works later"
 ls lib | grep -qix 'sample~1.scm'; ok $? "sample~1.scm is there"
-! ls lib | grep -qx "$owner"; ok $? "the removed name isn't"
-ls -l lib
-GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe -e '(import :sample)' | grep -q loaded; ok $? "the module loads"
+loads
 # the name of a tool in capitals
 echo '(displayln "started by " (path-strip-directory (car (command-line))))' > name.ss
 for name in gxi.exe GXI.EXE gxi.EXE GXI; do

@@ -1,34 +1,34 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Mon, 28 Dec 2026 22:33:43 -0700
+Date: Mon, 28 Dec 2026 23:51:52 -0700
 Subject: [PATCH] Build Gerbil natively on Windows
 
 ---
- configure                         |  16 +++-
+ configure                         |  16 ++-
  doc/doc-index.ss                  |   4 +-
- src/build.sh                      |  67 ++++++++++----
+ src/build.sh                      |  67 ++++++++++---
  src/build/build-bach.ss           |   2 +
  src/build/build-libgerbil.ss      |   2 +-
  src/gerbil/boot-gxi.c             |  17 ++++
- src/gerbil/compiler/driver.ss     | 131 ++++++++++++++++++++++------
+ src/gerbil/compiler/driver.ss     | 156 +++++++++++++++++++++++-------
  src/gerbil/expander/root.ss       |   2 +
  src/gerbil/gxc-main.ss            |   2 +-
- src/gerbil/launcher.c             |  65 ++++++++++++++
+ src/gerbil/launcher.c             |  65 +++++++++++++
  src/gerbil/main.ss                |   8 +-
  src/gerbil/runtime/init.ss        |   8 +-
  src/gerbil/runtime/util.ss        |   8 +-
  src/std/build-std.ss              |   7 +-
- src/std/build-windows.ss          |  71 +++++++++++++++
+ src/std/build-windows.ss          |  71 ++++++++++++++
  src/std/io/api.ss                 |  24 +++--
  src/std/io/interface.ss           |  12 ++-
- src/std/make.ss                   | 140 +++++++++++++++++++++++-------
- src/std/os/error.ss               |   5 ++
- src/std/os/process-signal-test.ss |  49 +++++++++++
+ src/std/make.ss                   | 140 +++++++++++++++++++++------
+ src/std/os/error.ss               |   5 +
+ src/std/os/process-signal-test.ss |  49 ++++++++++
  src/std/os/process.ss             |   5 +-
  src/std/time/date.ss              |  14 +--
  src/tools/build-spec.ss           |   8 +-
- src/tools/workspace.ss            |  15 +++-
- 24 files changed, 574 insertions(+), 108 deletions(-)
+ src/tools/workspace.ss            |  15 ++-
+ 24 files changed, 593 insertions(+), 114 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/os/process-signal-test.ss
@@ -318,7 +318,7 @@ index c10d8484a..235643758 100644
  
  char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index aa0998ca9..48c41f7ce 100644
+index aa0998ca9..e2b091993 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -477,6 +477,9 @@ namespace: gxc
@@ -404,41 +404,63 @@ index aa0998ca9..48c41f7ce 100644
  
  (def (writable-lock-path? lock-path)
    (with-catch
-@@ -1142,8 +1164,59 @@ namespace: gxc
+@@ -1136,14 +1158,77 @@ namespace: gxc
+                           (current-compile-debug #f))
+              (compile-scm-file (compile-output-file phi-ctx n ".scm")
+                                code #t #f))
+-           (compile-scm-file (compile-output-file ctx n ".scm")
+-                             code #t))))))
++           (let (path (compile-output-file ctx n ".scm"))
++             (cond
++              ((hash-get other-files n)
++               => (lambda (other)
++                    (compile-scm-file other code #t #t (path-directory path))))
++              (else
++               (compile-scm-file path code #t)))))))))
++
++  ;; sections whose Scheme file can't have its usual name: number -> path
++  (def other-files (make-hash-table))
+ 
    (let ((values ssi-code phi-code)
          (generate-meta-code ctx))
      (compile-ssi ssi-code)
-+    (claim-section-files! ctx phi-code)
++    (claim-section-files! ctx phi-code other-files)
      (for-each compile-phi phi-code)))
  
 +;; On most Windows PCs, C: gives a long name a short one too: module~0~types.scm can be
 +;; MODULE~1.SCM, and writing module~1.scm would then overwrite it. A file that is there
-+;; before keeps its name to itself, so create those of the syntax sections first. gsc picks
-+;; an unused name for the object file.
++;; before keeps its name to itself, so create those of the syntax sections first. If a name is
++;; taken, that file stays as it is, and the Scheme file of the section goes in a directory of
++;; its own, where all names are short. gsc picks an unused name for the object file.
 +(cond-expand
 +  ((or windows mingw64 mingw32)
-+   (def (claim-section-files! ctx phi-code)
++   (def (claim-section-files! ctx phi-code other-files)
 +     (for-each
 +       (match <>
 +         ([_ _ (? number? n) _]
-+          (claim-file-name! (compile-output-file ctx n ".scm"))
-+          ;; one gsc at a time doesn't mix up its .c files
-+          (when (or (current-compile-native-job-collector) (current-compile-parallel))
-+            (claim-file-name! (compile-output-file ctx n ".c"))))
++          (let (path (compile-output-file ctx n ".scm"))
++            (unless (and (claim-file-name! path)
++                         ;; one gsc at a time doesn't mix up its .c files
++                         (or (not (or (current-compile-native-job-collector) (current-compile-parallel)))
++                             (claim-file-name! (compile-output-file ctx n ".c"))
++                             ;; not an empty one for the loader
++                             (begin (remove-output-file path) #f)))
++              ;; the loader looks for Scheme files without objects next to those of the module
++              (unless (or (current-compile-native-job-collector) (current-compile-invoke-gsc))
++                (raise-compile-error "Windows has this file name as the short name of another file" path))
++              (let (dir (path-expand "~short" (path-directory path)))
++                (with-driver-mutex (create-directory* dir))
++                (hash-put! other-files n (path-expand (path-strip-directory path) dir))))))
 +         (_ (void)))
 +       phi-code))
 +
-+   ;; Only names that nothing has are claimed: a file that is there is never opened, moved or
-+   ;; removed. If path is the short name of another file, that is an error.
-+   ;;
-+   ;; NTFS remembers a removed name for 15 seconds: a file made by the short name then gets
-+   ;; the long name that went with it. So wait and create it again, which is rare.
++   ;; => #f if path is the short name of another file. That file is never opened, moved or removed.
 +   (def (claim-file-name! path)
 +     (let* ((path (path-expand path))
 +            (dir (path-directory path))
 +            (name (path-strip-directory path)))
 +       (def (listed?)
-+         (ormap (cut string-ci=? name <>) (directory-files dir)))
++         (and (ormap (cut string-ci=? name <>) (directory-files dir)) #t))
 +       ;; => #f if there is a file; another compiler can have made it just now
 +       (def (create-file)
 +         (with-catch
@@ -448,23 +470,40 @@ index aa0998ca9..48c41f7ce 100644
 +            (close-port (open-output-file [path: path create: #t]))
 +            #t)))
 +       (with-driver-mutex
-+        (unless (listed?)
-+          (when (and (create-file) (not (listed?)))
-+            (delete-file path)
-+            (thread-sleep! 16)
-+            (when (and (create-file) (not (listed?)))
-+              (delete-file path)))
-+          (unless (listed?)
-+            (raise-compile-error
-+             "Windows has this file name as the short name of another file; remove the compiled files of the module and compile it again"
-+             path)))))))
++        (or (listed?)
++            (let (created? (create-file))
++              (or (listed?)
++                  (begin
++                    ;; NTFS remembers a removed name for 15 seconds: a file made by the short
++                    ;; name then gets the long name that went with it.
++                    (when created? (delete-file path))
++                    #f))))))))
 +  (else
-+   (defrule (claim-section-files! ctx phi-code) (void))))
++   (defrule (claim-section-files! ctx phi-code other-files) (void))))
 +
  ;; Associate the sidecar with this expansion only after it is published.
  (def (compile-ssxi-code (ctx :- module-context) records)
    (let (path (compile-output-file ctx #f ".ssxi"))
-@@ -1256,15 +1329,19 @@ namespace: gxc
+@@ -1169,7 +1254,8 @@ namespace: gxc
+     (reverse (unbox modules))))
+ 
+ ;;; utilities
+-(def (compile-scm-file path code (phi? #f) (inline? phi?))
++;; The object file goes in output-dir, or next to path.
++(def (compile-scm-file path code (phi? #f) (inline? phi?) (output-dir #f))
+   (verbose "compile " path)
+   (with-output-to-scheme-file path
+     (lambda ()
+@@ -1181,7 +1267,7 @@ namespace: gxc
+           ,@(if inline? '((inlining-limit 200)) '())))
+       (pretty-print code)))
+   (when (or (current-compile-native-job-collector) (current-compile-invoke-gsc))
+-    (let (job (make-native-compile-job path phi?))
++    (let (job (make-native-compile-job path phi? output-dir))
+       (cond
+        ((current-compile-native-job-collector) => (cut <> job))
+        ((current-compile-parallel) (queue-native-compile-job! job))
+@@ -1256,15 +1342,19 @@ namespace: gxc
                                    " -I " (shell-quote user-staticdir))]))
  
  ;; Gambit evaluates -cc-options in a shell command, so a path in them must be
@@ -491,6 +530,21 @@ index aa0998ca9..48c41f7ce 100644
  
  (def (gcc-ld-options)
      (let lp ((rest (current-compile-gsc-options)) (opts []))
+@@ -1281,12 +1371,12 @@ namespace: gxc
+ (def (not-string-empty? str)
+   (not (string-empty? str)))
+ 
+-(def (make-native-compile-job path phi?)
++(def (make-native-compile-job path phi? (output-dir #f))
+   (let ((gsc-link-opts (gsc-link-options phi?))
+         (gsc-cc-opts (gsc-cc-options phi?))
+         (gsc-ld-opts (gsc-ld-options phi?)))
+     ['gsc 1 path (current-directory) (gerbil-gsc)
+-     [gsc-cc-opts ... gsc-ld-opts ... gsc-link-opts ...]]))
++     [(if output-dir ["-o" output-dir] []) ... gsc-cc-opts ... gsc-ld-opts ... gsc-link-opts ...]]))
+ 
+ (def (execute-native-compile-job! job (run invoke))
+   => :void
 diff --git a/src/gerbil/expander/root.ss b/src/gerbil/expander/root.ss
 index 53900593c..23d77c20b 100644
 --- a/src/gerbil/expander/root.ss
