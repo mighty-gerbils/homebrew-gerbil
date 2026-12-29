@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Mon, 28 Dec 2026 19:11:30 -0700
+Date: Mon, 28 Dec 2026 20:21:54 -0700
 Subject: [PATCH] Native Windows: windows-native merged with staging
 
 ---
@@ -317,10 +317,10 @@ index c10d8484a..235643758 100644
  
  char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index 340c2941a..a98fb9acf 100644
+index aa0998ca9..432cef9c6 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
-@@ -467,6 +467,9 @@ namespace: gxc
+@@ -477,6 +477,9 @@ namespace: gxc
    (def system-options
      (cond-expand
       ((or freebsd netbsd) ["-lutil" "-lm" "-lpthread"])
@@ -330,7 +330,7 @@ index 340c2941a..a98fb9acf 100644
       (else ["-ldl" "-lm"])))
    (let loop ((rest modules) (cc []) (ld system-options))
      (match rest
-@@ -510,13 +513,6 @@ namespace: gxc
+@@ -520,13 +523,6 @@ namespace: gxc
          (else (reverse result))))
      options))
  
@@ -344,7 +344,7 @@ index 340c2941a..a98fb9acf 100644
  (def (make-atomic-temp-path target)
    (string-append (path-strip-extension target)
                   ".tmp."
-@@ -549,19 +545,45 @@ namespace: gxc
+@@ -559,19 +555,45 @@ namespace: gxc
               (cons "env" (append dyld args)))))))))
     (else args)))
  
@@ -403,7 +403,7 @@ index 340c2941a..a98fb9acf 100644
  
  (def (writable-lock-path? lock-path)
    (with-catch
-@@ -1132,8 +1154,59 @@ namespace: gxc
+@@ -1142,8 +1164,59 @@ namespace: gxc
    (let ((values ssi-code phi-code)
          (generate-meta-code ctx))
      (compile-ssi ssi-code)
@@ -463,7 +463,7 @@ index 340c2941a..a98fb9acf 100644
  ;; Associate the sidecar with this expansion only after it is published.
  (def (compile-ssxi-code (ctx :- module-context) records)
    (let (path (compile-output-file ctx #f ".ssxi"))
-@@ -1246,15 +1319,19 @@ namespace: gxc
+@@ -1256,15 +1329,19 @@ namespace: gxc
                                    " -I " (shell-quote user-staticdir))]))
  
  ;; Gambit evaluates -cc-options in a shell command, so a path in them must be
@@ -815,7 +815,7 @@ index 18ac99850..19bd1e4b0 100644
 +   (import ./interface/socket)
 +   (export (import: ./interface/socket))))
 diff --git a/src/std/make.ss b/src/std/make.ss
-index 3cd0d1832..bf52cb71e 100644
+index f71fb756a..a79f31284 100644
 --- a/src/std/make.ss
 +++ b/src/std/make.ss
 @@ -451,10 +451,16 @@ TODO:
