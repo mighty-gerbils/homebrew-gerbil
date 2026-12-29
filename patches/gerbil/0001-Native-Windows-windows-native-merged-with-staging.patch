@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Mon, 28 Dec 2026 09:51:59 -0700
+Date: Mon, 28 Dec 2026 19:11:30 -0700
 Subject: [PATCH] Native Windows: windows-native merged with staging
 
 ---
@@ -317,10 +317,10 @@ index c10d8484a..235643758 100644
  
  char **gxi_argv(char *gerbil_home, char *runtime_opts, int argc, char **argv) {
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index d03607e38..4ead564c0 100644
+index 340c2941a..a98fb9acf 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
-@@ -436,6 +436,9 @@ namespace: gxc
+@@ -467,6 +467,9 @@ namespace: gxc
    (def system-options
      (cond-expand
       ((or freebsd netbsd) ["-lutil" "-lm" "-lpthread"])
@@ -330,7 +330,7 @@ index d03607e38..4ead564c0 100644
       (else ["-ldl" "-lm"])))
    (let loop ((rest modules) (cc []) (ld system-options))
      (match rest
-@@ -479,13 +482,6 @@ namespace: gxc
+@@ -510,13 +513,6 @@ namespace: gxc
          (else (reverse result))))
      options))
  
@@ -344,7 +344,7 @@ index d03607e38..4ead564c0 100644
  (def (make-atomic-temp-path target)
    (string-append (path-strip-extension target)
                   ".tmp."
-@@ -518,19 +514,45 @@ namespace: gxc
+@@ -549,19 +545,45 @@ namespace: gxc
               (cons "env" (append dyld args)))))))))
     (else args)))
  
@@ -403,7 +403,7 @@ index d03607e38..4ead564c0 100644
  
  (def (writable-lock-path? lock-path)
    (with-catch
-@@ -1100,8 +1122,59 @@ namespace: gxc
+@@ -1132,8 +1154,59 @@ namespace: gxc
    (let ((values ssi-code phi-code)
          (generate-meta-code ctx))
      (compile-ssi ssi-code)
@@ -460,10 +460,10 @@ index d03607e38..4ead564c0 100644
 +  (else
 +   (defrule (claim-section-files! ctx phi-code) (void))))
 +
- ;; Publish the complete sidecar by renaming a temporary file. Associate it with
- ;; this expansion only after the rename succeeds.
+ ;; Associate the sidecar with this expansion only after it is published.
  (def (compile-ssxi-code (ctx :- module-context) records)
-@@ -1219,15 +1292,19 @@ namespace: gxc
+   (let (path (compile-output-file ctx #f ".ssxi"))
+@@ -1246,15 +1319,19 @@ namespace: gxc
                                    " -I " (shell-quote user-staticdir))]))
  
  ;; Gambit evaluates -cc-options in a shell command, so a path in them must be
@@ -815,10 +815,10 @@ index 18ac99850..19bd1e4b0 100644
 +   (import ./interface/socket)
 +   (export (import: ./interface/socket))))
 diff --git a/src/std/make.ss b/src/std/make.ss
-index 59f5939b5..64a7d94f6 100644
+index 3cd0d1832..bf52cb71e 100644
 --- a/src/std/make.ss
 +++ b/src/std/make.ss
-@@ -450,10 +450,16 @@ TODO:
+@@ -451,10 +451,16 @@ TODO:
      (unless (null? pids)
        ;; No Scheme thread is interrupted while it may hold a lock.
        (let (process (open-process
@@ -839,7 +839,7 @@ index 59f5939b5..64a7d94f6 100644
          (process-status process)
          (close-port process)))))
  
-@@ -493,8 +499,60 @@ TODO:
+@@ -494,8 +500,60 @@ TODO:
  (def (compiler-process-command (paths : List)
                                 (arguments : List))
    => List
@@ -902,7 +902,7 @@ index 59f5939b5..64a7d94f6 100644
  
  ;; Both compiler modes share ownership, cancellation, logs and result files.
  ;; Commands are argv lists, never interpolated shell programs.
-@@ -506,20 +564,16 @@ TODO:
+@@ -507,20 +565,16 @@ TODO:
    (def log (string-append stem ".log"))
    (def result-file (string-append stem ".result"))
    (create-directory* (path-directory stem))
@@ -927,7 +927,7 @@ index 59f5939b5..64a7d94f6 100644
         (show-process-output srcpath log status)
         (unless (zero? status)
           (if native?
-@@ -614,14 +668,20 @@ TODO:
+@@ -615,14 +669,20 @@ TODO:
          (reverse! order))))
     (else [paths])))
  
@@ -956,7 +956,7 @@ index 59f5939b5..64a7d94f6 100644
  if command -v flock >/dev/null 2>&1; then
    set -- flock -n
  elif command -v lockf >/dev/null 2>&1; then
-@@ -632,15 +692,15 @@ else
+@@ -633,15 +693,15 @@ else
  fi
  mkdir -p \"$dir\" || exit 1
  exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
@@ -981,7 +981,7 @@ index 59f5939b5..64a7d94f6 100644
  
  ;; Forward literal setting keywords through the ordinary variadic entry.
  ;; make-build checks the build specification after make-settings consumes them.
-@@ -1197,7 +1257,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
+@@ -1198,7 +1258,7 @@ exec \"$@\" \"$dir/lock\" /bin/sh -c 'echo locked; IFS= read -r line || :'"
            (path-expand "lib/_gambit#.scm"
                         (getenv "GERBIL_BUILD_PREFIX" (gerbil-home))))
           (include-gambit-sharp
@@ -1133,7 +1133,7 @@ index fa07e7cad..71a071a6c 100644
       (inexact->exact (floor (time->seconds (current-time)))))
  
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index 6392af834..223a177dd 100644
+index a820db165..ddc6848a1 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
 @@ -1,6 +1,6 @@
@@ -1144,7 +1144,7 @@ index 6392af834..223a177dd 100644
    `("env"
      "gxrun"
      "gxensemble/options"
-@@ -29,3 +29,9 @@
+@@ -30,3 +30,9 @@
      "gxhttpd/config"
      "gxhttpd/server"
      "gxhttpd"))
