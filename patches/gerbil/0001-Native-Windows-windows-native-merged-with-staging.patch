@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Mon, 28 Dec 2026 20:21:54 -0700
+Date: Mon, 28 Dec 2026 22:20:32 -0700
 Subject: [PATCH] Native Windows: windows-native merged with staging
 
 ---
@@ -27,16 +27,17 @@ Subject: [PATCH] Native Windows: windows-native merged with staging
  src/std/os/process.ss             |   5 +-
  src/std/time/date.ss              |  14 ++--
  src/tools/build-spec.ss           |   8 +-
- 23 files changed, 546 insertions(+), 105 deletions(-)
+ src/tools/workspace.ss            |  15 +++-
+ 24 files changed, 558 insertions(+), 108 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/os/process-signal-test.ss
 
 diff --git a/configure b/configure
-index dd7d6496d..6331abe20 100755
+index f7ea03b0e..eb1cc5f9a 100755
 --- a/configure
 +++ b/configure
-@@ -147,6 +147,20 @@ else
+@@ -150,6 +150,20 @@ else
      readonly rpath_sep="="
  fi
  
@@ -57,7 +58,7 @@ index dd7d6496d..6331abe20 100755
  case $(uname) in
      OpenBSD)
          gambit_march=""
-@@ -158,7 +172,7 @@ esac
+@@ -161,7 +175,7 @@ esac
  
  gerbil_shared=f
  gambit_tag="${default_gambit_tag}"
@@ -1133,7 +1134,7 @@ index fa07e7cad..71a071a6c 100644
       (inexact->exact (floor (time->seconds (current-time)))))
  
 diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
-index a820db165..ddc6848a1 100644
+index 254e6d1e3..bdc0a2014 100644
 --- a/src/tools/build-spec.ss
 +++ b/src/tools/build-spec.ss
 @@ -1,6 +1,6 @@
@@ -1141,10 +1142,10 @@ index a820db165..ddc6848a1 100644
  ;;; The loadable tools and their static objects must cover the same modules.
 -(def tool-modules
 +(def all-tool-modules
-   `("env"
+   `("workspace"
+     "env"
      "gxrun"
-     "gxensemble/options"
-@@ -30,3 +30,9 @@
+@@ -32,3 +32,9 @@
      "gxhttpd/config"
      "gxhttpd/server"
      "gxhttpd"))
@@ -1152,5 +1153,41 @@ index a820db165..ddc6848a1 100644
 +(def tool-modules
 +  (cond-expand
 +    ;; the others need the sockets, processes and raw files of :std
-+    (windows '("env" "gxrun" "gxdoc" "gxprof"))
++    (windows '("workspace" "env" "gxrun" "gxdoc" "gxprof"))
 +    (else all-tool-modules)))
+diff --git a/src/tools/workspace.ss b/src/tools/workspace.ss
+index 88055f774..fd2776465 100644
+--- a/src/tools/workspace.ss
++++ b/src/tools/workspace.ss
+@@ -29,11 +29,18 @@
+ (def (manifest? dir)
+   (file-exists? (path-expand "gerbil.pkg" dir)))
+ 
+-;; Absolute, without a / at the end, except for the root of the file system.
++;; Absolute, without a / at the end, except for the root of the file system. On Windows
++;; C: isn't the root of the drive, but its current directory.
+ (def (directory-path dir)
+   (let* ((path (path-normalize dir))
+          (stripped (path-strip-trailing-directory-separator path)))
+-    (if (string-empty? stripped) path stripped)))
++    (if (equal? stripped (path-volume path)) path stripped)))
++
++;; What path-normalize puts between the directories.
++(def directory-separator
++  (cond-expand
++    (windows "\\")
++    (else "/")))
+ 
+ (def (parent-directory path)
+   (directory-path (path-directory path)))
+@@ -86,7 +93,9 @@
+   (def (inside? dir)
+     (let (path (real-path dir))
+       (or (and (not (equal? path real-root))
+-               (string-prefix? (if (string-suffix? "/" real-root) real-root (string-append real-root "/"))
++               (string-prefix? (if (string-suffix? directory-separator real-root)
++                                 real-root
++                                 (string-append real-root directory-separator))
+                                path))
+           (reject "A directory in workspace: is outside of the workspace" dir))))
+   (def (trusted? dir)
