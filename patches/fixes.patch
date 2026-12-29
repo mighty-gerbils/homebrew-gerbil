@@ -17,7 +17,7 @@ index 0bf7d45eb..9ad90f6e2 100644
  compiler with `make stage1`. That build still uses the bootstrap compiler for the
  core. Save any local changes in `src/bootstrap` before regenerating it. Run
 diff --git a/Makefile b/Makefile
-index 94e723c08..c260b4653 100644
+index 01036a8c8..b1f749b6b 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -40,6 +40,10 @@ libgerbil:
@@ -31,17 +31,17 @@ index 94e723c08..c260b4653 100644
  rebootstrap:
  	$(BUILD) env ./bootstrap.sh
  
-@@ -111,4 +115,4 @@ real-clean:
+@@ -113,4 +117,4 @@ real-clean:
  	rm -rf bootstrap
  	cd src/gambit && make real-clean
  
 -.PHONY: all build alpine-image release install boot stage0 stage1 stdlib tools rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
 +.PHONY: all build alpine-image release install boot stage0 stage1 stdlib tools js rebootstrap repl bash check doc doc-pages doc-index doc-check doc-examples doc-app stdlib-clean tools-clean mostly-clean boot-clean clean real-clean
 diff --git a/src/build.sh b/src/build.sh
-index 0a6aa7754..e74666258 100755
+index bbe8180c9..2c2ce07a0 100755
 --- a/src/build.sh
 +++ b/src/build.sh
-@@ -418,6 +418,14 @@ build_tools () {
+@@ -453,6 +453,14 @@ build_tools () {
    link_tools
  }
  
@@ -56,15 +56,15 @@ index 0a6aa7754..e74666258 100755
  link_tools () {
    gxi ./build/build-libgerbil.ss tools || die
    for tool in tools/gx*.ss; do
-@@ -475,6 +483,7 @@ build_gerbil() {
-   build_libgerbil  || die
-   build_lang       || die
+@@ -512,6 +520,7 @@ build_gerbil() {
+     build_lang      || die
+   fi
    build_tools      || die
 +  build_js         || die
  }
  
  ## handling command line
-@@ -530,6 +539,9 @@ else
+@@ -567,6 +576,9 @@ else
        "tools")
           build_tools || die
           ;;
@@ -74,7 +74,7 @@ index 0a6aa7754..e74666258 100755
        "tags")
           build_tags || die
           ;;
-@@ -552,7 +564,7 @@ else
+@@ -589,7 +601,7 @@ else
        *)
           feedback_err "Unknown command."
           feedback_err \
@@ -112,10 +112,10 @@ index 58c015c6f..c26965d0d 100644
  - `(execute-native-compile-job! job [run])` executes one job in its
    recorded directory. An optional runner receives the program and a
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index aa0998ca9..f908c2b14 100644
+index 0ea18f03d..a95f91088 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
-@@ -15,14 +15,14 @@ namespace: gxc
+@@ -16,14 +16,14 @@ namespace: gxc
  (export compile-module compile-exe
          compile-module-source source-build-outputs source-build-native-jobs
          execute-native-compile-job! queue-native-compile-job!
@@ -132,7 +132,7 @@ index aa0998ca9..f908c2b14 100644
  
  (def default-gerbil-gsc
    (path-expand "gsc" (path-expand "bin" (path-expand "~~"))))
-@@ -222,18 +222,136 @@ namespace: gxc
+@@ -223,18 +223,136 @@ namespace: gxc
       (ModuleDependencies id imports files))
      (else (error "invalid module dependencies" datum))))
  
@@ -275,7 +275,7 @@ index aa0998ca9..f908c2b14 100644
  
  (def (dependency-graph-modules packet)
    (match packet
-@@ -422,11 +540,11 @@ namespace: gxc
+@@ -423,11 +541,11 @@ namespace: gxc
                     (current-compile-context `((compile-module ,srcpath)))
                     (current-compile-identifiers (make-bound-identifier-table))
                     (current-compile-parallel parallel?)
@@ -290,7 +290,7 @@ index aa0998ca9..f908c2b14 100644
  
  (def (compile-exe srcpath (opts []))
    (unless (string? srcpath)
-@@ -446,8 +564,6 @@ namespace: gxc
+@@ -447,8 +565,6 @@ namespace: gxc
        (with-driver-mutex (create-directory* outdir)))
      (parameterize ((current-compile-output-dir outdir)
                     (current-compile-invoke-gsc invoke-gsc?)
@@ -299,7 +299,7 @@ index aa0998ca9..f908c2b14 100644
                     (current-compile-fixnum-bounds (target-fixnum-bounds target opts))
                     (current-compile-gsc-options gsc-options)
                     (current-compile-keep-scm keep-scm?)
-@@ -464,13 +580,80 @@ namespace: gxc
+@@ -465,13 +581,80 @@ namespace: gxc
                     (current-compile-parallel parallel?)
                     (current-expander-compiling? #t))
        (verbose "compile exe " srcpath)
@@ -381,7 +381,7 @@ index aa0998ca9..f908c2b14 100644
  (def (module-build-options (modules : List))
    ;; The first datum in a .ldd is the linker argument list. A second,
    ;; optional string holds the module's -cc-options for whole-program builds.
-@@ -609,8 +792,10 @@ namespace: gxc
+@@ -632,8 +815,10 @@ namespace: gxc
    (def (replace-extension path ext)
      (string-append (path-strip-extension path) ext))
  
@@ -393,7 +393,7 @@ index aa0998ca9..f908c2b14 100644
  
    (def (replace-extension-with-object path)
      (replace-extension path compiler-obj-suffix))
-@@ -618,7 +803,7 @@ namespace: gxc
+@@ -641,7 +826,7 @@ namespace: gxc
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm?        (current-compile-keep-scm))
             (gerbil-home      (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
@@ -402,7 +402,7 @@ index aa0998ca9..f908c2b14 100644
             (gerbil-staticdir (path-expand "static" gerbil-libdir))
             (modules          (resolve-link-modules ctx gerbil-libdir #t))
             (link-modules     (filter-map cdr modules))
-@@ -626,8 +811,10 @@ namespace: gxc
+@@ -649,8 +834,10 @@ namespace: gxc
             (output-scm       (path-expand output-scm))
             (output-c         (replace-extension-with-c output-scm))
             (output-o         (replace-extension-with-object output-scm))
@@ -414,7 +414,7 @@ index aa0998ca9..f908c2b14 100644
             (gsc-link-opts    (gsc-link-options))
             (gambit-sharp     (path-expand "lib/_gambit#.scm" gerbil-home))
             (include-gambit-sharp (include-source gambit-sharp))
-@@ -637,7 +824,10 @@ namespace: gxc
+@@ -660,7 +847,10 @@ namespace: gxc
                (if (gerbil-runtime-smp?)
                  (cons* "-e" "(define-cond-expand-feature|enable-smp|)" base)
                  base)))
@@ -426,7 +426,7 @@ index aa0998ca9..f908c2b14 100644
             (gsc-cc-opts      (gsc-cc-options static: #f))
             (gsc-static-opts  (gsc-static-include-options gerbil-staticdir))
             (output-ld-opts   (gcc-ld-options))
-@@ -678,42 +868,53 @@ namespace: gxc
+@@ -701,42 +891,53 @@ namespace: gxc
                            ["-obj" "-o" output cc ... gsc-cc-opts ... gsc-static-opts ... input]))
                        (cond
                         ;; Reuse depends on freshness, independently of who owns the ID.
@@ -496,7 +496,7 @@ index aa0998ca9..f908c2b14 100644
                      (when (and private (file-exists? private))
                        (delete-directory* private))))))
            (if (current-compile-parallel)
-@@ -751,6 +952,9 @@ namespace: gxc
+@@ -774,6 +975,9 @@ namespace: gxc
      (let ((mod-main (find-runtime-symbol ctx 'main))
            (reset-decl (reset-declare))
            (user-decl (user-declare)))
@@ -506,7 +506,7 @@ index aa0998ca9..f908c2b14 100644
        (for-each
          (lambda (dep)
            (write '(##namespace ("")))
-@@ -796,15 +1000,16 @@ namespace: gxc
+@@ -819,15 +1023,16 @@ namespace: gxc
  
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm? (current-compile-keep-scm))
@@ -526,7 +526,7 @@ index aa0998ca9..f908c2b14 100644
             (output-o_ (string-append output-base (string-append "_" compiler-obj-suffix)))
             (gsc-link-opts (gsc-link-options))
             (gsc-cc-opts (gsc-cc-options static: #t))
-@@ -817,7 +1022,9 @@ namespace: gxc
+@@ -840,7 +1045,9 @@ namespace: gxc
                 "-e" include-gambit-sharp]
                ["-e" include-gambit-sharp]))
             (gsc-link-opts
@@ -537,7 +537,7 @@ index aa0998ca9..f908c2b14 100644
             (rpath
              (gerbil-rpath gerbil-libdir)))
        (with-driver-mutex (create-directory* (path-directory output-bin)))
-@@ -828,17 +1035,21 @@ namespace: gxc
+@@ -851,17 +1058,21 @@ namespace: gxc
                (lambda ()
                  (invoke (gerbil-gsc)
                          ["-link" "-o" output-c_ gsc-link-opts ... output-scm])
@@ -569,7 +569,7 @@ index aa0998ca9..f908c2b14 100644
            (if (current-compile-parallel)
              (add-compile-job! compile-it)
              (compile-it))))))
-@@ -874,7 +1085,7 @@ namespace: gxc
+@@ -897,7 +1108,7 @@ namespace: gxc
              ;; this might have changed if we programmatically set it
              ;; can happen in tests
              (if user-libpath
@@ -578,7 +578,7 @@ index aa0998ca9..f908c2b14 100644
                  (if (member user-libpath dirs)
                    dirs
                    (cons user-libpath dirs)))
-@@ -891,7 +1102,17 @@ namespace: gxc
+@@ -914,7 +1125,17 @@ namespace: gxc
  ;; builtin IDs of empty re-exports, but omit them from the native inputs.
  (def (resolve-link-modules ctx libdir separate?)
    (def staticdir (path-expand "static" libdir))
@@ -597,7 +597,7 @@ index aa0998ca9..f908c2b14 100644
    (def seen (make-hash-table))
    (def result [])
  
-@@ -934,7 +1155,12 @@ namespace: gxc
+@@ -957,7 +1178,12 @@ namespace: gxc
            (when (equal? (path-extension path) ".ssi")
              (let* ((owner (module-file-id (expander-context-id mod)))
                     (ssi (string-append (module-id->path-string owner) ".ssi")))
@@ -611,19 +611,18 @@ index aa0998ca9..f908c2b14 100644
        (unless (hash-get seen id)
          (hash-put! seen id #t)
          (let* ((scm (resolve id))
-@@ -1180,7 +1406,10 @@ namespace: gxc
+@@ -1267,7 +1493,9 @@ namespace: gxc
            (extended-bindings)
            ,@(if inline? '((inlining-limit 200)) '())))
        (pretty-print code)))
 -  (when (or (current-compile-native-job-collector) (current-compile-invoke-gsc))
 +  ;; A module only has native objects for target C. For js its code stays Scheme: -exe or a
 +  ;; loader makes the JavaScript, and the compiler runs the code of the macros from the .scm.
-+  (when (and (eq? (current-compilation-target) 'C)
-+             (or (current-compile-native-job-collector) (current-compile-invoke-gsc)))
-     (let (job (make-native-compile-job path phi?))
++  (when (native-phase-section?)
+     (let (job (make-native-compile-job path phi? output-dir))
        (cond
         ((current-compile-native-job-collector) => (cut <> job))
-@@ -1197,7 +1426,8 @@ namespace: gxc
+@@ -1284,7 +1512,8 @@ namespace: gxc
        ([opt . rest]
         (lp rest (cons opt opts)))
        (else
@@ -633,7 +632,7 @@ index aa0998ca9..f908c2b14 100644
           ["-debug-source" "-track-scheme" (reverse opts) ...]
           (reverse opts))))))
  
-@@ -1346,7 +1576,9 @@ namespace: gxc
+@@ -1437,7 +1666,9 @@ namespace: gxc
    (cond
     ((pgetq output-file: opts))
     (else
@@ -745,7 +744,7 @@ index 994fc8bdc..92714e97f 100644
  
  ;; Language hooks live at phase one. Resolve through the prelude so
 diff --git a/src/gerbil/gxc-main.ss b/src/gerbil/gxc-main.ss
-index e3124080a..4e23ee538 100644
+index 326b63fd4..13e083fa3 100644
 --- a/src/gerbil/gxc-main.ss
 +++ b/src/gerbil/gxc-main.ss
 @@ -7,7 +7,8 @@
@@ -787,7 +786,7 @@ index e3124080a..4e23ee538 100644
       ((pgetq dependencies: opts)
        (gxc-write-dependencies files opts))
 diff --git a/src/gerbil/js/AGENTS.md b/src/gerbil/js/AGENTS.md
-index 08b1a9ce8..b3816ad7e 100644
+index 98dab9f93..cc4790a52 100644
 --- a/src/gerbil/js/AGENTS.md
 +++ b/src/gerbil/js/AGENTS.md
 @@ -136,6 +136,7 @@ Give it a branch for each target:
@@ -818,7 +817,7 @@ index 08b1a9ce8..b3816ad7e 100644
    one: those after it are modules that import it.
  
  ### The REPL
-@@ -291,7 +296,7 @@ page has no `@sqlite.org/sqlite-wasm`.
+@@ -292,7 +297,7 @@ page has no `@sqlite.org/sqlite-wasm`.
  3. SQLite in bun, deno and browsers, and saving databases.
  4. Make the first import of `:std` in the REPL faster. It takes 4 to 7 seconds, the ones after it
     less than one.
@@ -828,10 +827,10 @@ index 08b1a9ce8..b3816ad7e 100644
  6. Before the PR: `make check` with both musl and glibc, a clean build of everything,
     the REPL in a browser, `configure` support, and the rebootstrap.
 diff --git a/src/gerbil/js/README.md b/src/gerbil/js/README.md
-index 6f2ad1b0a..9a8fc0e13 100644
+index 8ff9b8ad7..afd60184a 100644
 --- a/src/gerbil/js/README.md
 +++ b/src/gerbil/js/README.md
-@@ -27,6 +27,10 @@ BUILD_DIR="$OLDPWD/build-js" pnpm build
+@@ -29,6 +29,10 @@ BUILD_DIR="$OLDPWD/build-js" pnpm build
  pnpm test
  ```
  
@@ -843,10 +842,10 @@ index 6f2ad1b0a..9a8fc0e13 100644
  
  `gerbil-scheme` has the version of Gerbil: `0.19.0` for v0.19, and `0.19.1` for v0.19.1.
 diff --git a/src/gerbil/js/build.sh b/src/gerbil/js/build.sh
-index f7525135b..6192cb338 100755
+index 7a4ec30fd..2408a3419 100755
 --- a/src/gerbil/js/build.sh
 +++ b/src/gerbil/js/build.sh
-@@ -23,14 +23,7 @@ cd "${here}/../.."                      # src
+@@ -24,14 +24,7 @@ cd "${here}/../.."                      # src
  try="$(pwd -P)/gambit/contrib/try"
  codemirror=https://registry.npmjs.org/codemirror/-/codemirror-5.65.18.tgz
  
@@ -862,7 +861,7 @@ index f7525135b..6192cb338 100755
  
  # compile <module> ...: compile the modules in one process, as the types of a module are
  # only known to the modules that import its source when the same compiler has compiled it
-@@ -40,13 +33,6 @@ compile() {
+@@ -41,13 +34,6 @@ compile() {
      gxc -target js -S -O -d "${out}/lib" ${files}
  }
  
@@ -992,10 +991,10 @@ index e2097f501..fc4aec7d3 100644
  (def (module-file name) (string-append "std/" name ".ss"))
  
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index f098b7d97..458c72199 100644
+index c821052ff..5b3917b57 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
-@@ -380,62 +380,173 @@
+@@ -381,62 +381,173 @@
                  (else #f))))
            (def (first-form path)
              (call-with-input-file path read))
@@ -1224,7 +1223,7 @@ index f098b7d97..458c72199 100644
  
  (def (must-compile-and-execute path (dependencies []) (inspect-source #f))
    (let ((output-dir (make-temporary-file-name "compiler.out"))
-@@ -630,22 +741,25 @@
+@@ -631,22 +742,25 @@
        (call-with-temporary-directory "gxc-phase-data"
          (lambda (dir)
            (def src (path-expand "compiler-test-support/phase-data-provider.ss" (this-source-directory)))
@@ -1256,10 +1255,10 @@ index f098b7d97..458c72199 100644
        (must-compile-and-execute "compiler-test-support/phase-data-client.ss"
          ["compiler-test-support/phase-data-provider.ss"]))))
 diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
-index bb137d6a4..eed44b775 100644
+index 18ca17587..03c0fa503 100644
 --- a/src/gerbil/test/gxc-test.ss
 +++ b/src/gerbil/test/gxc-test.ss
-@@ -35,6 +35,12 @@
+@@ -37,6 +37,12 @@
          (error "compilation failed"))
        status)))
  
@@ -1272,7 +1271,7 @@ index bb137d6a4..eed44b775 100644
  (def (compile-module source . opts)
    (displayln "compile " source)
    (invoke "gxc" ["-O" opts ... source]))
-@@ -49,8 +55,25 @@
+@@ -51,8 +57,25 @@
      (filter (lambda (file) (string-prefix? stub file))
              (directory-files (path-directory (path-expand bin))))))
  
@@ -1300,7 +1299,7 @@ index bb137d6a4..eed44b775 100644
           (result (read-line proc)))
      (unless (zero? (process-status proc))
        (error "execution failed"))
-@@ -920,7 +943,229 @@
+@@ -932,7 +955,229 @@
                [[] ["-full-program-optimization"]]))
            (setenv "GERBIL_PATH" gerbil-path))))
  
@@ -1531,7 +1530,7 @@ index bb137d6a4..eed44b775 100644
        (test-case "static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".static-bin"))
            (check (compile-exe program-source-file bin "-static") => 0)
-@@ -932,7 +1177,7 @@
+@@ -944,7 +1189,7 @@
          (check (exe-leftovers bin) => [])
          (check (execute bin) => (string-append "hello " (gerbil-system-version-string)))))
  
@@ -1540,7 +1539,7 @@ index bb137d6a4..eed44b775 100644
        (test-case "optimized static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".opt-static-bin"))
            (check (compile-exe program-source-file bin "-static" "-full-program-optimization") => 0)
-@@ -948,7 +1193,7 @@
+@@ -960,7 +1205,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
@@ -1549,7 +1548,7 @@ index bb137d6a4..eed44b775 100644
        (test-case "build static executable"
          (when (file-exists? gerbil-path)
            (delete-file-or-directory gerbil-path #t))
-@@ -965,7 +1210,7 @@
+@@ -977,7 +1222,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
@@ -1661,10 +1660,10 @@ index c1a560168..1397ae4ba 100644
      ((macro (name exts ...) rest ...)
       #'(begin (add-mime-type name exts ...)
 diff --git a/src/std/os/error.ss b/src/std/os/error.ss
-index 9fe484fb4..e8bb60444 100644
+index 62495a30f..6cd73bfc3 100644
 --- a/src/std/os/error.ss
 +++ b/src/std/os/error.ss
-@@ -235,4 +235,8 @@
+@@ -240,4 +240,8 @@
          #'(def (name (arg sigil type) ...)
              => :fixnum
              (:- (##inline-host-expression code-string arg ...)
@@ -2197,7 +2196,7 @@ index 93e38b866..34be196e4 100644
 +   (def (__terminal-rows size) => :fixnum 0)
 +   (def (__terminal-columns size) => :fixnum 0)))
 diff --git a/src/std/os/shared-memory.ss b/src/std/os/shared-memory.ss
-index d9000a7b7..77e2a42f9 100644
+index 272a9f90e..e4ecabde4 100644
 --- a/src/std/os/shared-memory.ss
 +++ b/src/std/os/shared-memory.ss
 @@ -5,7 +5,6 @@
@@ -2224,7 +2223,7 @@ index d9000a7b7..77e2a42f9 100644
  /* the mappings, by handle: Scheme holds a small number, never a pointer */
  #define GERBIL_SHM_MAX 256
  static int64_t *gerbil_shm_base[GERBIL_SHM_MAX];
-@@ -113,17 +115,21 @@ static int gerbil_shm_cas (int h, int64_t i, int64_t old, int64_t new)
+@@ -130,17 +132,21 @@ static int gerbil_shm_cas (int h, int64_t i, int64_t old, int64_t new)
  static int64_t gerbil_shm_add (int h, int64_t i, int64_t n)
  { return GERBIL_SHM_CELL (h, i) ? __atomic_add_fetch (&gerbil_shm_base[h][i], n, __ATOMIC_ACQ_REL) : 0; }
  END-C

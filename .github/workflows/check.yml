@@ -9,7 +9,7 @@ defaults:
   run:
     shell: bash -xeuo pipefail {0}
 env:
-  COMMIT: 9cd2dd6b8fee2da804a2e85749d090da525ea42c
+  COMMIT: 55f43d3579bcdc21933a365beadfbbffc8daf1b4
   GERBIL_BUILD_CORES: 3
 jobs:
   build:
@@ -25,7 +25,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates file gcc g++ git libc6-dev \
-            libsqlite3-dev libssl-dev make nodejs pkg-config procps zlib1g-dev zstd
+            libsqlite3-dev libssl-dev make nodejs pkg-config procps wget zlib1g-dev zstd
       - name: Source
         run: |
           top=$PWD
@@ -57,6 +57,7 @@ jobs:
           - "Programs of std for JavaScript"
           - "Tests of std that the branch changes"
           - "The build of lib/js"
+          - "The browser REPL is optional"
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     # orphans need an init that waits for them, and the tests of exec a UTF-8 locale
@@ -70,7 +71,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates file gcc g++ git libc6-dev \
-            libsqlite3-dev libssl-dev make nodejs pkg-config procps zlib1g-dev zstd
+            libsqlite3-dev libssl-dev make nodejs pkg-config procps wget zlib1g-dev zstd
       - uses: actions/download-artifact@v4
         with: {name: tree}
       - run: |
@@ -147,6 +148,12 @@ jobs:
           top=$PWD
           cd "$HOME/gerbil"
           bash "$top/lib-test.sh"
+      - name: The browser REPL is optional
+        if: matrix.part == 'The browser REPL is optional'
+        run: |
+          top=$PWD
+          cd "$HOME/gerbil"
+          ./run.sh sh "$top/repl-test.sh" "$HOME/build-js"
   # Macs are scarce, so one does it all
   mac:
     runs-on: macos-15
