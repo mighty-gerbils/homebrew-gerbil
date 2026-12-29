@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Drew Crampsie <481757+drewc@users.noreply.github.com>
-Date: Tue, 29 Dec 2026 01:55:44 -0700
+Date: Tue, 29 Dec 2026 04:22:12 -0700
 Subject: [PATCH] Build Gerbil natively on Windows
 
 ---
@@ -16,7 +16,7 @@ Subject: [PATCH] Build Gerbil natively on Windows
  src/gerbil/launcher.c             |  65 +++++++++++++
  src/gerbil/main.ss                |   8 +-
  src/gerbil/runtime/init.ss        |   8 +-
- src/gerbil/runtime/loader.ss      |  66 +++++++++++--
+ src/gerbil/runtime/loader.ss      |  72 ++++++++++++--
  src/gerbil/runtime/util.ss        |   8 +-
  src/std/build-std.ss              |   7 +-
  src/std/build-windows.ss          |  71 ++++++++++++++
@@ -29,7 +29,7 @@ Subject: [PATCH] Build Gerbil natively on Windows
  src/std/time/date.ss              |  14 +--
  src/tools/build-spec.ss           |   8 +-
  src/tools/workspace.ss            |  15 ++-
- 25 files changed, 649 insertions(+), 124 deletions(-)
+ 25 files changed, 655 insertions(+), 124 deletions(-)
  create mode 100644 src/gerbil/launcher.c
  create mode 100644 src/std/build-windows.ss
  create mode 100644 src/std/os/process-signal-test.ss
@@ -689,10 +689,10 @@ index 5f2e2e181..416508af8 100644
               (else loadpath))))
        (set-load-path! loadpath))
 diff --git a/src/gerbil/runtime/loader.ss b/src/gerbil/runtime/loader.ss
-index 2c7dd49b7..cf135ed05 100644
+index 2c7dd49b7..2450f4810 100644
 --- a/src/gerbil/runtime/loader.ss
 +++ b/src/gerbil/runtime/loader.ss
-@@ -174,25 +174,71 @@ namespace: #f
+@@ -174,25 +174,77 @@ namespace: #f
       (mutex-unlock! __load-mx)
       (load-module modpath))))
  
@@ -736,14 +736,20 @@ index 2c7dd49b7..cf135ed05 100644
 +
 +  ;; gsc passes over the numbers that short names have, so there can be gaps
 +  (def (find-newest-object basepath files)
-+    (let (start (string-length (path-strip-directory basepath)))
++    (let* ((base (path-strip-directory basepath))
++           (start (string-length base)))
++      ;; => #f or the number, if the whole name is that of an object
++      (def (object-number file)
++        (let (n (and (> (string-length file) start)
++                     (string->number (substring file start (string-length file)))))
++          (and (exact-integer? n) (> n 0)
++               (string-ci=? file (string-append base (number->string n)))
++               n)))
 +      (let lp ((rest files) (current #f) (current-n 0))
 +        (match rest
 +          ([file . rest]
-+           (let* ((n (and (> (string-length file) start)
-+                          (eq? (string-ref file (- start 1)) #\o)
-+                          (string->number (substring file start (string-length file)))))
-+                  (path (and (exact-integer? n) (string-append basepath (number->string n)))))
++           (let* ((n (object-number file))
++                  (path (and n (string-append basepath (number->string n)))))
 +             (if (and path
 +                      (or (not current)
 +                          (file-newer? path current)

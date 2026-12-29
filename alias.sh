@@ -84,6 +84,9 @@ cmd //c 'dir /x lib' | grep -i 'shapes'
 both "gxi imports both after shapesandmore is newer"
 GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe -e '(import :shapesandmore :shapes)' -e '(do-twice (void))' -e '(for-each (lambda (m) (displayln (car m) " " (cdr m))) (filter (lambda (m) (string-prefix? "shapes" (car m))) (list-modules)))' | tee out.txt
 grep -q 'shapes~1 .*shapes~1.o[0-9]' out.txt; ok $? "shapes~1 comes from its own object"
+# names that only look like those of objects
+for n in o99x o099 xo99; do echo junk > "lib/shapes~1.$n"; done; echo junk > 'lib/shapes~1xo98'
+both "gxi ignores names that aren't those of objects"
 # without the other files there are gaps in the numbers
 rm lib/shapesandmore*
 GERBIL_LOADPATH='C:/gxc-alias/lib' timeout 60 gxi.exe -e '(import :shapes)' -e '(do-twice (display "again "))' | grep -q 'again again'; ok $? "gxi imports shapes without shapesandmore"
