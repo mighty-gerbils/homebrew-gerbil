@@ -1,37 +1,53 @@
 diff --git a/src/guide/package-manager.md b/src/guide/package-manager.md
-index ace929398..cd6ee01fc 100644
+index ace929398..76079fca7 100644
 --- a/src/guide/package-manager.md
 +++ b/src/guide/package-manager.md
-@@ -165,6 +165,33 @@ directory, for example one that a CI service caches.
+@@ -165,6 +165,49 @@ directory, for example one that a CI service caches.
  If you can't write to your home directory, as in some containers, the store is
  in the `.gerbil` directory of the project.
  
 +### The build cache
 +
-+The store also has what each package builds, so that other projects copy it and
-+don't build it again. A cached build is used only for the same commit, the same
-+versions of its dependencies, the same Gerbil and C compiler, and the same
-+values of the environment variables that its source reads.
++By default, each project builds its packages itself. With
++`GERBIL_PKG_BUILD_CACHE=1` in the environment, the store also keeps what each
++package builds, and other projects copy that instead of building it again:
 +
-+`gxpkg` finds those by looking for `(getenv "NAME")` in all files of the package
-+except `.md` files. If the name isn't there as a string, the package isn't
++```sh
++export GERBIL_PKG_BUILD_CACHE=1
++gerbil deps install
++```
++
++A cached build is used only for the same commit, the same versions of its
++dependencies, the same Gerbil and C compiler, and the same values of the
++environment variables that its source reads. **It can still be out of date:**
++`gxpkg` doesn't compare C libraries, headers or other programs that a build uses.
++So use it where those stay the same, as in a CI service that always starts from
++the same image. After they change, delete `build` in the store.
++`gerbil pkg build` always runs the build script.
++
++`gxpkg` finds the variables by looking for `(getenv "NAME")` in all files of the
++package except `.md` files. If `getenv` is used in another way, the package isn't
 +cached, with a warning. It doesn't see what shell scripts and makefiles read. In
-+both cases, list all the variables that the build reads in `gerbil.pkg`, and they
-+are used instead:
++both cases, the package can list all the variables that its build reads in
++`gerbil.pkg`, and they are used instead:
 +
 +```scheme
 +(package: my-package
 + cache: ("MY_PACKAGE_BACKEND" "MY_PACKAGE_LEVEL"))
 +```
 +
-+To make that safe, `gxpkg` builds a package from a clean copy of its commit, with
-+only the packages in its `depend:`, and theirs. If that fails, for example
-+because it imports a package that it doesn't list, it is built in the project as
-+before, with a warning. It is then not cached, and neither is what depends on it.
++`cache: #f` keeps a package, and what depends on it, out of the cache.
 +
-+C libraries and headers aren't compared. If a package has to be built again for
-+those, or reads something else that changes, put `cache: #f` in its `gerbil.pkg`.
-+`gerbil pkg build` always runs the build script.
++To make the cache safe, `gxpkg` builds a package from a clean copy of its commit,
++with only the packages in its `depend:`, and theirs. In these cases it is built in
++the project as before, with a warning, and isn't cached:
++
++- It can't be built like that, for example because it imports a package that it
++  doesn't list.
++- The output has the path of the source in it, as with `debug: #t` in the build
++  script or `-g` for the C compiler. The first such install builds it twice.
++
++With `GERBIL_BUILD_DEBUG` set, nothing is cached.
 +
  ### Isolated installs
  
@@ -49,7 +65,7 @@ index a820db165..0737a9e88 100644
      "gxdoc"
      "gxtags"
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 240667282..b1a89e454 100644
+index 240667282..9d84566af 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -37,7 +37,8 @@
@@ -151,7 +167,7 @@ index 240667282..b1a89e454 100644
 -                      coprocess: void
 -                      stdout-redirection: #f)
 +         (if reuse?
-+           (case (build-with-cache! key: (pkg-build-key pkg) name: pkg
++           (case (build-with-cache! key: (and (build-cache?) (pkg-build-key pkg)) name: pkg
 +                                    source: (path-normalize* path) target: target
 +                                    record: (pkg-build-record pkg)
 +                                    dependencies:
@@ -215,10 +231,10 @@ index 240667282..b1a89e454 100644
  (def (locked-packages)
 diff --git a/src/tools/gxpkg/cache-test.ss b/src/tools/gxpkg/cache-test.ss
 new file mode 100644
-index 000000000..11355c913
+index 000000000..2991160fb
 --- /dev/null
 +++ b/src/tools/gxpkg/cache-test.ss
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,295 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +(import :std/iter
@@ -226,16 +242,29 @@ index 000000000..11355c913
 +        :std/misc/ports
 +        :std/misc/process
 +        ../gxpkg
++        ./cache
 +        "./test-support")
 +(export cache-test test-setup! test-cleanup!)
 +
-+(def (test-setup!) (setup-packages!))
-+(def (test-cleanup!) (cleanup-packages!))
++(def saved-setting (getenv "GERBIL_PKG_BUILD_CACHE" #f))
++(def (test-setup!)
++  (setup-packages!)
++  (setenv "GERBIL_PKG_BUILD_CACHE" "1"))
++(def (test-cleanup!)
++  (if saved-setting
++    (setenv "GERBIL_PKG_BUILD_CACHE" saved-setting)
++    (setenv "GERBIL_PKG_BUILD_CACHE"))
++  (cleanup-packages!))
 +
 +(def build-script
 +  "(import :std/build-script) (defbuild-script '(\"main\"))")
 +
 +(def (rm! . paths) (run-process ["rm" "-rf" paths ...] coprocess: void))
++
++;; It says which variables its build reads. That doesn't turn the cache on.
++(def (manifest name . depend)
++  (cons "gerbil.pkg"
++        (object->string ['package: name 'depend: depend 'cache: ["GXPKG_TEST_X"]])))
 +
 +;; base has a macro, so that its value is compiled into top
 +(def (publish-base! value . files)
@@ -243,10 +272,24 @@ index 000000000..11355c913
 +            files: [(cons "main.ss" (string-append "(export #t) (defrules value () ((_) "
 +                                                (number->string value) "))"))
 +                    (cons "build.ss" build-script)
++                    (manifest 'base)
 +                    files ...]))
 +
 +(def cache-test
 +  (test-suite "the build cache"
++    (test-case "the environment variables in a source"
++      (def (scheme text) (variables-read "a.ss" text))
++      (check (scheme "(getenv \"A\") [(##getenv\n\t; a name\n \"B\" (getenv \"C\" #f))]") => ["C" "B" "A"])
++      (check (scheme ";; wraps getenv\n#| (getenv x) |# (error \"getenv failed\") (def (getenv-flag) 1)") => [])
++      (check (scheme "(def (f name) (getenv name))") => #f)
++      (check (scheme "(map getenv '(\"A\"))") => #f)
++      (check (scheme "(list getenv \"A\")") => #f)
++      (check (scheme "(get-environment-variables)") => #f)
++      (check (scheme "(write-file-string \"a.ss\" \"(getenv \\\"A\\\")\")") => #f)
++      ;; what isn't Scheme, or can't be read
++      (check (scheme "#lang :javascript\nlet a = getenv(\"A\"); // [") => ["A"])
++      (check (variables-read "a.c" "/* our getenv */ char *a = getenv (\"A\"), *b = my_getenv(b);") => ["A"])
++      (check (variables-read "a.c" "getenv(name)") => #f))
 +    (test-case "packages are built once for the same inputs"
 +      (def project (test-path "project"))
 +      (def top (installed "top"))
@@ -261,6 +304,7 @@ index 000000000..11355c913
 +      (publish-base! 1)
 +      (publish! "top" "1" ["locked.test/base"]
 +                files: [["main.ss" . "(import :base/main) (export #t) (def (top-value) (value))"]
++                        (manifest 'top "locked.test/base")
 +                        (cons "build.ss" build-script)])
 +      (create-directory* project)
 +      (call-with-output-file [path: (path-expand "gerbil.pkg" project) create: 'maybe truncate: #t]
@@ -320,6 +364,28 @@ index 000000000..11355c913
 +                    before) => #t)
 +          (check (file-exists? (test-path "lib/top/main.o2")) => #f)
 +          (check (value) => "1"))
++
++        ;; only the one who runs gxpkg can turn it on
++        (for (setting '(#f "0" ""))
++          (new-project!)
++          (if setting
++            (setenv "GERBIL_PKG_BUILD_CACHE" setting)
++            (setenv "GERBIL_PKG_BUILD_CACHE"))
++          (let (output (install "install"))
++            (check (did output "build" "base") => #t)
++            (check (did output "build" "top") => #t)
++            (check (string-contains output "cached") => #f)
++            (check (value) => "1")))
++        (setenv "GERBIL_PKG_BUILD_CACHE" "1")
++        (new-project!)
++        (install "install")
++
++        ;; a debug build has the path of its source, so it isn't tried
++        (setenv "GERBIL_BUILD_DEBUG" "1")
++        (let (output (install "install"))
++          (check (did output "build" "base") => #t)
++          (check (string-contains output "cached") => #f))
++        (setenv "GERBIL_BUILD_DEBUG")
 +
 +        ;; a local change is built, and is not given to others
 +        (write-file-string (path-expand "main.ss" top) "(export #t) (def (top-value) 'changed)")
@@ -466,10 +532,10 @@ index 000000000..11355c913
 +      (check (file-exists? (path-expand "generated.so" dir)) => #t))))
 diff --git a/src/tools/gxpkg/cache.ss b/src/tools/gxpkg/cache.ss
 new file mode 100644
-index 000000000..477041aa6
+index 000000000..64afe3ede
 --- /dev/null
 +++ b/src/tools/gxpkg/cache.ss
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,540 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; The build cache: what a package builds, for each set of its inputs
@@ -482,7 +548,7 @@ index 000000000..477041aa6
 +        :std/encoding/hex
 +        :std/text/rx
 +        ./store)
-+(export build-key installed-key build-with-cache! forget-build! source-clean?)
++(export build-cache? build-key variables-read installed-key build-with-cache! forget-build! source-clean?)
 +
 +;; A package is built from a clean copy of its commit, in a GERBIL_PATH of its own
 +;; that has only the packages in its depend:, and theirs. So the result can't
@@ -492,7 +558,13 @@ index 000000000..477041aa6
 +;; in a container. A package that can't be built like this is built in the project,
 +;; and neither it nor what depends on it is cached.
 +
-+;; Everything that the output depends on, except for C libraries and headers.
++;; Someone has to ask for the build cache, as gxpkg can't know everything that a
++;; build uses: C libraries and headers, and other programs, aren't in the key.
++;; Nothing in a package can turn it on.
++(def (build-cache?)
++  (not (member (getenv "GERBIL_PKG_BUILD_CACHE" "") '("" "0"))))
++
++;; What the output depends on, as far as gxpkg can tell.
 +;; dependencies is a list of [name . key]. variables is a list of the environment
 +;; variables that the build reads, or #f to look for them in the source.
 +;; #f if the package can't be cached.
@@ -502,6 +574,8 @@ index 000000000..477041aa6
 +             (andmap cdr dependencies)
 +             ;; libraries from elsewhere aren't in the key
 +             (string-empty? (getenv "GERBIL_LOADPATH" ""))
++             ;; with debug information, the output has the path of the source
++             (string-empty? (getenv "GERBIL_BUILD_DEBUG" ""))
 +             (or variables (source-variables name source))))
 +    (and variables
 +         (hex-encode
@@ -533,7 +607,7 @@ index 000000000..477041aa6
 +       (let* ((file (substring file 5 (string-length file)))
 +              (found (with-catch
 +                      (lambda (_) #f)
-+                      (lambda () (variables-read (read-file-string (path-below source file)))))))
++                      (lambda () (variables-read file (read-file-string (path-below source file)))))))
 +         (cond
 +          (found (loop files (append found variables)))
 +          (else
@@ -557,38 +631,91 @@ index 000000000..477041aa6
 +    ;; the exit status is in the high byte
 +    (and (memv status '(0 256)) found)))
 +
-+(def +environment-readers+ '("getenv" "get-environment-variable" "os-environ"))
++;; get-environment-variables never has a name.
++(def +environment-readers+
++  '("getenv" "get-environment-variable" "get-environment-variables" "os-environ"))
 +
-+;; The names in all (getenv "NAME") of a text, also of C code. #f if something else
-+;; comes after a getenv.
-+(def (variables-read text)
++;; The names in all (getenv "NAME") of a file. #f if it uses getenv in another way.
++(def (variables-read file text)
++  (def forms
++    (and (member (path-extension file) '(".ss" ".scm" ".sld" ".ssi" ".pkg"))
++         ;; the reader can make circular lists
++         (not (string-contains text "#0="))
++         ;; the file can be in another language
++         (with-catch (lambda (_) #f) (cut call-with-input-string text read-all))))
++  (if forms
++    (variables-in-forms forms)
++    (variables-in-text text)))
++
++;; Comments aren't in the forms. A string can be code that the build writes.
++(def (variables-in-forms forms)
++  (def (reader? form)
++    (and (symbol? form)
++         (member (string-trim-prefix "##" (symbol->string form)) +environment-readers+)))
++  (def (code? text)
++    (ormap (lambda (reader)
++             (or (string-contains text (string-append "(" reader))
++                 (string-contains text (string-append "(##" reader))))
++           +environment-readers+))
++  (let/cc return
++    (def names [])
++    (def (walk form)
++      (match form
++        ([(? reader?) (? string? name) . rest]
++         (set! names (cons name names))
++         (walk-all rest))
++        ([_ . _] (walk-all form))
++        ((? vector?) (vector-for-each walk form))
++        ((? string?) (when (code? form) (return #f)))
++        (else (when (reader? form) (return #f)))))
++    (def (walk-all forms)
++      (match forms
++        ([form . rest] (walk form) (walk-all rest))
++        ([] (void))
++        (else (walk forms))))
++    (walk-all forms)
++    names))
++
++;; For C code, and what the reader can't read: only what looks like a call counts.
++(def (variables-in-text text)
 +  (def end (string-length text))
-+  (def (at? i char) (and (< i end) (eqv? (string-ref text i) char)))
++  (def (char-at i) (and (< -1 i end) (string-ref text i)))
++  (def (word? char)
++    (and char (or (char-alphabetic? char) (char-numeric? char) (memv char '(#\_ #\-))) #t))
 +  (def (skip-space i)
-+    (cond
-+     ((>= i end) end)
-+     ((char-whitespace? (string-ref text i)) (skip-space (+ i 1)))
-+     ((at? i #\;) (skip-space (or (string-index text #\newline i) end)))
-+     (else i)))
++    (let (char (char-at i))
++      (cond
++       ((not char) end)
++       ((char-whitespace? char) (skip-space (+ i 1)))
++       ((eqv? char #\;) (skip-space (or (string-index text #\newline i) end)))
++       (else i))))
 +  (def (name-after i)
 +    (let* ((i (skip-space i))
-+           (i (if (at? i #\() (skip-space (+ i 1)) i))
-+           (close (and (at? i #\") (string-index text #\" (+ i 1))))
++           (i (if (eqv? (char-at i) #\() (skip-space (+ i 1)) i))
++           (close (and (eqv? (char-at i) #\") (string-index text #\" (+ i 1))))
 +           (name (and close (substring text (+ i 1) close))))
 +      (and name (not (string-index name #\\)) name)))
++  (def (call? start after)
++    (let (before (let loop ((i (- start 1))) (if (eqv? (char-at i) #\#) (loop (- i 1)) i)))
++      (and (not (word? (char-at before)))
++           (not (word? (char-at after)))
++           (or (eqv? (char-at before) #\()
++               (eqv? (char-at (skip-space after)) #\()))))
 +  (def (names-after reader)
 +    (let loop ((start 0) (names []))
 +      (let (found (string-contains text reader start))
 +        (if found
-+          (let* ((after (+ found (string-length reader)))
-+                 (name (name-after after)))
-+            (and name (loop after (cons name names))))
++          (let (after (+ found (string-length reader)))
++            (if (call? found after)
++              (let (name (name-after after))
++                (and name (loop after (cons name names))))
++              (loop after names)))
 +          names))))
 +  (let (names (map names-after +environment-readers+))
 +    (and (andmap values names) (apply append names))))
 +
 +(def +build-variables+
-+  '("GERBIL_BUILD_RELEASE" "GERBIL_BUILD_OPTIMIZED" "GERBIL_BUILD_DEBUG"
++  '("GERBIL_BUILD_RELEASE" "GERBIL_BUILD_OPTIMIZED"
 +    "GERBIL_BUILD_NO_FAST_CALL" "GERBIL_BUILD_PREFIX"
 +    "GERBIL_GSC" "GERBIL_GXC" "GERBIL_GCC" "GERBIL_AR"
 +    "CC" "CFLAGS" "CPPFLAGS" "LDFLAGS" "CPATH" "C_INCLUDE_PATH" "CPLUS_INCLUDE_PATH"
@@ -701,14 +828,13 @@ index 000000000..477041aa6
 +           (install? (lambda ()
 +                       (and (valid-entry? entry)
 +                            (begin (install! key entry target record) #t)))))
-+      ;; an entry never changes, so that taking it needs no lock
 +      (cond
-+       ((install?) 'cached)
-+       ((or (uncached?) (not (writable-directory? directory))) (build-in-target!))
++       ((uncached?) (build-in-target!))
++       ((not (writable-directory? directory)) (if (install?) 'cached (build-in-target!)))
 +       (else
++        ;; also to take an entry, as another process can replace a damaged one
 +        (with-file-lock entry
 +          (lambda ()
-+            ;; another process can have built it while this one waited
 +            (cond
 +             ((install?) 'cached)
 +             ((uncached?) (build-in-target!))
@@ -976,10 +1102,10 @@ index c72182cb6..8c26f6f5b 100644
  ;; What this command knows about the store; see main in gxpkg.ss.
  (def current-store #f)
 diff --git a/src/tools/gxpkg/test-support.ss b/src/tools/gxpkg/test-support.ss
-index 37119d395..6d6ed1417 100644
+index 37119d395..b651ebdea 100644
 --- a/src/tools/gxpkg/test-support.ss
 +++ b/src/tools/gxpkg/test-support.ss
-@@ -4,7 +4,8 @@
+@@ -4,28 +4,43 @@
  (import :std/error
          :std/misc/ports
          :std/misc/process
@@ -989,7 +1115,12 @@ index 37119d395..6d6ed1417 100644
  (export #t)
  
  ;; A package root and a store of its own, so that nothing here touches ~/.gerbil.
-@@ -13,19 +14,31 @@
+-(def test-directory (make-temporary-file-name "gerbil-gxpkg-git-test-"))
++;; The temporary directory of macOS is a symbolic link.
++(def test-directory
++  (let (path (make-temporary-file-name "gerbil-gxpkg-git-test-"))
++    (path-expand (path-strip-directory path) (path-normalize (path-directory path)))))
+ (def (test-path name) (path-expand name test-directory))
  
  (def saved-environment [])
  
@@ -1001,7 +1132,6 @@ index 37119d395..6d6ed1417 100644
    ;; Redirect the test repositories to disk only for this suite.
    (let (settings [["GERBIL_PATH" . test-directory]
                    (cons "GERBIL_PKG_STORE" (test-path "store"))
-+                  ;; libraries from elsewhere turn the build cache off
 +                  ["GERBIL_LOADPATH" . ""]
                    ["GIT_CONFIG_COUNT" . "1"]
                    (cons "GIT_CONFIG_KEY_0" (string-append "url." (test-path "repos/") ".insteadOf"))
@@ -1023,25 +1153,16 @@ index 37119d395..6d6ed1417 100644
  
  (def (cleanup-packages!)
    (for-each (lambda (setting)
-@@ -42,20 +55,23 @@
- (def (installed name) (test-path (string-append "pkg/locked.test/" name)))
+@@ -43,7 +58,7 @@
  
  ;; Commit a version of a package, whose build adds its name to the file built.
--;; manifest.ss is in git, as some packages have it.
+ ;; manifest.ss is in git, as some packages have it.
 -(def (publish! name version deps (tag #f))
-+;; manifest.ss is in git, as some packages have it. The build log is outside of what
-+;; is built, so without files: of its own a package isn't cached.
 +(def (publish! name version deps (tag #f) files: (files []))
    (let (dir (repository name))
      (unless (file-exists? dir)
        (create-directory* dir)
-       (git dir "init" "-q" "-b" "main"))
-     (call-with-output-file [path: (path-expand "gerbil.pkg" dir) truncate: #t create: 'maybe]
--      (cut write [package: (string->symbol name) depend: deps] <>))
-+      (cut write [package: (string->symbol name) depend: deps cache: (pair? files)] <>))
-     (write-file-string (path-expand "version" dir) version)
-     (write-file-string (path-expand "manifest.ss" dir) version)
-     (write-file-string (path-expand "build.ss" dir)
+@@ -56,6 +71,8 @@
        (string-append
         "(call-with-output-file [path: (path-expand \"built\" (getenv \"GERBIL_PATH\")) append: #t]"
         " (lambda (port) (display \"" name " \" port)))"))

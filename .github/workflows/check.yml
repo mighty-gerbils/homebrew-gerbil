@@ -1,5 +1,6 @@
 # gxpkg on v0.19.1-staging: start from the build of an earlier run with
-# patches/built.patch, and test the build cache, then the later changes.
+# patches/built.patch, and test the build cache alone, then workspaces
+# and the later changes without it.
 name: check gxpkg
 on:
   push:
@@ -37,18 +38,29 @@ jobs:
           git status --short
           make tools > "$LOGS/build-1.log" 2>&1 || { tail -100 "$LOGS/build-1.log"; exit 1; }
       - name: Test the build cache
+        if: ${{ !cancelled() }}
         working-directory: gerbil
         run: |
-          if timeout 3600 ./build.sh test tools/... > "$LOGS/test-1.log" 2>&1; then echo "RESULT build cache passed"
-          else echo "RESULT build cache FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test-1.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -30 "$LOGS/test-1.log" | cut -c1-300; exit 1; fi
+          make tools > "$LOGS/build-1.log" 2>&1 || { tail -100 "$LOGS/build-1.log"; exit 1; }
+          if timeout 3600 ./build.sh test tools/... > "$LOGS/test-1.log" 2>&1; then echo "RESULT the build cache passed"
+          else echo "RESULT the build cache FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test-1.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -30 "$LOGS/test-1.log" | cut -c1-300; exit 1; fi
+      - name: Test workspaces
+        if: ${{ !cancelled() }}
+        working-directory: gerbil
+        run: |
+          git apply -R ../check/patches/1-build-cache.patch
+          git apply ../check/patches/2-workspaces.patch
+          make tools > "$LOGS/build-2.log" 2>&1 || { tail -100 "$LOGS/build-2.log"; exit 1; }
+          if timeout 3600 ./build.sh test tools/... > "$LOGS/test-2.log" 2>&1; then echo "RESULT workspaces passed"
+          else echo "RESULT workspaces FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test-2.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -30 "$LOGS/test-2.log" | cut -c1-300; exit 1; fi
       - name: Test the rest
         if: ${{ !cancelled() }}
         working-directory: gerbil
         run: |
-          git apply ../check/patches/2-rest.patch
-          make tools > "$LOGS/build-2.log" 2>&1 || { tail -100 "$LOGS/build-2.log"; exit 1; }
-          if timeout 3600 ./build.sh test tools/... > "$LOGS/test-2.log" 2>&1; then echo "RESULT rest passed"
-          else echo "RESULT rest FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test-2.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -30 "$LOGS/test-2.log" | cut -c1-300; exit 1; fi
+          git apply ../check/patches/3-rest.patch
+          make tools > "$LOGS/build-3.log" 2>&1 || { tail -100 "$LOGS/build-3.log"; exit 1; }
+          if timeout 3600 ./build.sh test tools/... > "$LOGS/test-3.log" 2>&1; then echo "RESULT the rest passed"
+          else echo "RESULT the rest FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test-3.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -30 "$LOGS/test-3.log" | cut -c1-300; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: logs, path: logs, retention-days: 7 }

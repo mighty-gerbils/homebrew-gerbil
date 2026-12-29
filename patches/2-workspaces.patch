@@ -1,0 +1,1072 @@
+diff --git a/src/guide/package-manager.md b/src/guide/package-manager.md
+index ace929398..1afcef729 100644
+--- a/src/guide/package-manager.md
++++ b/src/guide/package-manager.md
+@@ -87,6 +87,8 @@ pins its LMDB dependency to a Git tag.
+ | `namespace:` | Override the namespace used for runtime bindings. Usually best left to the expander. |
+ | `depend:` | List of repository names as strings. Append `@tag` to select a Git tag. |
+ | `build:` | Path to the build script for the installed package, relative to its root. Defaults to `"build.ss"`. Use `build.ss` for builds in the current directory. |
++| `name:` | The repository name of a package in a [workspace](#workspaces), by which others there depend on it. |
++| `workspace:` | At the root of a [workspace](#workspaces), the directories of its packages. |
+ | `gerbil:` | Supported Gerbil releases. Omit it for packages that declare no restriction. |
+ 
+ See [how Gerbil derives library names](./module-system.md#how-gerbilpkg-determines-a-library-name)
+@@ -129,7 +131,40 @@ gerbil pkg list
+ A link points to your working tree. Changes to a module still require
+ a build. Use `gerbil pkg unlink "$pkg"` to remove the link.
+ 
+-## Manage a workspace
++## Workspaces
++
++Several packages in one repository can form a workspace. The `gerbil.pkg` in
++the directory above them lists where they are. A `/*` at the end stands for
++each directory there that has a `gerbil.pkg`.
++
++```scheme
++(workspace: ("server" "libs/*"))
++```
++
++They share the `.gerbil` directory and the `gerbil.lock` of that root, so each
++dependency is installed and built once. All commands work in the root and in
++the directory of each package. `gerbil deps add` changes the package that you
++are in, and `gerbil deps install` installs what all of them need.
++
++A package that others in the workspace depend on has a `name:`. They then have
++that name in `depend:`, and always get the package in the workspace.
++
++```scheme
++;; libs/util/gerbil.pkg
++(package: acme/util name: "git.cons.io/acme/util")
++;; server/gerbil.pkg
++(package: acme/server depend: ("git.cons.io/acme/util"))
++```
++
++`gerbil build` at the root builds them in the order of their dependencies.
++If they ask for different versions of another package, the greatest is used,
++with a warning. A version in the `gerbil.pkg` of the root wins.
++
++A workspace is only used if its `gerbil.pkg` has the same owner as the one of
++the package. The directories in `workspace:` have to be in the workspace, and not
++links to somewhere else.
++
++## Manage the installed packages
+ 
+ `gerbil pkg list` shows the packages in the active workspace. This
+ is usually the project's `.gerbil` directory when run at the project
+diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
+index a820db165..862facda6 100644
+--- a/src/tools/build-spec.ss
++++ b/src/tools/build-spec.ss
+@@ -1,7 +1,8 @@
+ ;;; -*- Gerbil -*-
+ ;;; The loadable tools and their static objects must cover the same modules.
+ (def tool-modules
+-  `("env"
++  `("workspace"
++    "env"
+     "gxrun"
+     "gxensemble/options"
+     "gxensemble/common"
+diff --git a/src/tools/env.ss b/src/tools/env.ss
+index c8e2cf9e7..df733b618 100644
+--- a/src/tools/env.ss
++++ b/src/tools/env.ss
+@@ -1,7 +1,8 @@
+ ;;; -*- Gerbil -*-
+ ;;; © vyzo
+ ;;; common environment context for tools
+-(import (only-in :std/cli/getopt flag option))
++(import (only-in :std/cli/getopt flag option)
++        (only-in ./workspace find-workspace))
+ (export #t)
+ 
+ (def global-env-flag
+@@ -28,7 +29,8 @@
+   (unless (getenv "GERBIL_PATH" #f)
+     (let* ((here (path-normalize (current-directory)))
+            (gerbil.pkg (path-expand "gerbil.pkg" here))
+-           (gerbil-path (path-expand ".gerbil" here)))
++           ;; the packages of a workspace share the directory of its root
++           (gerbil-path (path-expand ".gerbil" (or (find-workspace here) here))))
+       (when (file-exists? gerbil.pkg)
+         (when (and create? (not (file-exists? gerbil-path)))
+           (create-directory gerbil-path))
+diff --git a/src/tools/gxpkg.md b/src/tools/gxpkg.md
+index 79a08cf4c..02921f8ff 100644
+--- a/src/tools/gxpkg.md
++++ b/src/tools/gxpkg.md
+@@ -72,6 +72,10 @@ or a checkout that lost file modes, runs as `gxi build.ss`.
+ See [Building](../dev/build.md) and [build scripts](../std/build-script.md)
+ for defining the targets.
+ 
++In a [workspace](../guide/package-manager.md#workspaces), `gerbil build` at the
++root builds every package. In the directory of a package it builds that one,
++after the packages of the workspace that it needs.
++
+ ## env
+ 
+ `gerbil env command argument ...` runs a command with the project's
+diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
+index 240667282..132a70bb0 100644
+--- a/src/tools/gxpkg.ss
++++ b/src/tools/gxpkg.ss
+@@ -36,6 +36,7 @@
+         :std/text/rx
+         :std/text/template
+         ./env
++        ./workspace
+         ./gxpkg/lock
+         ./gxpkg/store)
+ (export main
+@@ -269,7 +270,8 @@
+ 
+ (def (install-pkgs pkgs global?)
+   (unless global?
+-    (setup-local-pkg-env! #t))
++    (setup-local-pkg-env! #t)
++    (link-workspace!))
+   (fold-pkgs-retag pkgs pkg-install))
+ 
+ (def (uninstall-pkgs pkgs force? global?)
+@@ -299,7 +301,8 @@
+ (def (update-pkgs pkgs global?)
+   (with-pkg-build-env
+    (unless global?
+-     (setup-local-pkg-env! #t))
++     (setup-local-pkg-env! #t)
++     (link-workspace!))
+    (when (fold-pkgs pkgs pkg-update)
+      ;; A tag selects the checkout. The package directory has no @tag suffix.
+      (let (names (map pkg-name pkgs))
+@@ -322,14 +325,18 @@
+ (def (build-pkgs pkgs dependencies? dependents? release? optimized? debug? global?)
+   (with-pkg-build-env
+    (unless global?
+-     (setup-local-pkg-env! #t))
++     (setup-local-pkg-env! #t)
++     (link-workspace!))
+    (when release?
+      (setenv "GERBIL_BUILD_RELEASE" "t"))
+    (when optimized?
+      (setenv "GERBIL_BUILD_OPTIMIZED" "t"))
+    (when debug?
+      (setenv "GERBIL_BUILD_DEBUG" "t"))
+-   (pkg-build-selected (if (null? pkgs) ["."] pkgs) dependencies? dependents?)))
++   (cond
++    ((pair? pkgs) (pkg-build-selected pkgs dependencies? dependents?))
++    ((project-members) => (cut build-workspace <> dependencies?))
++    (else (pkg-build-selected ["."] dependencies? dependents?)))))
+ 
+ (def (clean-pkgs pkgs global?)
+   (with-pkg-build-env
+@@ -337,7 +344,10 @@
+      (setup-local-pkg-env! #t))
+    (if (null? pkgs)
+      ;; do local clean
+-     (pkg-clean ".")
++     (for-each (cut in-directory <> pkg-clean ".")
++               (if (at-workspace-root?)
++                 (filter has-build-script? (append (map member-directory (project-members)) ["."]))
++                 ["."]))
+      (for-each pkg-clean pkgs))))
+ 
+ (def (list-pkgs global?)
+@@ -408,15 +418,6 @@
+     (error "Invalid package name" pkg))
+   (path-expand pkg (pkg-root-dir)))
+ 
+-(def (valid-pkg-name? pkg)
+-  (and (string? pkg)
+-       (not (string-empty? pkg))
+-       (not (memv (string-ref pkg 0) '(#\/ #\~)))
+-       (not (char=? (string-ref pkg (fx1- (string-length pkg))) #\/))
+-       (not (string-index pkg #\\))
+-       (andmap (lambda (part) (not (member part '("" "." ".."))))
+-               (string-split pkg #\/))))
+-
+ (def (pkg-new package-prefix package-name maybe-link)
+   (with-pkg-build-env
+    (def prefix (or package-prefix
+@@ -506,7 +507,9 @@
+ (def (pkg-install pkg (dependency? #f))
+   (with-pkg-build-env
+    (let* (((values pkg tag) (pkg+tag pkg))
+-          (current-tag (pkg-tag-get pkg)))
++          ;; a linked package is used as it is, on any branch
++          (current-tag (and (not (symbolic-link-here? (pkg-dir pkg)))
++                            (pkg-tag-get pkg))))
+      (def (install-it tag)
+         (pkg-fetch pkg tag)
+         (pkg-install-deps pkg)
+@@ -574,7 +577,10 @@
+ 
+ (def (pkg-fetch pkg tag)
+   ;; TODO: Insert any package name validation or support for "all"
+-  (pkg-fetch-git pkg tag))
++  (if (symbolic-link-here? (pkg-dir pkg))
++    ;; the source of someone who works on it, so leave it alone
++    (displayln "... using " pkg " as it is")
++    (pkg-fetch-git pkg tag)))
+ 
+ (def (pkg-fetch-git pkg tag)
+   (let* ((root (pkg-root-dir))
+@@ -645,10 +651,8 @@
+     (string-append dest ".tag")))
+ 
+ (def (pkg-current-branch path)
+-  (let (branch (run-process ["git" "branch" "--show-current"]
+-                            directory: path
+-                            coprocess: read-line))
+-    (and (string? branch) (not (string-empty? branch)) branch)))
++  ;; a linked package need not be in a git repository
++  (git-line path "branch" "--show-current"))
+ 
+ (def (pkg-tag-get pkg)
+   (let ((tagf (pkg-tag-file pkg))
+@@ -804,11 +808,22 @@
+        (begin
+          (displayln "... build in current directory")
+          (pkg-manifest! pkg)
+-         (let (build.ss (path-expand "build.ss" (current-directory)))
++         (let (build.ss (current-build-script))
+            (run-process [(build-script-command build.ss) ... "compile" build-options ...]
+                         stdout-redirection: #f)))
+        (build1 pkg)))))
+ 
++;; build.ss in the current directory, or else what gerbil.pkg says.
++(def (current-build-script)
++  (let ((default (path-expand "build.ss" (current-directory)))
++        (other (pgetq build: (pkg-plist "."))))
++    (if (and other (not (file-exists? default)))
++      (path-expand other (current-directory))
++      default)))
++
++(def (has-build-script? dir)
++  (in-directory dir (lambda () (file-exists? (current-build-script)))))
++
+ ;; The packages named in a package's depend: list, without their tags.
+ (def (pkg-direct-dependencies pkg)
+   (map pkg-name (pgetq depend: (pkg-plist pkg) [])))
+@@ -942,7 +957,7 @@
+       (for-each (cut pkg-clean <>) (map car sorted))))
+    ((equal? pkg ".")
+     (displayln "... clean current package")
+-    (let (build.ss (path-expand "build.ss" (current-directory)))
++    (let (build.ss (current-build-script))
+       (run-process [(build-script-command build.ss) ... "clean"]
+                    stdout-redirection: #f)))
+    (else
+@@ -972,7 +987,8 @@
+           (cond
+            ((file-exists? gerbil.pkg)
+             (yield pkgpath))
+-           ((file-directory? path)
++           ;; not a link to something that is gone
++           ((and (file-exists? path) (file-directory? path))
+             (walk yield path pkgpath)))))
+     (directory-files dir)))
+ 
+@@ -1174,7 +1190,10 @@
+ ;; package dependency management
+ (def (pkg-deps-manage deps add? install? update? remove?
+                       frozen?: (frozen? #f) strict?: (strict? #f))
+-  (when (or install? update?) (check-pkg-version! "."))
++  (when (or install? update?)
++    (check-pkg-version! ".")
++    (for (member (or (project-members) []))
++      (in-directory (path-expand (member-directory member) (project-root)) check-pkg-version! ".")))
+   (when (and frozen? (pair? deps))
+     (error "--frozen installs all dependencies; it takes no packages" deps))
+   (when (and (store-offline?) (pair? deps))
+@@ -1258,8 +1277,192 @@
+ 
+ ;;; the locked dependencies of the project in the current directory
+ 
++;; The directory with gerbil.lock and .gerbil: the current one, or the root of
++;; its workspace.
++(def (project-root)
++  (or (find-workspace (current-directory)) (path-normalize* (current-directory))))
++
+ (def (project-lock-path)
+-  (path-expand lock-file (current-directory)))
++  (path-expand lock-file (project-root)))
++
++(def (in-directory dir proc . args)
++  (parameterize ((current-directory (path-expand dir)))
++    (apply proc args)))
++
++;; The members of the workspace that the current directory is in, or #f.
++(def (project-members)
++  (alet (root (find-workspace (current-directory)))
++    (workspace-members root)))
++
++(def (at-workspace-root?)
++  (alet (root (find-workspace (current-directory)))
++    (equal? root (path-normalize* (current-directory)))))
++
++;; Who asks for what: [from level specs], where the level is 0 for the project
++;; or the root of the workspace, and 1 for a member. Dependencies on
++;; members are left out here and in pkg-needs, as they are in the workspace.
++(def current-origins (make-parameter []))
++(def current-member-names (make-parameter []))
++
++(def (outside-specs specs)
++  (filter (lambda (spec) (not (member (pkg-name spec) (current-member-names)))) specs))
++
++(def (pkg-needs pkg)
++  (outside-specs (pkg-depend pkg)))
++
++(def (project-specs)
++  (remove-duplicates (apply append (map caddr (current-origins)))))
++
++;; Call proc with the specs of the whole project, if this package has these.
++(def (call-with-project-specs here-specs proc)
++  (let (members (project-members))
++    (if members
++      (let ((root (project-root)) (here (path-normalize* (current-directory))))
++        (parameterize ((current-member-names (filter identity (map member-name members))))
++          (parameterize ((current-origins
++                          (cons ["the workspace" 0
++                                 (outside-specs (if (equal? here root)
++                                                  here-specs
++                                                  (in-directory root pkg-depend ".")))]
++                                (map (lambda (member)
++                                       (let (dir (path-normalize* (path-expand (member-directory member) root)))
++                                         [(member-directory member) 1
++                                          (outside-specs (if (equal? dir here) here-specs (member-depend member)))]))
++                                     members))))
++            (link-workspace!)
++            (proc (project-specs)))))
++      (parameterize ((current-origins [["this project" 0 here-specs]]))
++        (link-workspace!)
++        (proc here-specs)))))
++
++;; A member with a name is in .gerbil/pkg like any package. The link is relative,
++;; so that the workspace can be moved, or mounted in a container. The names are in
++;; a file, to remove the link of a package that has left the workspace, but none
++;; that the user made.
++(def (link-workspace!)
++  (let* ((root (project-root))
++         (members (filter member-name (or (project-members) [])))
++         (names (map member-name members))
++         (own? (equal? (path-normalize* (gerbil-path)) (path-expand ".gerbil" root)))
++         (record (path-expand ".workspace" (path-expand "pkg" (gerbil-path))))
++         ;; several projects can use the same GERBIL_PATH
++         (old-names (match (and (file-exists? record)
++                                (with-catch (lambda (_) #f) (cut call-with-input-file record read)))
++                      ([old-root . names]
++                       (if (and (or own? (equal? old-root root)) (andmap valid-pkg-name? names))
++                         names
++                         []))
++                      (else []))))
++    (for (name old-names)
++      (when (and (not (member name names)) (symbolic-link-here? (pkg-dir name)))
++        (delete-file (pkg-dir name))
++        (hash-remove! +pkg-plist+ name)))
++    (for-each (cut link-member! <> root own?) members)
++    (unless (equal? old-names names)
++      (call-with-output-file [path: record create: 'maybe truncate: #t]
++        (cut write (cons root names) <>)))))
++
++(def (link-member! this root own?)
++  (let* ((name (member-name this))
++         (dir (member-directory this))
++         (dest (pkg-dir name))
++         ;; from the directory of the link to the root
++         (up (string-join (map (lambda (_) "..") (cons #f (string-split name #\/))) "/"))
++         (target (if own? (string-append up "/" dir) (path-expand dir root))))
++    (unless (and (file-exists? dest)
++                 (equal? (path-normalize* dest) (path-normalize* (path-expand dir root))))
++      (cond
++       ((symbolic-link-here? dest) (delete-file dest))
++       ((file-exists? dest)
++        (error "A package of the workspace is also installed; uninstall it first" name)))
++      (create-directory* (path-directory dest))
++      ;; create-symbolic-link makes the target absolute
++      (run-process ["ln" "-s" target dest] coprocess: void))))
++
++(def (symbolic-link-here? path)
++  (with-catch (lambda (_) #f) (cut file-symbolic-link? path)))
++
++;; Members in the order to build them: each after the members that it depends on.
++(def (order-members members)
++  (def order [])
++  (def (visit this path)
++    (when (memq this path)
++      (error "Circular dependency in the workspace"
++        (map member-directory (reverse (cons this path)))))
++    (unless (memq this order)
++      (for-each (cut visit <> (cons this path)) (members-needed-by this members))
++      (set! order (cons this order))))
++  (for-each (cut visit <> []) members)
++  (reverse order))
++
++(def (members-needed-by this members)
++  (let ((values needed _) (needed-for (member-depend this) members))
++    needed))
++
++;; The members that these dependencies are or need, and the installed packages
++;; among those that need them. A package from elsewhere can depend on a member.
++(def (needed-for specs members)
++  (let loop ((rest (map pkg-name specs)) (seen []) (needed []) (others []))
++    (match rest
++      ([name . rest]
++       (cond
++        ((member name seen) (loop rest seen needed others))
++        ((find (lambda (other) (equal? (member-name other) name)) members)
++         => (lambda (other) (loop rest (cons name seen) (cons other needed) others)))
++        ((file-exists? (pkg-plist-path name))
++         (loop (append (map pkg-name (pkg-depend name)) rest) (cons name seen) needed (cons name others)))
++        (else (loop rest (cons name seen) needed others))))
++      (else (values needed others)))))
++
++;; At the root build all members, and else this one and those that it needs.
++(def (build-workspace members dependencies?)
++  (let* ((root (project-root))
++         (here (path-normalize* (current-directory)))
++         (at-root? (equal? here root))
++         (ordered (order-members members))
++         (this (find (lambda (member) (equal? (path-normalize* (path-expand (member-directory member) root)) here))
++                     members)))
++    (def (with-needed this)
++      (cons this (apply append (map with-needed (members-needed-by this members)))))
++    ;; Packages from elsewhere that use a member are compiled against it.
++    (def (build-users! this)
++      (let* (((values _ others) (needed-for (member-depend this) members))
++             (users (filter (lambda (name)
++                              (let ((values needed _) (needed-for (pkg-depend name) members))
++                                (pair? needed)))
++                            others)))
++        (pkg-build-selected users #f #f)))
++    (def (build-member! this)
++      (let ((dir (path-expand (member-directory this) root))
++            (name (member-name this)))
++        (cond
++         ((not (has-build-script? dir))
++          (displayln "... nothing to build in " (member-directory this))
++          (when name (pkg-manifest! name)))
++         (else
++          (displayln "... building " (member-directory this))
++          (if name
++            (pkg-build-selected [name] dependencies? #f)
++            (in-directory dir pkg-build-selected ["."] dependencies? #f))))))
++    (let (wanted (if this (with-needed this) members))
++      (for (member ordered)
++        (when (memq member wanted)
++          (build-users! member)
++          (build-member! member))))
++    (when (and at-root? (has-build-script? root))
++      (pkg-build-selected ["."] dependencies? #f))))
++
++;; Members that these packages need, as when a package from elsewhere uses one.
++(def (needed-members names)
++  (let loop ((rest names) (seen []) (needed []))
++    (match rest
++      ([name . rest]
++       (if (member name seen)
++         (loop rest seen needed)
++         (loop (append (map pkg-name (pkg-depend name)) rest)
++               (cons name seen)
++               (if (member name (current-member-names)) (cons name needed) needed))))
++      (else needed))))
+ 
+ ;; The depend: list of an installed package. Other forms would be ignored
+ ;; or fail later without naming the package.
+@@ -1280,11 +1483,15 @@
+ ;; first, then build each one once, after the packages that it depends on.
+ ;; update is a list of packages whose locked commit to disregard, or 'all.
+ ;; settled is called when the versions are known, before anything is built.
+-(def (project-install direct
++(def (project-install here-specs
+                       update: (update [])
+                       frozen?: (frozen? #f)
+                       strict?: (strict? #f)
+                       settled: (settled void))
++  (call-with-project-specs here-specs
++    (cut project-install* <> update frozen? strict? settled)))
++
++(def (project-install* direct update frozen? strict? settled)
+   (let* ((path (project-lock-path))
+          (lock (read-lock path valid-pkg-name?))
+          (current? (lock-current? lock direct)))
+@@ -1304,7 +1511,7 @@
+           (write-project-lock! path direct names chosen)))
+       (settled)
+       (unless (null? names)
+-        (pkg-build-selected names #f #f)
++        (pkg-build-selected (append names (needed-members names)) #f #f)
+         (pkg-retag)))))
+ 
+ (def (locked-packages)
+@@ -1330,24 +1537,28 @@
+     (if ref [name ref: ref commit: commit] [name commit: commit])))
+ 
+ ;; What the project and these packages, which are installed, ask for: for each
+-;; package a list of [ref . from], with the project first.
+-(def (pkg-requests direct names)
++;; package a list of [ref from level], with the project first; see current-origins.
++(def (pkg-requests names)
+   (let (requests (make-hash-table))
+-    (def (add! specs from)
++    (def (add! specs from level)
+       (for (spec specs)
+         (let ((values name ref) (pkg+tag spec))
+-          (hash-update! requests name (cut cons (cons ref from) <>) []))))
+-    (add! direct "this project")
+-    (for (name names) (add! (pkg-depend name) name))
++          (hash-update! requests name (cut cons [ref from level] <>) []))))
++    (for ([from level specs] (current-origins)) (add! specs from level))
++    (for (name names) (add! (pkg-needs name) name 2))
+     (for (name (hash-keys requests))
+       (hash-update! requests name reverse []))
+     requests))
+ 
+ ;; The one version to use for a list of requests. All packages share the module
+-;; namespace. The project's own choice wins, and then see pkg-ref-choose.
++;; namespace. What the project asks for wins, then what a member of the workspace
++;; asks for, and otherwise see pkg-ref-choose.
+ (def (settle-requests requests)
+-  (or (ormap (match <> ([ref . from] (and (equal? from "this project") ref))) requests)
+-      (foldl (lambda (request current) (pkg-ref-choose current (car request))) #f requests)))
++  (def (choose requests)
++    (foldl (lambda (request current) (pkg-ref-choose current (car request))) #f requests))
++  (def (at-level level)
++    (choose (filter (lambda (request) (= (caddr request) level)) requests)))
++  (or (at-level 0) (at-level 1) (choose requests)))
+ 
+ ;; The packages that these need, all of which are installed.
+ (def (installed-closure direct)
+@@ -1356,12 +1567,12 @@
+       ([name . rest]
+        (if (member name names)
+          (loop rest names)
+-         (loop (append rest (map pkg-name (pkg-depend name))) (cons name names))))
++         (loop (append rest (map pkg-name (pkg-needs name))) (cons name names))))
+       (else (reverse names)))))
+ 
+ ;; Say which packages don't get the version that they ask for.
+ (def (report-mismatches! direct names chosen strict?)
+-  (let (requests (pkg-requests direct names))
++  (let (requests (pkg-requests names))
+     (for (name names)
+       (let* ((wants (hash-ref requests name []))
+              (used (car (hash-ref chosen name)))
+@@ -1371,8 +1582,8 @@
+                  (message
+                   (string-append
+                    name ": using " used
+-                   (if for-whom (string-append " for " (cdr for-whom)) "") ", but "
+-                   (string-join (map (lambda (want) (string-append (cdr want) " wants " (car want)))
++                   (if for-whom (string-append " for " (cadr for-whom)) "") ", but "
++                   (string-join (map (lambda (want) (string-append (cadr want) " wants " (car want)))
+                                      others)
+                                 ", "))))
+             (if strict?
+@@ -1395,7 +1606,7 @@
+                 (let (ref (pgetq ref: (cdr entry)))
+                   (hash-put! chosen name
+                              [ref (pkg-checkout name ref (pgetq commit: (cdr entry)) frozen?)])
+-                  (loop (append (map pkg-name (pkg-depend name)) rest) missing))))
++                  (loop (append (map pkg-name (pkg-needs name)) rest) missing))))
+           (else (loop rest (cons name missing)))))
+         (else
+          (cond
+@@ -1426,12 +1637,12 @@
+                (loop rest)
+                (let (ref (hash-ref choices name asked))
+                  (hash-put! used name [ref (pkg-checkout name ref (locked-commit name ref) #f)])
+-                 (loop (append rest (pkg-depend name)))))))
++                 (loop (append rest (pkg-needs name)))))))
+           (else used)))))
+ 
+   (let loop ((round 1) (choices (make-hash-table)) (dropped (make-hash-table)))
+     (let* ((used (walk choices))
+-           (requests (pkg-requests direct (installed-closure direct)))
++           (requests (pkg-requests (installed-closure direct)))
+            (next (make-hash-table)))
+       (when (> round 10)
+         (for (name (hash-keys requests))
+@@ -1448,13 +1659,17 @@
+ ;; After a dependency is removed, drop what only it needed from the lock. If its
+ ;; removal can change other versions, the lock stays out of date, and the next
+ ;; install resolves them.
+-(def (project-prune-lock! old-direct direct)
++(def (project-prune-lock! old-specs specs)
++  (let (old-direct (call-with-project-specs old-specs identity))
++    (call-with-project-specs specs (cut project-prune-lock* old-direct <>))))
++
++(def (project-prune-lock* old-direct direct)
+   (let* ((path (project-lock-path))
+          (lock (read-lock path valid-pkg-name?)))
+     (when (and lock (lock-current? lock old-direct))
+       (let (names (with-catch (lambda (_) #f) (cut installed-closure direct)))
+         (when (and names (andmap pkg-managed? names))
+-          (let (requests (pkg-requests direct names))
++          (let (requests (pkg-requests names))
+             (when (andmap (lambda (name)
+                             (let (commit (lock-commit lock name (settle-requests (hash-ref requests name))))
+                               (and commit (equal? commit (git-line (pkg-dir name) "rev-parse" "HEAD")))))
+@@ -1467,6 +1682,10 @@
+   (let* ((dest (pkg-dir pkg))
+          (managed? (pkg-managed? pkg))
+          (here? (and managed? (file-exists? dest))))
++    ;; it would be in the source of that one
++    (for (name (current-member-names))
++      (when (string-prefix? (string-append name "/") pkg)
++        (error "The name of a dependency is below that of a package in the workspace" pkg name)))
+     (when here?
+       (check-repository! pkg dest)
+       (check-local-changes! pkg dest frozen?))
+diff --git a/src/tools/gxpkg/lock.ss b/src/tools/gxpkg/lock.ss
+index e14d5a89e..b3e349592 100644
+--- a/src/tools/gxpkg/lock.ss
++++ b/src/tools/gxpkg/lock.ss
+@@ -96,7 +96,14 @@
+     (and (equal? (list-sort string<? (pgetq depend: lock)) (list-sort string<? depend))
+          (andmap (lambda (dep)
+                    (match (string-split dep #\@)
+-                     ([name ref . _] (and (lock-commit lock name ref) #t))
++                     ;; packages of a workspace can ask for different ones
++                     ([name _ . _]
++                      (ormap (lambda (other)
++                               (match (string-split other #\@)
++                                 ([other-name ref . _]
++                                  (and (equal? other-name name) (lock-commit lock name ref) #t))
++                                 (else #f)))
++                             depend))
+                      (else #t)))
+                  depend))
+     (null? depend)))
+diff --git a/src/tools/gxpkg/store-test.ss b/src/tools/gxpkg/store-test.ss
+index 20f66f370..d0baa906c 100644
+--- a/src/tools/gxpkg/store-test.ss
++++ b/src/tools/gxpkg/store-test.ss
+@@ -258,6 +258,7 @@
+       ;; module that this file imports, not the gxpkg in PATH.
+       (def (gxpkg . args)
+         (run-process ["env" (string-append "GERBIL_PATH=" (path-expand ".gerbil" (current-directory)))
++                            (string-append "GERBIL_LOADPATH=" gxpkg-loadpath)
+                             (path-expand "~~bin/gxi")
+                             "-e" "(import :gerbil/tools/gxpkg)"
+                             "-e" (object->string ['main "deps" "install" args ...])]
+diff --git a/src/tools/gxpkg/test-support.ss b/src/tools/gxpkg/test-support.ss
+index 37119d395..b651ebdea 100644
+--- a/src/tools/gxpkg/test-support.ss
++++ b/src/tools/gxpkg/test-support.ss
+@@ -4,28 +4,43 @@
+ (import :std/error
+         :std/misc/ports
+         :std/misc/process
+-        :std/io/tempfile)
++        :std/io/tempfile
++        :std/iter)
+ (export #t)
+ 
+ ;; A package root and a store of its own, so that nothing here touches ~/.gerbil.
+-(def test-directory (make-temporary-file-name "gerbil-gxpkg-git-test-"))
++;; The temporary directory of macOS is a symbolic link.
++(def test-directory
++  (let (path (make-temporary-file-name "gerbil-gxpkg-git-test-"))
++    (path-expand (path-strip-directory path) (path-normalize (path-directory path)))))
+ (def (test-path name) (path-expand name test-directory))
+ 
+ (def saved-environment [])
+ 
++;; for a gxpkg in a process of its own; setup-packages! clears it
++(def gxpkg-loadpath (getenv "GERBIL_LOADPATH" ""))
++
+ (def (setup-packages!)
+   (create-directory* test-directory)
+   ;; Redirect the test repositories to disk only for this suite.
+   (let (settings [["GERBIL_PATH" . test-directory]
+                   (cons "GERBIL_PKG_STORE" (test-path "store"))
++                  ["GERBIL_LOADPATH" . ""]
+                   ["GIT_CONFIG_COUNT" . "1"]
+                   (cons "GIT_CONFIG_KEY_0" (string-append "url." (test-path "repos/") ".insteadOf"))
+                   ["GIT_CONFIG_VALUE_0" . "https://locked.test/"]
+                   ["GIT_AUTHOR_NAME" . "test"] ["GIT_AUTHOR_EMAIL" . "test@locked.test"]
+                   ["GIT_COMMITTER_NAME" . "test"] ["GIT_COMMITTER_EMAIL" . "test@locked.test"]])
+     (set! saved-environment
+-          (map (lambda (key) (cons key (getenv key #f))) (cons "PATH" (map car settings))))
+-    (for-each (lambda (setting) (setenv (car setting) (cdr setting))) settings)))
++          (map (lambda (key) (cons key (getenv key #f)))
++               ["PATH" "GERBIL_HOME" "GERBIL_BUILD_PREFIX" (map car settings) ...]))
++    (for-each (lambda (setting) (setenv (car setting) (cdr setting))) settings)
++    ;; In a build tree, gxi and gxc don't look in GERBIL_PATH. Let them use it as
++    ;; an installed Gerbil.
++    (let (prefix (getenv "GERBIL_BUILD_PREFIX" #f))
++      (when prefix
++        (setenv "GERBIL_HOME" prefix)
++        (setenv "GERBIL_BUILD_PREFIX")))))
+ 
+ (def (cleanup-packages!)
+   (for-each (lambda (setting)
+@@ -43,7 +58,7 @@
+ 
+ ;; Commit a version of a package, whose build adds its name to the file built.
+ ;; manifest.ss is in git, as some packages have it.
+-(def (publish! name version deps (tag #f))
++(def (publish! name version deps (tag #f) files: (files []))
+   (let (dir (repository name))
+     (unless (file-exists? dir)
+       (create-directory* dir)
+@@ -56,6 +71,8 @@
+       (string-append
+        "(call-with-output-file [path: (path-expand \"built\" (getenv \"GERBIL_PATH\")) append: #t]"
+        " (lambda (port) (display \"" name " \" port)))"))
++    (for ([file . text] files)
++      (write-file-string (path-expand file dir) text))
+     (git dir "add" ".")
+     (git dir "commit" "-q" "-m" version)
+     (when tag (git dir "tag" tag))
+diff --git a/src/tools/gxpkg/workspace-test.ss b/src/tools/gxpkg/workspace-test.ss
+new file mode 100644
+index 000000000..d9027c982
+--- /dev/null
++++ b/src/tools/gxpkg/workspace-test.ss
+@@ -0,0 +1,201 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++(import :std/test
++        :std/error
++        :std/misc/ports
++        :std/misc/process
++        ../env
++        ../workspace
++        ../gxpkg
++        ./lock
++        "./test-support")
++(export workspace-test test-setup! test-cleanup!)
++
++(def (test-setup!) (setup-packages!))
++(def (test-cleanup!) (cleanup-packages!))
++
++(def root (test-path "ws"))
++(def (at dir) (path-expand dir root))
++
++(def (package! dir plist . files)
++  (create-directory* (at dir))
++  (call-with-output-file [path: (path-expand "gerbil.pkg" (at dir)) create: 'maybe truncate: #t]
++    (cut write plist <>))
++  (for-each (lambda (file) (write-file-string (path-expand (car file) (at dir)) (cdr file))) files))
++
++(def build-script "(import :std/build-script) (defbuild-script '(\"main\"))")
++
++(def (run dir . args)
++  (parameterize ((current-directory (at dir)))
++    (with-output-to-string (lambda () (apply main args)))))
++
++(def (value expr module)
++  (run-process ["gxi" "-e" (string-append "(import " module ")") "-e" (string-append "(display " expr ")")]))
++
++(def (lock) (read-lock (at "gerbil.lock") string?))
++(def (locked-ref name)
++  (pgetq ref: (cdr (lock-entry (lock) (string-append "locked.test/" name)))))
++
++(def (error-of thunk)
++  (let (message (failure thunk))
++    (if (string? message) message #f)))
++
++(def workspace-test
++  (test-suite "workspaces"
++    (test-case "the members of a workspace"
++      (package! "." '(workspace: ("server" "libs/*")))
++      (package! "server" '(package: server depend: ("ws.test/util" "locked.test/u@v1"))
++                (cons "main.ss" "(import :util/main) (export #t) (def (answer) (twice 21))")
++                (cons "build.ss" build-script))
++      (package! "libs/util" '(package: util name: "ws.test/util" depend: ("locked.test/u"))
++                (cons "main.ss" "(export #t) (def (twice x) (* 2 x))")
++                (cons "build.ss" build-script))
++      (package! "other" '(package: other))
++      (create-directory* (at "libs/empty"))
++      (check (map member-directory (workspace-members root)) => ["server" "libs/util"])
++      (check (find-workspace root) => root)
++      (check (find-workspace (at "libs/util")) => root)
++      (check (find-workspace (at "other")) => #f)
++      (check (find-workspace (at "libs/empty")) => #f)
++      (check (find-workspace "/") => #f)
++      ;; all tools use the .gerbil of the root
++      (def saved (getenv "GERBIL_PATH"))
++      (unwind-protect
++        (parameterize ((current-directory (at "libs/util")))
++          (setenv "GERBIL_PATH")
++          (setup-local-pkg-env! #f)
++          (check (getenv "GERBIL_PATH") => (at ".gerbil")))
++        (setenv "GERBIL_PATH" saved)))
++
++    (test-case "one lock and one build for all"
++      (publish! "u" "1" [] "v1")
++      (publish! "u" "2" [] "v2")
++      (publish! "w" "1" [])
++      (run "server" "deps" "install")
++      (check (file-exists? (at "server/gerbil.lock")) => #f)
++      (check (locked-ref "u") => "v1")
++      ;; members aren't locked
++      (check (map car (pgetq packages: (lock))) => ["locked.test/u"])
++      (run "." "deps" "install" "--frozen")
++
++      ;; util is built first, though it is listed last
++      (run "." "build")
++      (check (value "(answer)" ":server/main") => "42")
++
++      ;; a member builds what it needs
++      (write-file-string (at "libs/util/main.ss") "(export #t) (defrules twice () ((_ x) (* 3 x)))")
++      (run "server" "build")
++      (check (value "(answer)" ":server/main") => "63"))
++
++    (test-case "dependencies of a member"
++      (run "libs/util" "deps" "add" "locked.test/w")
++      (check (pgetq depend: (read-manifest (at "libs/util"))) => ["locked.test/u" "locked.test/w"])
++      (check (pgetq depend: (read-manifest root)) => #f)
++      (check (and (error-of (lambda () (run "server" "deps" "install" "--frozen"))) #t) => #t)
++      (run "server" "deps" "install")
++      (check (map car (pgetq packages: (lock))) => ["locked.test/u" "locked.test/w"])
++      (run "libs/util" "deps" "remove" "locked.test/w")
++      (check (map car (pgetq packages: (lock))) => ["locked.test/u"])
++
++      ;; members that differ get the greater version, and what the root says wins
++      (run "libs/util" "deps" "add" "-i" "locked.test/u@v2")
++      (check (locked-ref "u") => "v2")
++      (run "." "deps" "install" "--frozen")
++      (check (error-of (lambda () (run "." "deps" "install" "--strict")))
++             => "Packages want different versions")
++      (run "." "deps" "add" "-i" "locked.test/u@v1")
++      (check (locked-ref "u") => "v1")
++      (check (pgetq workspace: (read-manifest root)) => ["server" "libs/*"]))
++
++    ;; as people use it: in a process, where the packages are in .gerbil
++    (test-case "the packages are in the .gerbil of the workspace"
++      (def ws (test-path "plain"))
++      (def (at dir) (path-expand dir ws))
++      (def (package! dir plist (main #f))
++        (create-directory* (at dir))
++        (call-with-output-file [path: (path-expand "gerbil.pkg" (at dir)) create: 'maybe truncate: #t]
++          (cut write plist <>))
++        (when main
++          (write-file-string (path-expand "main.ss" (at dir)) main)
++          (write-file-string (path-expand "build.ss" (at dir)) build-script)))
++      (def (gxpkg dir . args)
++        (run-process ["env" "-u" "GERBIL_PATH" (string-append "GERBIL_LOADPATH=" gxpkg-loadpath)
++                            "gxpkg" args ...]
++                     directory: (at dir) stderr-redirection: #t check-status: #f))
++      (def (says? output text) (and (string-contains output text) #t))
++      (def (answer)
++        (run-process ["env" (string-append "GERBIL_PATH=" (at ".gerbil"))
++                            "gxi" "-e" "(import :server/main)" "-e" "(display (answer))"]))
++      (def (util! n)
++        (package! "util" '(package: util name: "ws.test/util")
++                  (string-append "(export #t) (defrules twice () ((_ x) (* " n " x)))")))
++      (publish! "between" "1" ["ws.test/util"]
++                files: [["main.ss" . "(import :util/main) (export #t) (defrules f () ((_ x) (twice x)))"]
++                        (cons "build.ss" build-script)])
++      (package! "." '(workspace: ("server" "util" "empty")))
++      (package! "empty" '(package: empty))
++      (package! "server" '(package: server depend: ("locked.test/between"))
++                "(import :between/main) (export #t) (def (answer) (f 21))")
++      (util! "2")
++      (def link (at ".gerbil/pkg/ws.test/util"))
++      (gxpkg "server" "deps" "install")
++      (gxpkg "." "build")
++      (check (answer) => "42")
++      (check (run-process ["readlink" link] coprocess: read-line) => "../../../util")
++      ;; server uses util only through a package from elsewhere
++      (util! "3")
++      (gxpkg "server" "build")
++      (check (answer) => "63")
++
++      ;; the source of a member stays as it is, also if it has its own repository
++      (git (at "util") "init" "-q" "-b" "work")
++      (git (at "util") "add" ".")
++      (git (at "util") "commit" "-q" "-m" "util")
++      (git (at "util") "tag" "v1")
++      (gxpkg "." "update" "all")
++      (gxpkg "." "install" "ws.test/util@v1")
++      (gxpkg "." "install" "locked.test/between")
++      (publish! "wants-tag" "1" ["ws.test/util@v1"])
++      (check (says? (gxpkg "." "install" "locked.test/wants-tag") "ERROR") => #f)
++      (check (git (at "util") "branch" "--show-current") => "work")
++      (check (says? (gxpkg "." "clean") "ERROR") => #f)
++
++      ;; a package that leaves the workspace isn't used anymore, but a link of the user is
++      (gxpkg "." "link" "ws.test/mine" (at "empty"))
++      (package! "." '(workspace: ("server")))
++      (package! "server" '(package: server) "(export #t) (def (answer) 1)")
++      (gxpkg "." "deps" "install")
++      (check (file-exists? link #f) => #f)
++      (check (file-exists? (at ".gerbil/pkg/ws.test/mine")) => #t)
++      (gxpkg "." "build")
++      (check (answer) => "1")
++      (check (says? (gxpkg "." "list") "ERROR") => #f)
++
++      ;; build by name in a new clone
++      (package! "." '(workspace: ("server" "util")))
++      (run-process ["rm" "-rf" (at ".gerbil")] coprocess: void)
++      (check (says? (gxpkg "." "build" "ws.test/util") "ERROR") => #f)
++
++      ;; a mistake above doesn't concern a package that isn't in the workspace
++      (package! "." '(workspace: ("gone")))
++      (check (gxpkg "empty" "env" "sh" "-c" "echo $GERBIL_PATH")
++             => (string-append (at "empty/.gerbil") "\n")))
++
++    (test-case "mistakes in a workspace"
++      (def (message) (error-of (lambda () (run "." "build"))))
++      (package! "libs/twin" '(package: twin name: "ws.test/util"))
++      (check (message) => "Two packages of the workspace have the same name")
++      (package! "libs/twin" '(package: twin name: "ws.test/util/twin"))
++      (check (message) => "The name of a package in the workspace is below that of another")
++      (package! "libs/twin" '(package: twin name: "ws.test/twin@v1"))
++      (check (message) => "Invalid name: in gerbil.pkg")
++      (package! "libs/twin" '(package: twin name: "ws.test/twin" depend: ("ws.test/util")))
++      (package! "libs/util" '(package: util name: "ws.test/util" depend: ("ws.test/twin")))
++      (check (message) => "Circular dependency in the workspace")
++      (for-each (lambda (dir)
++                  (package! "." [workspace: [dir]])
++                  (check (and (message) #t) => #t))
++                ["../elsewhere" "/tmp" "missing" "libs/../libs/util" ""])
++      ;; a broken file further up doesn't concern a package that isn't in a workspace
++      (write-file-string (at "gerbil.pkg") "oops")
++      (check (find-workspace (at "other")) => #f))))
+diff --git a/src/tools/workspace.ss b/src/tools/workspace.ss
+new file mode 100644
+index 000000000..81da9a4d9
+--- /dev/null
++++ b/src/tools/workspace.ss
+@@ -0,0 +1,138 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Workspaces: several packages that are developed together
++(import :std/error)
++(export find-workspace workspace-members read-manifest valid-pkg-name?
++        member-directory member-name member-depend)
++
++;; The gerbil.pkg at the root has workspace: with the directories of the members,
++;; relative to it. "libs/*" is each directory in libs that has a gerbil.pkg.
++;; All members use the .gerbil and the gerbil.lock of the root.
++
++(def (read-manifest dir)
++  (let (plist (call-with-input-file (path-expand "gerbil.pkg" dir) read))
++    (cond
++     ((eof-object? plist) [])
++     ((list? plist) plist)
++     (else (error "Invalid gerbil.pkg; expected a property list" dir)))))
++
++;; Package names are paths below the package directory.
++(def (valid-pkg-name? pkg)
++  (and (string? pkg)
++       (not (string-empty? pkg))
++       (not (memv (string-ref pkg 0) '(#\/ #\~)))
++       (not (char=? (string-ref pkg (fx1- (string-length pkg))) #\/))
++       (not (string-index pkg #\\))
++       (andmap (lambda (part) (not (member part '("" "." ".."))))
++               (string-split pkg #\/))))
++
++(def (manifest? dir)
++  (file-exists? (path-expand "gerbil.pkg" dir)))
++
++;; Absolute, without a / at the end, except for the root of the file system.
++(def (directory-path dir)
++  (let* ((path (path-normalize dir))
++         (stripped (path-strip-trailing-directory-separator path)))
++    (if (string-empty? stripped) path stripped)))
++
++(def (parent-directory path)
++  (directory-path (path-directory path)))
++
++;; A member is [directory name depend], where the directory is relative to the root
++;; and the name is #f, or what other packages have in their depend:.
++(def (member-directory member) (car member))
++(def (member-name member) (cadr member))
++(def (member-depend member) (caddr member))
++
++(def (workspace-members root)
++  (def (read-member dir)
++    (let* ((plist (read-manifest (path-expand dir root)))
++           (name (pgetq name: plist))
++           (depend (pgetq depend: plist [])))
++      ;; what follows an @ in depend: is a version
++      (unless (or (not name) (and (valid-pkg-name? name) (not (string-index name #\@))))
++        (error "Invalid name: in gerbil.pkg" dir name))
++      (unless (and (list? depend) (andmap string? depend))
++        (error "Invalid depend: in gerbil.pkg; expected a list of strings" dir depend))
++      [dir name depend]))
++  (let* ((dirs (workspace-directories root))
++         (members (map read-member dirs)))
++    (let loop ((rest members) (names []))
++      (match rest
++        ([[dir name _] . rest]
++         (when (and name (member name names))
++           (error "Two packages of the workspace have the same name" name))
++         ;; a package is a link, so the other one would be in its source
++         (for-each (lambda (other)
++                     (when (and name other
++                                (or (string-prefix? (string-append name "/") other)
++                                    (string-prefix? (string-append other "/") name)))
++                       (error "The name of a package in the workspace is below that of another"
++                         name other)))
++                   names)
++         (loop rest (cons name names)))
++        (else members)))))
++
++(def (workspace-directories root (strict? #t))
++  (def (expand pattern)
++    (cond
++     ((not (valid-pattern? pattern))
++      (if strict?
++        (error "Invalid directory in workspace:" root pattern)
++        []))
++     ((string-suffix? "/*" pattern)
++      (let* ((parent (substring pattern 0 (- (string-length pattern) 2)))
++             (path (path-expand parent root)))
++        (if (file-exists? path)
++          (filter (lambda (dir) (manifest? (path-expand dir root)))
++                  (map (lambda (name) (string-append parent "/" name))
++                       (list-sort string<? (directory-files path))))
++          [])))
++     ((manifest? (path-expand pattern root)) [pattern])
++     (strict? (error "No gerbil.pkg in a directory of the workspace" root pattern))
++     (else [])))
++  (let (patterns (pgetq workspace: (read-manifest root) []))
++    (unless (list? patterns)
++      (error "Invalid workspace: in gerbil.pkg; expected a list of directories" root))
++    (let loop ((rest (apply append (map expand patterns))) (dirs []))
++      (match rest
++        ([dir . rest] (loop rest (if (member dir dirs) dirs (cons dir dirs))))
++        (else (reverse dirs))))))
++
++(def (valid-pattern? pattern)
++  (and (string? pattern)
++       (not (string-empty? pattern))
++       (andmap (lambda (part) (not (member part '("" "." ".." "~"))))
++               (string-split pattern #\/))))
++
++;; The root of the workspace that a package directory is in, or #f. It can be the
++;; root itself. A gerbil.pkg of another user further up, as in /tmp, is not
++;; trusted to say where libraries come from.
++(def (find-workspace dir)
++  (let* ((here (directory-path dir))
++         (owner (and (manifest? here) (file-owner (path-expand "gerbil.pkg" here)))))
++    (and owner
++         (let loop ((root here))
++           (cond
++            ((and (manifest? root)
++                  (= owner (file-owner (path-expand "gerbil.pkg" root)))
++                  (workspace-of? root here))
++             root)
++            (else
++             (let (parent (parent-directory root))
++               (and (not (equal? parent root)) (loop parent)))))))))
++
++(def (file-owner path)
++  (file-info-owner (file-info path)))
++
++;; Mistakes in a gerbil.pkg further up must not get in the way of a package that
++;; isn't in that workspace. Those that are get the error from workspace-members.
++(def (workspace-of? root here)
++  (with-catch
++   (lambda (_) #f)
++   (lambda ()
++     (and (pgetq workspace: (read-manifest root))
++          (or (equal? root here)
++              (ormap (lambda (dir) (equal? (directory-path (path-expand dir root)) here))
++                     (workspace-directories root #f)))
++          #t))))
