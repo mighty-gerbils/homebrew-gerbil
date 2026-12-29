@@ -1,0 +1,56 @@
+# gerbil PR #1929 alone: ll1-test imports :std/text/parser/ll1.
+# decimal-test and ll1-test in one process, both orders, then make check.
+name: check
+on:
+  push:
+    branches: ["check/ll1-test-import"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  GERBIL: b146c3027a728e5d1f6338d8016abcdf04b93ee0
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+          git config --global --add safe.directory '*'
+      - name: Source
+        run: |
+          git clone https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git fetch origin ll1-test-module-import
+          git -c advice.detachedHead=false checkout -q "$GERBIL"
+          git submodule update --init --force src/gambit
+          git -C src/gambit log --oneline -1
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march=
+          make -j4
+      - name: decimal-test and ll1-test together, both orders, 3 times
+        working-directory: /var/tmp/gerbil
+        run: |
+          ulimit -c 0
+          for i in 1 2 3; do
+            ./build.sh test std/number/decimal-test.ss std/text/parser/ll1-test.ss
+            ./build.sh test std/text/parser/ll1-test.ss std/number/decimal-test.ss
+          done
+      - name: make check
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: |
+          ulimit -c 0
+          make check 2>&1 | tee /var/tmp/check.log | tail -c 200000
+      - name: failures
+        if: ${{ always() }}
+        run: grep -nE 'FAIL|ERROR|Segmentation|Abort|signal' /var/tmp/check.log | head -100 || true
