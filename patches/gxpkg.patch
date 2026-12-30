@@ -1,8 +1,25 @@
 diff --git a/src/gerbil/expander/module.ss b/src/gerbil/expander/module.ss
-index 153774c28..413f1076e 100644
+index 153774c28..b4052e4eb 100644
 --- a/src/gerbil/expander/module.ss
 +++ b/src/gerbil/expander/module.ss
-@@ -802,14 +802,64 @@ namespace: gx
+@@ -657,12 +657,14 @@ namespace: gx
+            (core-resolve-library-module-path
+             (core-map-library-module-path
+              (string->symbol
+-              (string-append ":" (substring base 0 idx) "/" path))))))
++              (string-append ":" (substring base 0 idx) "/" path))
++             #f modpath))))
+      (else
+       (core-resolve-library-module-path
+        (core-map-library-module-path
+         (string->symbol
+-         (string-append ":" path)))))))
++         (string-append ":" path))
++        #f modpath)))))
+ 
+   (let ((spath (symbol->string (stx-e modpath)))
+         (mod (core-context-top (current-expander-context) module-context?)))
+@@ -802,14 +804,65 @@ namespace: gx
  ;; import-map: ((:lib/core :lib@v1/core) ...) in a gerbil.pkg gives the library
  ;; module to use for a name in the sources of that package. A name is mapped once,
  ;; and only as a whole. Compiled interfaces have the mapped names, and aren't mapped.
@@ -10,11 +27,12 @@ index 153774c28..413f1076e 100644
 -  (let (import-map (and source (core-source-import-map source)))
 +;; A name that a macro introduces is in the sources of the macro's package.
 +;; A macro's module can be a compiled one; the map is then found by the package's name.
-+(def (core-map-library-module-path libpath (source #f))
++;; origin is what the source has, for a libpath that was made from a relative one.
++(def (core-map-library-module-path libpath (source #f) (origin libpath))
 +  (let (import-map
 +        (cond
 +         (source (core-source-import-map source))
-+         ((core-macro-module libpath) => core-module-import-map)
++         ((core-macro-module origin) => core-module-import-map)
 +         ((core-context-top (current-expander-context) module-context?)
 +          => (lambda (mod)
 +               (let (path (module-source-path mod))
@@ -73,10 +91,10 @@ index 153774c28..413f1076e 100644
  ;; The map of the closest gerbil.pkg, as for the package name, or #f.
  (def (core-source-import-map source)
 diff --git a/src/gerbil/test/import-map-test.ss b/src/gerbil/test/import-map-test.ss
-index a788ff94e..954b802c4 100644
+index a788ff94e..876308b83 100644
 --- a/src/gerbil/test/import-map-test.ss
 +++ b/src/gerbil/test/import-map-test.ss
-@@ -69,6 +69,38 @@
+@@ -69,6 +69,44 @@
           (check (module-result (apply write-file dir "old/deeper/use.ss" forms))
                  => '("@v1" "@v1" "@v1" "@v1")))))
  
@@ -89,47 +107,55 @@ index a788ff94e..954b802c4 100644
 +             (lambda (name)
 +               (write-file dir (string-append "mlib" version "/" (symbol->string name) ".ss")
 +                           `(export ,name) `(def ,name ,version)))
-+             '(own given direct)))
++             '(own given direct near near-given passed only)))
 +          '("" "@v1"))
 +         (def import-map
-+           '((:mlib/own :mlib@v1/own) (:mlib/given :mlib@v1/given) (:mlib/direct :mlib@v1/direct)))
++           '((:mlib/own :mlib@v1/own) (:mlib/given :mlib@v1/given) (:mlib/direct :mlib@v1/direct)
++             (:mlib/near :mlib@v1/near) (:mlib/near-given :mlib@v1/near-given)
++             (:mlib/passed :mlib@v1/passed) (:mlib/only :mlib@v1/only)))
 +         (def macros
 +           '((export #t)
-+             (defrules import-own () ((_) (import :mlib/own)))
-+             (defrules import-given () ((_ lib) (import lib)))))
++             (defrules import-own () ((_) (import :mlib/own ../mlib/near)))
++             (defrules import-given () ((_ lib) (import lib)))
++             (defrules import-through () ((_ lib) (import-given lib)))))
 +         (def uses
 +           '((import-own)
 +             (import-given :mlib/given)
++             (import-given ../mlib/near-given)
++             (import-through ../mlib/passed)
++             (import (only-in ../mlib/only only))
 +             (import (only-in (rename-in :mlib/direct (direct renamed)) renamed))
 +             (export result)
-+             (def result (list own given renamed))))
++             (def result (list own near given near-given passed only renamed))))
 +         (write-file dir "mplain/gerbil.pkg" '(package: mplain))
 +         (write-file dir "mmapped/gerbil.pkg" ['package: 'mmapped 'import-map: import-map])
 +         (apply write-file dir "mplain/macros.ss" macros)
 +         (apply write-file dir "mmapped/macros.ss" macros)
 +         (check (module-result (apply write-file dir "mplain/use.ss" '(import :mmapped/macros) uses))
-+                => '("@v1" "" ""))
++                => '("@v1" "@v1" "" "" "" "" ""))
 +         (check (module-result (apply write-file dir "mmapped/use.ss" '(import :mplain/macros) uses))
-+                => '("" "@v1" "@v1")))))
++                => '("" "" "@v1" "@v1" "@v1" "@v1" "@v1")))))
 +
      (test-case "a map applies to the closest gerbil.pkg, whole names, and names once"
        (with-packages
         (lambda (dir)
 diff --git a/src/guide/module-system.md b/src/guide/module-system.md
-index ec4fdb367..0e7e240e3 100644
+index ec4fdb367..47f07da0c 100644
 --- a/src/guide/module-system.md
 +++ b/src/guide/module-system.md
-@@ -223,6 +223,9 @@ The sources of `:report` still say `(import :chart/plot)` and get
+@@ -223,6 +223,11 @@ The sources of `:report` still say `(import :chart/plot)` and get
  
  - The map of the closest `gerbil.pkg` applies, to imports, re-exports and
    preludes in source files. Relative names are resolved before they are looked up.
 +- An import that a macro makes uses the map of the package with the macro. A name
 +  that you give to the macro uses yours. The map of a compiled package is known only
 +  if it is in the file `packages`, described below.
++  A relative name in a macro is relative to the module that uses the macro, and is
++  then looked up in the map of the package with the macro.
  - An entry maps one module. `:chart/plot` doesn't stand for `:chart/plot/legend`.
    The result isn't looked up again.
  - Compiled interfaces have the final names. Clients of a compiled `:report` need no map.
-@@ -231,8 +234,9 @@ The sources of `:report` still say `(import :chart/plot)` and get
+@@ -231,8 +236,9 @@ The sources of `:report` still say `(import :chart/plot)` and get
  - A build compiles the modules of a package again when its map changed. A running
    `gxi` or build script remembers the maps it read, so start a new process.
  
