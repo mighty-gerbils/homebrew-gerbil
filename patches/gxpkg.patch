@@ -1,8 +1,87 @@
+diff --git a/src/gerbil/expander/module.ss b/src/gerbil/expander/module.ss
+index 153774c28..cb43d535b 100644
+--- a/src/gerbil/expander/module.ss
++++ b/src/gerbil/expander/module.ss
+@@ -802,14 +802,59 @@ namespace: gx
+ ;; import-map: ((:lib/core :lib@v1/core) ...) in a gerbil.pkg gives the library
+ ;; module to use for a name in the sources of that package. A name is mapped once,
+ ;; and only as a whole. Compiled interfaces have the mapped names, and aren't mapped.
+-(def (core-map-library-module-path libpath (source (core-current-module-source)))
+-  (let (import-map (and source (core-source-import-map source)))
++;; A name that a macro introduces is in the sources of the macro's package.
++(def (core-map-library-module-path libpath (source #f))
++  (let (import-map
++        (if source
++          (core-source-import-map source)
++          (core-module-import-map (core-identifier-module libpath))))
+     (or (and import-map (hash-get import-map (stx-e libpath)))
+         libpath)))
+ 
+-(def (core-current-module-source)
+-  (let (mod (core-context-top (current-expander-context) module-context?))
+-    (and mod (module-source-path mod))))
++;; The module that an identifier is written in: the template of a macro quotes it
++;; with its context.
++(def (core-identifier-module id)
++  (let lp ((e id))
++    (cond
++     ((syntax-quote? e)
++      (or (core-context-top (&syntax-quote-context e) module-context?)
++          (core-current-module)))
++     ((and (AST? e) (not (identifier-wrap? e)))
++      (lp (&AST-e e)))
++     (else (core-current-module)))))
++
++(def (core-current-module)
++  (core-context-top (current-expander-context) module-context?))
++
++(def (core-module-import-map mod)
++  (let (path (and mod (module-source-path mod)))
++    (cond
++     ((not path) #f)
++     ((equal? (path-extension path) ".ssi")
++      (core-library-import-map (symbol->string (expander-context-id mod))))
++     (else (core-source-import-map path)))))
++
++;; For a compiled module there is no gerbil.pkg above it. The packages of the
++;; project that have a map are known by name.
++(def (core-library-import-map id)
++  (let lp ((dirs (hash-keys (core-package-view))) (best "") (best-dir #f))
++    (match dirs
++      ([dir . dirs]
++       (let (prefix (core-library-package-path-prefix dir))
++         (if (and prefix
++                  (string-prefix? prefix id)
++                  (fx> (string-length prefix) (string-length best)))
++           (lp dirs prefix dir)
++           (lp dirs best best-dir))))
++      (else
++       (and best-dir (core-directory-import-map best-dir))))))
++
++(def (core-directory-import-map dir)
++  (if (hash-key? __module-import-map-cache dir)
++    (hash-get __module-import-map-cache dir)
++    (let (import-map (core-read-import-map dir))
++      (hash-put! __module-import-map-cache dir import-map)
++      import-map)))
+ 
+ ;; The map of the closest gerbil.pkg, as for the package name, or #f.
+ (def (core-source-import-map source)
 diff --git a/src/guide/module-system.md b/src/guide/module-system.md
-index ec4fdb367..042b6a2e0 100644
+index ec4fdb367..0e7e240e3 100644
 --- a/src/guide/module-system.md
 +++ b/src/guide/module-system.md
-@@ -231,8 +231,9 @@ The sources of `:report` still say `(import :chart/plot)` and get
+@@ -223,6 +223,9 @@ The sources of `:report` still say `(import :chart/plot)` and get
+ 
+ - The map of the closest `gerbil.pkg` applies, to imports, re-exports and
+   preludes in source files. Relative names are resolved before they are looked up.
++- An import that a macro makes uses the map of the package with the macro. A name
++  that you give to the macro uses yours. The map of a compiled package is known only
++  if it is in the file `packages`, described below.
+ - An entry maps one module. `:chart/plot` doesn't stand for `:chart/plot/legend`.
+   The result isn't looked up again.
+ - Compiled interfaces have the final names. Clients of a compiled `:report` need no map.
+@@ -231,8 +234,9 @@ The sources of `:report` still say `(import :chart/plot)` and get
  - A build compiles the modules of a package again when its map changed. A running
    `gxi` or build script remembers the maps it read, so start a new process.
  
@@ -84,7 +163,7 @@ index 8837f5484..ea214508a 100644
      "gxpkg/dlx"
      "gxpkg"
 diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
-index 7dbfa17c1..3c0030294 100644
+index 7dbfa17c1..e245a2e82 100644
 --- a/src/tools/gxpkg.ss
 +++ b/src/tools/gxpkg.ss
 @@ -40,6 +40,7 @@
@@ -277,7 +356,7 @@ index 7dbfa17c1..3c0030294 100644
        (match rest
          ([name . rest]
           (cond
-@@ -1869,6 +1889,227 @@
+@@ -1869,6 +1889,229 @@
          used
          (loop (+ round 1) next dropped)))))
  
@@ -490,6 +569,8 @@ index 7dbfa17c1..3c0030294 100644
 +;; aren't installed; its build gets the directory as it is, as it can run programs.
 +(def (save-programs!)
 +  (let ((bin (path-expand "bin" (gerbil-path))) (saved (path-expand "bin.saved" (gerbil-path))))
++    ;; someone can have deleted it
++    (create-directory* bin)
 +    ;; from a build that was killed: these are the right ones
 +    (if (file-exists? saved)
 +      (remove-path! bin)
@@ -505,7 +586,7 @@ index 7dbfa17c1..3c0030294 100644
  ;; After a dependency is removed, drop what only it needed from the lock. If its
  ;; removal can change other versions, the lock stays out of date, and the next
  ;; install resolves them.
-@@ -1879,7 +2120,8 @@
+@@ -1879,7 +2122,8 @@
  (def (project-prune-lock* old-direct direct)
    (let* ((path (project-lock-path))
           (lock (read-lock path valid-pkg-name?)))
@@ -515,7 +596,7 @@ index 7dbfa17c1..3c0030294 100644
        (let (names (with-catch (lambda (_) #f) (cut installed-closure direct)))
          (when (and names (andmap pkg-managed? names))
            (let (requests (pkg-requests names))
-@@ -1946,13 +2188,15 @@
+@@ -1946,13 +2190,15 @@
    (if (or (symbolic-link-here? own-directory)
            (ormap (lambda (dir) (symbolic-link-here? (path-expand dir own-directory)))
                   ["pkg" "lib" "lib/static" "bin"])
@@ -532,7 +613,7 @@ index 7dbfa17c1..3c0030294 100644
          (let* ((needed (needed-packages roots))
                 (unneeded (filter (lambda (name) (not (member name needed))) candidates))
                 (kept (filter (lambda (name)
-@@ -2062,10 +2306,10 @@
+@@ -2062,10 +2308,10 @@
       (else
        (let* ((url (git-clone-url pkg))
               (store (if locked
@@ -545,7 +626,7 @@ index 7dbfa17c1..3c0030294 100644
               (commit (if locked
                         locked
                         (or (store-find store ref)
-@@ -2284,6 +2528,9 @@
+@@ -2284,6 +2530,9 @@
         (reverse! result)))))
  
  (def (git-clone-url pkg)
@@ -557,10 +638,10 @@ index 7dbfa17c1..3c0030294 100644
             (base (substring pkg 0 split-at))
 diff --git a/src/tools/gxpkg/copies-test.ss b/src/tools/gxpkg/copies-test.ss
 new file mode 100644
-index 000000000..bc58d921d
+index 000000000..e4b988b5c
 --- /dev/null
 +++ b/src/tools/gxpkg/copies-test.ss
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,202 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +(import :std/test
@@ -737,7 +818,7 @@ index 000000000..bc58d921d
 +      (library! "shape" "2" [] "v2"
 +                (main "(export #t) (defstruct point (x y)) (def (area p) (list 2 (point-x p) (point-y p)))"))
 +      (library! "left" "1" ["locked.test/shape@v1"] #f
-+                (main "(import :shape/main) (export #t) (def (left) (twice (area (make-point 3)))) (def left? point?) (def (left-point) (make-point 3))"))
++                (main "(import :shape/main) (export #t) (def (left) (twice (area (make-point 3)))) (def left? point?) (def (left-point) (make-point 3))\n(defrules import-shape () ((_) (import :shape/main)))"))
 +      (library! "right" "1" ["locked.test/shape@v2"] #f
 +                (main "(import :shape/main) (export #t) (def (right) (area (make-point 4 5))) (def right? point?)"))
 +      (create-directory* project)
@@ -747,13 +828,15 @@ index 000000000..bc58d921d
 +        "(import :std/build-script) (defbuild-script '((exe: \"main\" bin: \"real\")))")
 +      (write-file-string (path-expand "main.ss" project)
 +        (string-append "(import :left/main :right/main) (export main)"
-+                       " (def (main) (write (list (left) (right) (left? (left-point)) (right? (left-point)))))"))
++                       ;; what a macro of left imports is the version of left
++                       " (import-shape)"
++                       " (def (main) (write (list (left) (right) (left? (left-point)) (right? (left-point)) (area (make-point 9)))))"))
 +      (def (run . command)
 +        (run-process ["env" "-u" "GERBIL_PATH" (string-append "GERBIL_LOADPATH=" gxpkg-loadpath) command ...]
 +                     directory: project))
 +      (run "gxpkg" "deps" "install")
 +      (run "gxpkg" "build")
-+      (def result "(((1 3) (1 3)) (2 4 5) #t #f)")
++      (def result "(((1 3) (1 3)) (2 4 5) #t #f (1 9))")
 +      (check (run ".gerbil/bin/real") => result)
 +      ;; interpreted, with the compiled packages
 +      (check (run "gxpkg" "env" "gxi" "-e" "(import \"main.ss\")" "-e" "(main)") => result)

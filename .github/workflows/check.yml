@@ -34,12 +34,24 @@ jobs:
           zstd -dc gerbil.tar.zst | tar x && rm gerbil.tar.zst
           cd gerbil
           git apply ../check/patches/gxpkg.patch
+      - name: Build
+        working-directory: gerbil
+        run: |
+          run() { "$@" > "$LOGS/build.log" 2>&1 || { tail -100 "$LOGS/build.log"; exit 1; }; }
+          run make stage1
+          run make stdlib
+          run make tools
+          echo "RESULT built"
       - name: Tests
         working-directory: gerbil
         run: |
-          make tools > "$LOGS/build.log" 2>&1 || { tail -100 "$LOGS/build.log"; exit 1; }
-          if timeout 3600 ./build.sh test tools/... > "$LOGS/test.log" 2>&1; then echo "RESULT tools passed"
-          else echo "RESULT tools FAILED"; grep -a -A2 '^\*\*\* ERROR' "$LOGS/test.log" | cut -c1-300 | sort | uniq -c | head -20 || true; tail -30 "$LOGS/test.log" | cut -c1-300; exit 1; fi
+          failed=""
+          for t in tools/gxpkg/copies-test.ss gerbil/test/import-map-test.ss std/make-test.ss gerbil/test/... tools/...; do
+            n=$(echo "$t" | tr / _)
+            if timeout 3600 ./build.sh test "$t" > "$LOGS/test-$n.log" 2>&1; then echo "RESULT $t passed"
+            else echo "RESULT $t FAILED"; grep -a -A4 '^ERROR C' "$LOGS/test-$n.log" | cut -c1-300 | head -40 || true; failed="$failed $t"; fi
+          done
+          [ -z "$failed" ]
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: logs, path: logs, retention-days: 7 }
