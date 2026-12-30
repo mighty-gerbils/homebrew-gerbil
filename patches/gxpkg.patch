@@ -1,0 +1,1027 @@
+diff --git a/src/guide/module-system.md b/src/guide/module-system.md
+index ec4fdb367..042b6a2e0 100644
+--- a/src/guide/module-system.md
++++ b/src/guide/module-system.md
+@@ -231,8 +231,9 @@ The sources of `:report` still say `(import :chart/plot)` and get
+ - A build compiles the modules of a package again when its map changed. A running
+   `gxi` or build script remembers the maps it read, so start a new process.
+ 
+-A project can do the same without a change to the packages. The file `packages`
+-in its `.gerbil` directory, which is for a package manager to write, has a new
++A project can do the same without a change to the packages, and `gxpkg` does it for
++[packages that want different versions](./package-manager.md#when-packages-want-different-versions).
++The file `packages` in its `.gerbil` directory, which `gxpkg` writes, has a new
+ name and more map entries for a package directory:
+ 
+ ```scheme
+diff --git a/src/guide/package-manager.md b/src/guide/package-manager.md
+index 854b36a13..8b2935796 100644
+--- a/src/guide/package-manager.md
++++ b/src/guide/package-manager.md
+@@ -57,13 +57,34 @@ changes stay as they are.
+ 
+ ### When packages want different versions
+ 
+-A project has one version of each package, because all packages share the
+-module namespace. A version in the project's own `gerbil.pkg` always wins.
+-Otherwise the greatest version tag is used. A dependency without a tag accepts
+-any version. Other tags and branches can't be compared, so the first one found
+-is used. Only the versions in use count, not what a replaced version asked for.
++A project uses one version of each package. A version in the project's own
++`gerbil.pkg` always wins. Otherwise the greatest version tag is used. A dependency
++without a tag accepts any version. Other tags and branches can't be compared, so
++the first one found is used. Only the versions in use count, not what a replaced
++version asked for.
+ 
+-A package that doesn't get the version it asked for causes a warning, such as
++An installed package that names another version gets that one, as a private copy:
++
++```text
++... example.org/a gets example.org/util@v1 as a private copy; the project uses v2
++```
++
++In a terminal, gxpkg asks first. If you say no, `example.org/a` uses the version of
++the project, until the next update asks again. Elsewhere, as in CI, gxpkg makes the
++copy. Either way `gerbil.lock` has the result, and `deps install` keeps to it. An
++older gxpkg can't read a lock that has private copies.
++
++The project itself and the packages of its workspace use the version of the project.
++Only the libraries of a copy are installed, not its programs.
++
++A copy has its own types and its own state. A record that `example.org/a` makes with
++v1 isn't one of v2, so a package that passes them on needs the same version as those
++that take them. To have one version for all, name it in your project and use
++`--strict`, which makes each difference an error.
++
++Some packages [can't have a copy](./module-system.md#using-two-versions-of-a-package),
++as one with a type that has an explicit `id:`. They cause a warning with the reason,
++and the version of the project is used for all:
+ 
+ ```text
+ *** WARNING example.org/util: using v2 for example.org/b, but example.org/a wants v1
+@@ -71,8 +92,9 @@ A package that doesn't get the version it asked for causes a warning, such as
+ 
+ Everything is built from source against the version used, so that a real
+ incompatibility usually shows as a build error or a failing test. Add
+-`example.org/util@v1` to your project to choose another version, or use
+-`--strict` to make each difference an error.
++`example.org/util@v1` to your project to choose another version.
++
++A package with private copies, and what depends on it, isn't in the build cache.
+ 
+ ### Inspect the dependencies
+ 
+diff --git a/src/tools/build-spec.ss b/src/tools/build-spec.ss
+index 8837f5484..ea214508a 100644
+--- a/src/tools/build-spec.ss
++++ b/src/tools/build-spec.ss
+@@ -23,6 +23,7 @@
+     "gxpkg/lock"
+     "gxpkg/store"
+     "gxpkg/cache"
++    "gxpkg/copies"
+     "gxpkg/report"
+     "gxpkg/dlx"
+     "gxpkg"
+diff --git a/src/tools/gxpkg.ss b/src/tools/gxpkg.ss
+index 7dbfa17c1..3c0030294 100644
+--- a/src/tools/gxpkg.ss
++++ b/src/tools/gxpkg.ss
+@@ -40,6 +40,7 @@
+         ./gxpkg/lock
+         ./gxpkg/store
+         ./gxpkg/cache
++        ./gxpkg/copies
+         ./gxpkg/report
+         ./gxpkg/dlx)
+ (export main run-command error-report
+@@ -54,7 +55,8 @@
+         pkg-compatible? pkg-search-results pkg-directory-urls
+         pkg-tag-incompatible? pkg-tag-choose pkg-ref-choose
+         valid-pkg-name?
+-        deps-why deps-outdated)
++        deps-why deps-outdated
++        ask-about-copy)
+ 
+ ;; TODO: have a generic version command, and a DSL to describe the API
+ ;; with all of both CLI, REPL, JSON-RPC and Gerbil actor variants.
+@@ -104,6 +106,8 @@
+ (def caller-environment [])
+ 
+ (def (run-command . args)
++  ;; another command can be for another project
++  (set-copies! #f)
+   (def force-flag
+     (flag 'force "-f" "--force"
+       help: "force the action"))
+@@ -894,9 +898,10 @@
+          (def target (path-normalize* (gerbil-path)))
+          ;; Run the build script that is in this copy of the source.
+          (def (run-build source home)
+-           (displayln "... build " pkg)
++           (displayln "... build " (pkg-label pkg))
+            (with-catch
+             (lambda (e)
++              (when (copy? pkg) (restore-programs!))
+               (cond
+                ((not (process-error? e)) (raise e))
+                ;; as when there is no memory left, so there may be no output
+@@ -905,6 +910,7 @@
+                   (how-it-ended (cadr (error-irritants e)))))
+                (else (error "The package failed to build; see its output above:" pkg))))
+             (lambda ()
++              (when (copy? pkg) (save-programs!))
+               (run-process [(if (equal? home target)
+                               []
+                               ["env" "-u" "GERBIL_LOADPATH" (string-append "GERBIL_PATH=" home)]) ...
+@@ -914,7 +920,8 @@
+                             "compile" build-options ...]
+                            directory: source
+                            coprocess: void
+-                           stdout-redirection: #f))))
++                           stdout-redirection: #f)
++              (when (copy? pkg) (restore-programs!)))))
+          (pkg-manifest! pkg)
+          (if reuse?
+            (case (build-with-cache! key: (and (build-cache?) (pkg-build-key pkg)) name: pkg
+@@ -969,7 +976,8 @@
+          (ours? (and (file-exists? dir) (pkg-managed? pkg)))
+          (plist (if ours? (pkg-plist pkg) []))
+          (deps (if ours? (pkg-installed-dependencies* pkg) []))
+-         (cache (pgetq cache: plist #t)))
++         ;; the key doesn't have the modules that .gerbil/packages gives it
++         (cache (and (not (copy? pkg)) (pgetq cache: plist #t))))
+     (unless (or (boolean? cache) (and (list? cache) (andmap string? cache)))
+       (error "cache: in gerbil.pkg is #t, #f or a list of environment variables" pkg cache))
+     (and ours?
+@@ -987,8 +995,9 @@
+                     variables: (and (list? cache) cache)))))
+ 
+ ;; The packages named in a package's depend: list, without their tags.
++;; For a version that the project has a private copy of, that is the copy.
+ (def (pkg-direct-dependencies pkg)
+-  (map pkg-name (pgetq depend: (pkg-plist pkg) [])))
++  (map (cut dependency-of pkg <>) (pgetq depend: (pkg-plist pkg) [])))
+ 
+ ;; The installed packages that a package depends on, transitively.
+ (def (pkg-installed-dependencies* pkg)
+@@ -1037,7 +1046,10 @@
+ ;; is the commit, so that the same lock always gives the same manifests: what git
+ ;; describe says depends on the tags that the checkout happens to have.
+ (def (pkg-installed-version pkg)
+-  (let (commit (and (pkg-managed? pkg) (pkg-locked-commit pkg)))
++  (let (commit (and (pkg-managed? pkg)
++                    (if (copy? pkg)
++                      (git-line (pkg-dir pkg) "rev-parse" "HEAD")
++                      (pkg-locked-commit pkg))))
+     (if (and commit (equal? (git-line (pkg-dir pkg) "rev-parse" "HEAD") commit))
+       commit
+       (pkg-source-version (pkg-dir pkg)))))
+@@ -1045,21 +1057,18 @@
+ (def (pkg-manifest! pkg)
+   (let* (((values pkg _) (pkg+tag pkg))
+          (plist (pkg-plist pkg))
+-         (deps (pgetq depend: plist []))
+          (deps
+-          (let recur ((rest deps) (result []))
++          (let recur ((rest (pkg-direct-dependencies pkg)) (result []))
+             (match rest
+               ([dep . rest]
+-               (let ((values dep _) (pkg+tag dep))
+                  ;; check for external package manager installed deps (eg NiX)
+-                 (if (file-exists? (pkg-plist-path dep))
+-                   (let* ((plist (pkg-plist dep))
+-                          (deps (pgetq depend: plist [])))
+-                     (check-pkg-version! dep)
+-                     (recur rest (recur deps (cons dep result))))
+-                   ;; just record the dep, we don't have the pkg contents
+-                   ;; for transitive
+-                   (recur rest (cons dep result)))))
++               (if (file-exists? (pkg-plist-path dep))
++                 (begin
++                   (check-pkg-version! dep)
++                   (recur rest (recur (pkg-direct-dependencies dep) (cons dep result))))
++                 ;; just record the dep, we don't have the pkg contents
++                 ;; for transitive
++                 (recur rest (cons dep result))))
+               (else
+                (remove-duplicates result)))))
+          (manifests
+@@ -1101,7 +1110,7 @@
+         (when (file-exists? pkg-path)
+           (let* ((version (pkg-installed-version pkg))
+                  (manifest1
+-                  (cons pkg version)))
++                  (cons (package-of pkg) version)))
+             (call-with-output-file [path: (path-expand "manifest.ss" pkg-path)
+                                           create: 'maybe truncate: #t]
+               (cut write-version-manifest manifest1 <>))
+@@ -1705,17 +1714,19 @@
+                "There is no gerbil.lock. Run gxpkg deps install, and commit gerbil.lock")
+              path))
+     (let* ((locked (and current? lock (null? update) (install-locked lock direct frozen?)))
+-           (chosen (or locked (resolve-packages direct lock update)))
+-           (names (installed-closure direct)))
++           (chosen (or locked (resolve-with-copies direct lock update strict?)))
++           (names (installed-closure (append direct (copy-needs))))
++           (copies (map copy-of (current-copies))))
+       (report-mismatches! direct names chosen strict?)
+       ;; a cycle is an error, and then nothing should have changed
+-      (pkg-build-order names)
++      (pkg-build-order (append names copies))
+       (unless locked
+         (unless (and (not lock) (null? names))
+           (write-project-lock! path direct names chosen)))
+       (settled)
++      (write-package-view! names copies)
+       (unless (null? names)
+-        (pkg-build-selected (append names (needed-members names)) #f #f reuse?: #t)
++        (pkg-build-selected (append names copies (needed-members names)) #f #f reuse?: #t)
+         (pkg-retag)))))
+ 
+ ;; Does the lock have the versions that win among those that the project and the
+@@ -1741,7 +1752,8 @@
+ (def (write-project-lock! path direct names chosen)
+   (let (unmanaged (filter (lambda (name) (not (cadr (hash-ref chosen name)))) names))
+     (if (null? unmanaged)
+-      (write-lock path direct (map (cut chosen->entry <> chosen) names))
++      (write-lock path direct (map (cut chosen->entry <> chosen) names)
++                  (map (match <> ([name ref commit] [name ref: ref commit: commit])) (current-copies)))
+       (displayln/err "*** WARNING gerbil.lock is not updated, as these are linked or not from git: "
+                      (string-join unmanaged " ")))))
+ 
+@@ -1789,7 +1801,12 @@
+     (for (name names)
+       (let* ((wants (hash-ref requests name []))
+              (used (car (hash-ref chosen name)))
+-             (others (filter (lambda (want) (and (car want) (not (equal? (car want) used)))) wants)))
++             (others (filter (lambda (want)
++                               (and (car want)
++                                    (not (equal? (car want) used))
++                                    ;; the project and members don't get a copy
++                                    (not (and (not strict?) (= (caddr want) 2) (find-copy name (car want))))))
++                             wants)))
+         (when (and used (pair? others))
+           (let* ((for-whom (find (lambda (want) (equal? (car want) used)) wants))
+                  (message
+@@ -1807,8 +1824,11 @@
+ ;; a package that is needed: a linked package can have got a new dependency.
+ (def (install-locked lock direct frozen?)
+   (let (chosen (make-hash-table))
++    (set-copies! (map (match <> ([name ref: ref commit: commit] [name ref commit])) (pgetq copies: lock)))
++    (for ([name ref commit] (current-copies))
++      (pkg-checkout (copy-name name ref) ref commit frozen?))
+     ;; go by what is needed: an entry that nothing needs must not change anything
+-    (let loop ((rest (map pkg-name direct)) (missing []))
++    (let loop ((rest (map pkg-name (append direct (copy-needs)))) (missing []))
+       (match rest
+         ([name . rest]
+          (cond
+@@ -1869,6 +1889,227 @@
+         used
+         (loop (+ round 1) next dropped)))))
+ 
++;;; private copies
++;; A package that names another version of a dependency than the project uses gets
++;; that version, under another module prefix; see gxpkg/copies.ss. It is installed
++;; as a package called .copies/NAME%REF, which list, retag and the like don't show.
++
++(def +copies-directory+ ".copies/")
++(def +copy-packages+ (make-hash-table))
++
++(def (copy-name name ref)
++  (let (copy (string-append +copies-directory+ name "%" (escape-name ref)))
++    (hash-put! +copy-packages+ copy [name ref])
++    copy))
++
++(def (copy? pkg)
++  (string-prefix? +copies-directory+ pkg))
++
++(def (package-of pkg)
++  (if (copy? pkg) (car (hash-ref +copy-packages+ pkg)) pkg))
++
++(def (pkg-label pkg)
++  (if (copy? pkg)
++    (string-append (string-join (hash-ref +copy-packages+ pkg) "@") " (private copy)")
++    pkg))
++
++;; The copies as a list of [name ref commit]: those that an install has chosen, or
++;; else those in the lock that are in this GERBIL_PATH.
++(def +copies+ #f)
++(def (set-copies! copies) (set! +copies+ copies))
++
++(def (current-copies)
++  (unless +copies+
++    (set-copies!
++     (if (file-exists? (path-expand (string-append "pkg/" +copies-directory+) (gerbil-path)))
++       (let (lock (read-lock (project-lock-path) valid-pkg-name?))
++         (filter (match <> ([name ref _] (file-exists? (pkg-dir (copy-name name ref)))))
++                 (map (match <> ([name ref: ref commit: commit] [name ref commit]))
++                      (if lock (pgetq copies: lock) []))))
++       [])))
++  +copies+)
++
++(def (find-copy name ref)
++  (find (match <> ([copied its-ref _] (and (equal? copied name) (equal? its-ref ref))))
++        (current-copies)))
++
++(def copy-of
++  (match <> ([name ref _] (copy-name name ref))))
++
++;; What the copies depend on.
++(def (copy-needs)
++  (remove-duplicates (apply append (map (lambda (copy) (pkg-needs (copy-of copy))) (current-copies)))))
++
++;; The installed package that a dependency of pkg stands for. The project itself and
++;; the members of its workspace use the project's versions.
++(def (dependency-of pkg spec)
++  (let ((values name ref) (pkg+tag spec))
++    (if (and ref
++             (not (equal? pkg "."))
++             (not (member pkg (current-member-names)))
++             (find-copy name ref))
++      (copy-name name ref)
++      name)))
++
++;; Choose the versions, then the copies. A copy can need packages that nothing else
++;; does; with those, start again.
++(def (resolve-with-copies direct lock update strict?)
++  (let loop ((extra []))
++    (set-copies! [])
++    (parameterize ((current-origins
++                    (if (null? extra)
++                      (current-origins)
++                      (append (current-origins) [["a private copy" 2 extra]]))))
++      (let* ((chosen (resolve-packages (append direct extra) lock update))
++             (names (installed-closure (append direct extra))))
++        ;; --strict is for one version of each
++        (unless strict?
++          (choose-copies! names chosen lock update))
++        (let (missing (filter (lambda (spec) (not (member (pkg-name spec) names))) (copy-needs)))
++          (if (null? missing)
++            chosen
++            (loop (append extra missing))))))))
++
++(def (choose-copies! names chosen lock update)
++  (def seen (make-hash-table))
++  (def (locked-commit name ref)
++    (and lock (not (eq? update 'all)) (not (member name update))
++         (alet (entry (find (lambda (entry) (and (equal? (car entry) name) (equal? (pgetq ref: (cdr entry)) ref)))
++                            (pgetq copies: lock)))
++           (pgetq commit: (cdr entry)))))
++  ;; Returns the name of the new copy, or #f.
++  (def (make-copy! for-whom name ref used commit)
++    (let* ((copy (copy-name name ref))
++           (copy-commit (pkg-checkout copy ref (locked-commit name ref) #f))
++           (reason (and (not (equal? copy-commit commit))
++                        (reason-not-to-copy (pkg-dir copy) (pkg-plist copy)))))
++      (cond
++       ;; two names for the same version
++       ((equal? copy-commit commit) #f)
++       (reason
++        (displayln/err "*** WARNING " name " can't have a private copy: " reason)
++        #f)
++       ((or (locked-commit name ref) ((ask-about-copy) name ref for-whom (or used "another version")))
++        (displayln/err "... " (pkg-label for-whom) " gets " name "@" ref " as a private copy; the project uses "
++                       (or used (substring commit 0 12)))
++        (set-copies! (cons [name ref copy-commit] (current-copies)))
++        copy)
++       (else #f))))
++  (let loop ((rest (filter (lambda (name) (and (pkg-managed? name) (not (member name (current-member-names)))))
++                           names)))
++    (match rest
++      ([pkg . rest]
++       (loop
++        (foldl (lambda (spec rest)
++                 (let ((values name ref) (pkg+tag spec))
++                   (match (hash-get chosen name)
++                     ([used (? string? commit)]
++                      (if (or (not ref) (equal? ref used) (hash-get seen (cons name ref)))
++                        rest
++                        (begin
++                          (hash-put! seen (cons name ref) #t)
++                          (let (copy (make-copy! pkg name ref used commit))
++                            (if copy (cons copy rest) rest)))))
++                     ;; linked, or not chosen yet
++                     (else rest))))
++               rest (pkg-needs pkg))))
++      (else (void)))))
++
++;; Should a package get its own version? Only somebody at a terminal is asked.
++(def (ask-at-terminal name ref for-whom used)
++  (or (not (with-catch (lambda (_) #f) (cut tty? (current-input-port))))
++      (let ask ()
++        (display (string-append (pkg-label for-whom) " wants " name " " ref ", but the project uses " used ".\n"
++                                "Give it a private copy of " ref "? Their types are then different. [Y/n] ")
++                 (current-error-port))
++        (force-output (current-error-port))
++        (let (answer (read-line (current-input-port)))
++          (cond
++           ((eof-object? answer) (error "No answer; nothing is built, and gerbil.lock is as it was"))
++           ((member (string-downcase (string-trim-eol answer)) '("" "y" "yes")) #t)
++           ((member (string-downcase (string-trim-eol answer)) '("n" "no")) #f)
++           (else (ask)))))))
++
++(def ask-about-copy (make-parameter ask-at-terminal))
++
++;; Tell the expander and std/make about the copies, and remove those that are no
++;; longer used.
++(def (write-package-view! names copies)
++  (def path (path-expand "packages" (gerbil-path)))
++  (def prefixes
++    (map (lambda (copy)
++           (def (version dep)
++             (cons dep (or (and (pkg-managed? dep) (git-line (pkg-dir dep) "rev-parse" "HEAD")) "")))
++           (cons copy
++                 (copy-prefix (pkg-plist copy) (git-line (pkg-dir copy) "rev-parse" "HEAD")
++                              (map version (filter (lambda (dep) (file-exists? (pkg-dir dep)))
++                                                   (pkg-installed-dependencies* copy))))))
++         copies))
++  (def (modules-of copy)
++    (copy-import-map (pkg-dir copy) (pkg-plist copy) (cdr (assoc copy prefixes))))
++  (def (entry pkg)
++    (let ((prefix (assoc pkg prefixes))
++          (used (filter copy? (remove-duplicates (pkg-direct-dependencies pkg)))))
++      (and (or prefix (pair? used))
++           [(string-append "pkg/" pkg)
++            (if prefix [package: (cdr prefix)] []) ...
++            import-map: (apply append (map modules-of (if prefix (cons pkg used) used)))])))
++  (let (old (if (file-exists? path) (package-list-prefixes path) []))
++    (write-package-list! path (filter-map entry (append names copies)))
++    (for (prefix old)
++      (unless (find (lambda (new) (eq? (cdr new) prefix)) prefixes)
++        (remove-libraries! prefix))))
++  (remove-unused-copies! copies))
++
++(def (remove-path! path)
++  (run-process ["rm" "-rf" path] coprocess: void))
++
++;; What a copy has installed. Its prefix ends in a hash, so nothing else has it.
++(def (remove-libraries! prefix)
++  (let* ((prefix (symbol->string prefix))
++         (lib (path-expand "lib" (gerbil-path)))
++         (static (path-expand "static" lib))
++         (mangled (string-append (string-join (string-split prefix #\/) "__") "__")))
++    (remove-path! (path-expand prefix lib))
++    (when (file-exists? static)
++      (for (file (directory-files static))
++        (when (string-prefix? mangled file)
++          (delete-file (path-expand file static)))))))
++
++(def (remove-unused-copies! copies)
++  (def root (path-expand (string-append "pkg/" +copies-directory+) (gerbil-path)))
++  (def (walk dir name)
++    (for (file (directory-files dir))
++      (let ((path (path-expand file dir)) (name (string-append name file)))
++        (cond
++         ((string-index file #\%)
++          ;; also the files beside a copy, as its .manifest
++          (unless (find (lambda (copy) (or (equal? name copy)
++                                           (member name (map (cut string-append copy <>)
++                                                             [".manifest" ".tag" ".built"]))))
++                        copies)
++            (remove-path! path)))
++         ((and (not (symbolic-link-here? path)) (file-directory? path))
++          (walk path (string-append name "/")))))))
++  (when (and (file-exists? root) (not (symbolic-link-here? root)))
++    (walk root +copies-directory+)))
++
++;; A copy can have programs with the names of those of the project's version. They
++;; aren't installed; its build gets the directory as it is, as it can run programs.
++(def (save-programs!)
++  (let ((bin (path-expand "bin" (gerbil-path))) (saved (path-expand "bin.saved" (gerbil-path))))
++    ;; from a build that was killed: these are the right ones
++    (if (file-exists? saved)
++      (remove-path! bin)
++      (rename-file bin saved))
++    (run-process ["cp" "-RPp" saved bin] coprocess: void)))
++
++(def (restore-programs!)
++  (let ((bin (path-expand "bin" (gerbil-path))) (saved (path-expand "bin.saved" (gerbil-path))))
++    (when (file-exists? saved)
++      (remove-path! bin)
++      (rename-file saved bin))))
++
+ ;; After a dependency is removed, drop what only it needed from the lock. If its
+ ;; removal can change other versions, the lock stays out of date, and the next
+ ;; install resolves them.
+@@ -1879,7 +2120,8 @@
+ (def (project-prune-lock* old-direct direct)
+   (let* ((path (project-lock-path))
+          (lock (read-lock path valid-pkg-name?)))
+-    (when (and lock (lock-current? lock old-direct))
++    ;; with private copies, install has to look which are still needed
++    (when (and lock (null? (pgetq copies: lock)) (lock-current? lock old-direct))
+       (let (names (with-catch (lambda (_) #f) (cut installed-closure direct)))
+         (when (and names (andmap pkg-managed? names))
+           (let (requests (pkg-requests names))
+@@ -1946,13 +2188,15 @@
+   (if (or (symbolic-link-here? own-directory)
+           (ormap (lambda (dir) (symbolic-link-here? (path-expand dir own-directory)))
+                  ["pkg" "lib" "lib/static" "bin"])
++          ;; path-normalize needs it
++          (not (file-exists? (path-expand "pkg" own-directory)))
+           (not (equal? (path-normalize* (pkg-root-dir))
+                        (path-normalize* (path-expand "pkg" own-directory)))))
+     (displayln "... nothing is uninstalled from " (gerbil-path) ", as other projects can use it")
+     (let* ((installed (filter (lambda (name) (not (member name (current-member-names)))) (pkg-list)))
+            (candidates (filter (cut member <> before) installed))
+            (others (filter (lambda (name) (not (member name before))) installed)))
+-      (let loop ((roots (append direct others)))
++      (let loop ((roots (append direct (copy-needs) others)))
+         (let* ((needed (needed-packages roots))
+                (unneeded (filter (lambda (name) (not (member name needed))) candidates))
+                (kept (filter (lambda (name)
+@@ -2062,10 +2306,10 @@
+      (else
+       (let* ((url (git-clone-url pkg))
+              (store (if locked
+-                      (or (store-locked-commit pkg url locked)
++                      (or (store-locked-commit (package-of pkg) url locked)
+                           (error "The commit in gerbil.lock is no longer in the repository"
+                                  pkg locked))
+-                      (store-repository pkg url #t)))
++                      (store-repository (package-of pkg) url #t)))
+              (commit (if locked
+                        locked
+                        (or (store-find store ref)
+@@ -2284,6 +2528,9 @@
+        (reverse! result)))))
+ 
+ (def (git-clone-url pkg)
++  (repository-url (package-of pkg)))
++
++(def (repository-url pkg)
+   (if (getenv "GERBIL_PKG_GIT_USER" #f)
+     (let* ((split-at (string-index pkg #\/))
+            (base (substring pkg 0 split-at))
+diff --git a/src/tools/gxpkg/copies-test.ss b/src/tools/gxpkg/copies-test.ss
+new file mode 100644
+index 000000000..bc58d921d
+--- /dev/null
++++ b/src/tools/gxpkg/copies-test.ss
+@@ -0,0 +1,200 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++(import :std/test
++        :std/misc/ports
++        :std/misc/process
++        :std/string/misc
++        ../gxpkg
++        ./copies
++        ./lock
++        "./test-support")
++(export copies-test test-setup! test-cleanup!)
++
++(def (test-setup!) (setup-packages!))
++(def (test-cleanup!) (cleanup-packages!))
++
++(def dir (test-path "util"))
++
++;; a package with these files, as (name . text)
++(def (package! . files)
++  (run-process ["rm" "-rf" dir] coprocess: void)
++  (create-directory* (path-expand "sub/.hidden" dir))
++  (for-each (lambda (file) (write-file-string (path-expand (car file) dir) (cdr file)))
++            [["gerbil.pkg" . "(package: x/util)"] files ...]))
++
++(def copies-test
++  (test-suite "gxpkg private copies"
++    (test-case "names"
++      (def (name commit . deps) (copy-prefix '(package: x/util) commit deps))
++      (def one (name "c1" '("a" . "1") '("b" . "2")))
++      (check (string-prefix? "x/util@" (symbol->string one)) => #t)
++      (check (string-length (symbol->string one)) => 17)
++      ;; the order of the dependencies doesn't matter, but their versions do
++      (check (name "c1" '("b" . "2") '("a" . "1")) => one)
++      (check (eq? (name "c2" '("a" . "1") '("b" . "2")) one) => #f)
++      (check (eq? (name "c1" '("a" . "1") '("b" . "3")) one) => #f))
++
++    (test-case "the modules of a package"
++      (package! ["core.ss" . ""] ["sub/more.ss" . ""] ["sub/.hidden/no.ss" . ""] ["notes.md" . ""])
++      ;; a link that goes in circles
++      (create-symbolic-link dir (path-expand "sub/loop" dir))
++      (check (copy-import-map dir '(package: x/util) 'x/util@1)
++             => '((:x/util/core :x/util@1/core) (:x/util/sub/more :x/util@1/sub/more))))
++
++    (test-case "what can't have a copy"
++      (def (reason plist . files)
++        (apply package! files)
++        (reason-not-to-copy dir plist))
++      (def (reason-of text) (reason '(package: x/util) (cons "core.ss" text)))
++      (check (reason-of "(export #t) (defstruct point (x y)) (def (f id: (id #f)) id)") => #f)
++      (check (reason []) => "its gerbil.pkg has no package:")
++      (check (reason '(package: x/util namespace: u)) => "its gerbil.pkg has a namespace:")
++      (check (reason '(package: x/util) ["sub/gerbil.pkg" . "()"])
++             => "it has another package in sub/gerbil.pkg")
++      (check (reason-of "prelude: :gerbil/core\npackage: other\n(def x 1)")
++             => "core.ss has its own package:")
++      (check (reason-of "(begin (defstruct point (x y) id: x/point))")
++             => "core.ss defines a type with an id:")
++      (check (reason-of "(begin-ffi (f) (c-declare \"int x;\"))") => "core.ss uses begin-ffi")
++      (check (reason-of "(def (f") => "core.ss can't be read as Gerbil")
++      (check (reason-of "(def x '(extern y))") => #f))
++
++    (test-case "the list of packages"
++      (def file (test-path "packages"))
++      (def entries '(("pkg/b" package: b@1) ("pkg/a" import-map: ((:b/m :b@1/m)))))
++      (write-package-list! file entries)
++      (check (call-with-input-file file read) => [[version: 1] (cadr entries) (car entries)])
++      (def inode (file-info-inode (file-info file)))
++      (write-package-list! file (reverse entries))
++      (check (file-info-inode (file-info file)) => inode)
++      (write-package-list! file [])
++      (check (file-exists? file) => #f)
++      (write-package-list! file []))
++
++    (test-case "a project with two versions of a package"
++      (def project (test-path "project"))
++      (def (dep spec) (string-append "locked.test/" spec))
++      (def (manifest! . specs)
++        (create-directory* project)
++        (call-with-output-file [path: (path-expand "gerbil.pkg" project) create: 'maybe truncate: #t]
++          (cut write [package: 'project depend: (map dep specs)] <>)))
++      (def (deps . args)
++        (parameterize ((current-directory project)) (apply run-command "deps" args)))
++      (def (messages . args)
++        (call-with-output-string
++         (lambda (port) (parameterize ((current-error-port port)) (apply deps args)))))
++      (def (says? text part) (and (string-contains text part) #t))
++      (def (lock) (read-lock (path-expand "gerbil.lock" project) string?))
++      (def (copies) (map (lambda (entry) [(car entry) (pgetq ref: (cdr entry))]) (pgetq copies: (lock))))
++      (def (view)
++        (let (file (test-path "packages"))
++          (if (file-exists? file) (cdr (call-with-input-file file read)) [])))
++      (def (entry path) (cdr (or (assoc path (view)) [#f])))
++      (def (copy name) (string-append "pkg/.copies/locked.test/" name))
++      ;; the build installs a program and a library, as what the version is
++      (def (program version)
++        (cons "build.ss"
++              (string-append
++                       "(for-each (lambda (file) (call-with-output-file (path-expand file (getenv \"GERBIL_PATH\"))"
++                       " (lambda (port) (display \"" version "\" port)))) '(\"bin/two\"))")))
++      (def two1 (publish! "two" "1" [(dep "only")] "v1"
++                          files: [(program "1") ["core.ss" . "(export #t) (def version 1)"]]))
++      (publish! "two" "2" [] "v2" files: [(program "2") ["core.ss" . "(export #t) (def version 2)"]])
++      (publish! "only" "1" [])
++      (publish! "old" "1" [(dep "two@v1")])
++      (publish! "new" "1" [(dep "two@v2")])
++      (manifest! "old" "new")
++
++      (def said "")
++      (set! said (messages "install"))
++      (check (says? said "locked.test/old gets locked.test/two@v1 as a private copy; the project uses v2") => #t)
++      (check (says? said "WARNING") => #f)
++      (check (copies) => [[(dep "two") "v1"]])
++      (check (installed-version "two") => "2")
++      (check (read-file-string (test-path (string-append (copy "two%v1") "/version"))) => "1")
++      ;; what only the copy needs is there too
++      (check (installed-version "only") => "1")
++      ;; and the program is that of the project's version
++      (check (read-file-string (test-path "bin/two")) => "2")
++      (def prefix (pgetq package: (entry (copy "two%v1"))))
++      (check (string-prefix? "two@" (symbol->string prefix)) => #t)
++      (check (assq ':two/core (pgetq import-map: (entry "pkg/locked.test/old")))
++             => [':two/core (string->symbol (string-append ":" (symbol->string prefix) "/core"))])
++      (check (entry "pkg/locked.test/new") => [])
++      (check (find (cut string-contains <> ".copies") (pkg-list)) => #f)
++
++      ;; another checkout of the project gets the same
++      (def before [(view) (read-file-string (path-expand "gerbil.lock" project))])
++      (publish! "two" "1b" [])
++      (run-process ["rm" "-rf" (test-path "pkg") (test-path "packages")] coprocess: void)
++      (deps "install" "--frozen" "--offline")
++      (check [(view) (read-file-string (path-expand "gerbil.lock" project))] => before)
++      (check (failure (cut deps "install" "--frozen" "--strict")) => "Packages want different versions")
++      (check [(view) (read-file-string (path-expand "gerbil.lock" project))] => before)
++
++      ;; someone is asked, and says no
++      (def asked [])
++      (set! said
++        (parameterize ((ask-about-copy (lambda args (set! asked (cons args asked)) #f)))
++          (messages "update")))
++      (check asked => [[(dep "two") "v1" (dep "old") "v2"]])
++      (check (says? said "locked.test/old wants v1") => #t)
++      (check (copies) => [])
++      (check (view) => [])
++      (check (file-exists? (test-path (copy "two%v1"))) => #f)
++
++      ;; the two versions change places
++      (deps "add" "-i" (dep "two@v1"))
++      (check (copies) => [[(dep "two") "v2"]])
++      (check (installed-version "two") => "1")
++      (check (read-file-string (test-path "bin/two")) => "1")
++      ;; without the package that wants it, the copy goes away
++      (parameterize ((current-directory project)) (run-command "remove" (dep "new")))
++      (check (copies) => [])
++      (check (file-exists? (test-path (copy "two%v2"))) => #f)
++
++      ;; a package that can't have one
++      (publish! "two" "3" [] "v3" files: [["core.ss" . "(export #t) (defstruct p (x) id: two/p)"]])
++      (publish! "newer" "1" [(dep "two@v3")])
++      (manifest! "old" "newer" "two@v1")
++      (set! said (messages "install"))
++      (check (says? said "locked.test/two can't have a private copy: core.ss defines a type with an id:") => #t)
++      (check (says? said "locked.test/newer wants v3") => #t)
++      (check (copies) => []))
++
++    ;; as people run it, with compiled packages
++    (test-case "two versions in one program"
++      (def project (test-path "real"))
++      (def (library! name version deps (tag #f) . files)
++        (publish! name version deps tag
++                  files: (cons ["build.ss" . "(import :std/build-script) (defbuild-script '(\"main\"))"] files)))
++      (def (main text) (cons "main.ss" text))
++      (library! "shape" "1" [] "v1"
++                (main "(export #t) (defstruct point (x)) (def (area p) (list 1 (point-x p))) (defrules twice () ((_ e) (list e e)))"))
++      (library! "shape" "2" [] "v2"
++                (main "(export #t) (defstruct point (x y)) (def (area p) (list 2 (point-x p) (point-y p)))"))
++      (library! "left" "1" ["locked.test/shape@v1"] #f
++                (main "(import :shape/main) (export #t) (def (left) (twice (area (make-point 3)))) (def left? point?) (def (left-point) (make-point 3))"))
++      (library! "right" "1" ["locked.test/shape@v2"] #f
++                (main "(import :shape/main) (export #t) (def (right) (area (make-point 4 5))) (def right? point?)"))
++      (create-directory* project)
++      (write-file-string (path-expand "gerbil.pkg" project)
++        "(package: real depend: (\"locked.test/left\" \"locked.test/right\"))")
++      (write-file-string (path-expand "build.ss" project)
++        "(import :std/build-script) (defbuild-script '((exe: \"main\" bin: \"real\")))")
++      (write-file-string (path-expand "main.ss" project)
++        (string-append "(import :left/main :right/main) (export main)"
++                       " (def (main) (write (list (left) (right) (left? (left-point)) (right? (left-point)))))"))
++      (def (run . command)
++        (run-process ["env" "-u" "GERBIL_PATH" (string-append "GERBIL_LOADPATH=" gxpkg-loadpath) command ...]
++                     directory: project))
++      (run "gxpkg" "deps" "install")
++      (run "gxpkg" "build")
++      (def result "(((1 3) (1 3)) (2 4 5) #t #f)")
++      (check (run ".gerbil/bin/real") => result)
++      ;; interpreted, with the compiled packages
++      (check (run "gxpkg" "env" "gxi" "-e" "(import \"main.ss\")" "-e" "(main)") => result)
++      ;; nothing changes, and it still works
++      (run "gxpkg" "deps" "install" "--frozen")
++      (run "gxpkg" "build")
++      (check (run ".gerbil/bin/real") => result))))
+diff --git a/src/tools/gxpkg/copies.ss b/src/tools/gxpkg/copies.ss
+new file mode 100644
+index 000000000..2799ab53d
+--- /dev/null
++++ b/src/tools/gxpkg/copies.ss
+@@ -0,0 +1,112 @@
++;;; -*- Gerbil -*-
++;;; © Gerbil contributors
++;;; Private copies: a second version of a package, for the packages that ask for it
++(import (only-in :std/io/tempfile call-with-temporary-file-name)
++        :std/crypto/digest
++        :std/encoding/hex
++        :std/misc/ports)
++(export copy-prefix copy-import-map reason-not-to-copy write-package-list! package-list-prefixes)
++
++;; A copy has the modules of the package under another prefix, as util@0123456789.
++;; The expander and std/make read that, and which modules the packages that use the
++;; copy get, from the file packages in GERBIL_PATH; the sources stay as they are.
++
++;; The prefix of a copy of the package plist, at a commit and with these
++;; dependencies, a list of [name . version]. With others it is another package.
++(def (copy-prefix plist commit dependencies)
++  (let* ((dependencies (list-sort (lambda (a b) (string<? (car a) (car b))) dependencies))
++         (inputs (call-with-output-string (cut write (cons commit dependencies) <>)))
++         (hash (hex-encode (sha256 (string->utf8 inputs)))))
++    (string->symbol
++     (string-append (symbol->string (pgetq package: plist)) "@" (substring hash 0 10)))))
++
++;; ((:util/core :util@0123456789/core) ...) for the modules in the directory of a package.
++(def (copy-import-map dir plist prefix)
++  (def (library package module)
++    (string->symbol (string-append ":" (symbol->string package) "/" module)))
++  (map (lambda (file)
++         (let (module (path-strip-extension file))
++           [(library (pgetq package: plist) module) (library prefix module)]))
++       (package-files dir ".ss")))
++
++;; The files with this extension below a directory, relative to it and sorted.
++(def (package-files dir extension)
++  (def (walk prefix files)
++    (foldl (lambda (name files)
++             (let* ((file (string-append prefix name))
++                    (type (file-info-type (file-info (string-append dir "/" file) #f))))
++               (cond
++                ;; a link can lead out of the package, or in circles
++                ((eq? type 'directory) (walk (string-append file "/") files))
++                ((equal? (path-extension file) extension) (cons file files))
++                (else files))))
++           files
++           (directory-files (string-append dir "/" prefix))))
++  (list-sort string<? (walk "" [])))
++
++;; Why a package can't have a copy, or #f. What stays the same in a copy would
++;; collide with the original. What the macros of a package make isn't seen here.
++(def (reason-not-to-copy dir plist)
++  (cond
++   ((not (symbol? (pgetq package: plist)))
++    "its gerbil.pkg has no package:")
++   ((pgetq namespace: plist)
++    "its gerbil.pkg has a namespace:")
++   ((find (lambda (file) (not (equal? file "gerbil.pkg"))) (package-files dir ".pkg"))
++    => (cut string-append "it has another package in " <>))
++   (else
++    (ormap (lambda (file)
++             (alet (what (collision (string-append dir "/" file)))
++               (string-append file " " what)))
++           (package-files dir ".ss")))))
++
++(def (collision path)
++  (let (forms (with-catch (lambda (_) #f) (cut call-with-input-file path read-all)))
++    (cond
++     ((not forms) "can't be read as Gerbil")
++     ;; only at the start of a module is this about the module
++     ((module-property forms) => (cut string-append "has its own " <>))
++     (else (form-collision forms)))))
++
++(def (module-property forms)
++  (match forms
++    ([(and key (or package: namespace:)) _ . _] (string-append (keyword->string key) ":"))
++    ([(? keyword?) _ . rest] (module-property rest))
++    (else #f)))
++
++(def (form-collision form)
++  (match form
++    ([head . rest]
++     (cond
++      ((eq? head 'quote) #f)
++      ((and (memq head '(defstruct defclass)) (list? rest) (memq id: rest))
++       "defines a type with an id:")
++      ((memq head '(c-define c-declare begin-ffi extern))
++       (string-append "uses " (symbol->string head)))
++      (else (or (form-collision head) (form-collision rest)))))
++    (else #f)))
++
++;; Write the list of the packages that aren't used as they are, for the expander and
++;; std/make. An entry is [directory property ...], relative to the directory of the
++;; file. A project without copies has no such file.
++(def (write-package-list! path entries)
++  (cond
++   ((pair? entries)
++    (let (text (call-with-output-string
++                (lambda (port)
++                  (display ";; Generated by gxpkg from gerbil.lock.\n((version: 1)" port)
++                  (for-each (lambda (entry) (display "\n " port) (write entry port))
++                            (list-sort (lambda (a b) (string<? (car a) (car b))) entries))
++                  (display ")\n" port))))
++      ;; without a change, keep its time
++      (unless (and (file-exists? path) (equal? (read-file-string path) text))
++        (call-with-temporary-file-name (string-append (path-expand path) ".")
++          (lambda (temporary)
++            (call-with-output-file temporary (cut display text <>))
++            (rename-file temporary path))))))
++   ((file-exists? path) (delete-file path))))
++
++;; The prefixes of the copies in such a file.
++(def (package-list-prefixes path)
++  (filter-map (match <> ([_ . plist] (pgetq package: plist)))
++              (cdr (call-with-input-file path read))))
+diff --git a/src/tools/gxpkg/install-test.ss b/src/tools/gxpkg/install-test.ss
+index 5061d1850..05093f3e1 100644
+--- a/src/tools/gxpkg/install-test.ss
++++ b/src/tools/gxpkg/install-test.ss
+@@ -36,9 +36,10 @@
+                                (failure (lambda () (deps "install" "--frozen")))) => #t)
+         (check (failure (lambda () (deps "install" "--strict"))) => "Packages want different versions")
+         (check (lock) => #f)
+-        ;; util was at v1 for a, and then at v2 for b; it is built once, first
++        ;; util was at v1 for a, and then at v2 for b; it is built once for each, first
+         (check (string-prefix? "util " (deps "install")) => #t)
+-        (check (string-length (read-file-string (test-path "built"))) => (string-length "util a b "))
++        (check (string-length (read-file-string (test-path "built"))) => (string-length "util util a b "))
++        (check (map car (pgetq copies: (lock))) => ["locked.test/util"])
+         (check (installed-version "util") => "2")
+         (check (map car (pgetq packages: (lock))) => ["locked.test/a" "locked.test/b" "locked.test/util"])
+         (check (lock-commit (lock) "locked.test/a" #f) => a1)
+diff --git a/src/tools/gxpkg/lock-test.ss b/src/tools/gxpkg/lock-test.ss
+index 233899ba8..b190e7316 100644
+--- a/src/tools/gxpkg/lock-test.ss
++++ b/src/tools/gxpkg/lock-test.ss
+@@ -52,9 +52,25 @@
+       (check (error-of (packages (cons "a" commit-a))) => 'ok)
+       (check (error-of "") => "Invalid lock file")
+       (check (error-of "hello") => "Invalid lock file")
+-      (check (error-of "(lock-version: 2 packages: ())") => "Lock file was written by a newer gxpkg")
++      (check (error-of "(lock-version: 3 packages: ())") => "Lock file was written by a newer gxpkg")
+       (check (error-of "(lock-version: 1 depend: (1) packages: ())") => "Invalid dependencies in lock file")
+       (check (error-of (packages (cons "a" "--upload-pack=x"))) => "Invalid package in lock file")
+       (check (error-of (packages (cons "../b" commit-a))) => "Invalid package in lock file")
+       (check (error-of (packages (cons "a" commit-a) (cons "a" commit-b)))
+-             => "A package is more than once in the lock file"))))
++             => "A package is more than once in the lock file")
++      (def (copies entry)
++        (string-append "(lock-version: 2 depend: () packages: () copies: (" entry "))"))
++      (check (error-of (copies (string-append "(\"a\" ref: \"v1\" commit: \"" commit-a "\")"))) => 'ok)
++      (check (error-of (copies (string-append "(\"a\" commit: \"" commit-a "\")")))
++             => "Invalid private copy in lock file")
++      ;; only a lock with copies has the new version
++      (def package ["a" ref: "v2" commit: commit-b])
++      (def copy ["a" ref: "v1" commit: commit-a])
++      (call-with-temporary-file-name "lock"
++        (lambda (path)
++          (write-lock path [] [package])
++          (check (cadr (call-with-input-file path read)) => 1)
++          (check (pgetq copies: (read-lock path string?)) => [])
++          (write-lock path [] [package] [copy])
++          (check (cadr (call-with-input-file path read)) => 2)
++          (check (pgetq copies: (read-lock path string?)) => [copy]))))))
+diff --git a/src/tools/gxpkg/lock.ss b/src/tools/gxpkg/lock.ss
+index b3e349592..9378c8667 100644
+--- a/src/tools/gxpkg/lock.ss
++++ b/src/tools/gxpkg/lock.ss
+@@ -15,9 +15,13 @@
+ ;; depend: is a copy of the list in the gerbil.pkg that was locked, so that a
+ ;; later change there shows. ref: is the tag, branch or commit that was chosen;
+ ;; a package that nobody wanted a specific version of has none.
++;;
++;; Version 2 also has copies: after packages:, with entries like those that have a
++;; ref:. They are the private copies: a package that asks for this ref gets this
++;; commit, and not the one in packages:. A lock without any has version 1.
+ 
+ (def lock-file "gerbil.lock")
+-(def +lock-version+ 1)
++(def +lock-version+ 2)
+ (def +rx-commit+ (compile-rx "^([0-9a-f]{40}|[0-9a-f]{64})$"))
+ 
+ (def (commit-id? x)
+@@ -40,14 +44,22 @@
+ ;; The lock in a file, or #f if there is none.
+ (def (read-lock path valid-name?)
+   (and (file-exists? path)
+-       (match (call-with-input-file path read)
+-         ([lock-version: 1 depend: (? list? depend) packages: (? list? packages)]
++       (match (match (call-with-input-file path read)
++                ([lock-version: 1 depend: depend packages: packages]
++                 [lock-version: 2 depend: depend packages: packages copies: []])
++                (lock lock))
++         ([lock-version: 2 depend: (? list? depend) packages: (? list? packages)
++           copies: (? list? copies)]
+           (unless (andmap string? depend)
+             (error "Invalid dependencies in lock file" path))
+           (for-each (lambda (entry)
+                       (unless (valid-entry? entry valid-name?)
+                         (error "Invalid package in lock file" path entry)))
+                     packages)
++          (for-each (lambda (entry)
++                      (unless (and (valid-entry? entry valid-name?) (pgetq ref: (cdr entry)))
++                        (error "Invalid private copy in lock file" path entry)))
++                    copies)
+           (let loop ((names (map car packages)))
+             (match names
+               ([name . rest]
+@@ -55,7 +67,7 @@
+                  (error "A package is more than once in the lock file" path name))
+                (loop rest))
+               (else (void))))
+-          [depend: depend packages: packages])
++          [depend: depend packages: packages copies: copies])
+          ([lock-version: (? integer? version) . _]
+           (if (> version +lock-version+)
+             (error "Lock file was written by a newer gxpkg" path version)
+@@ -63,7 +75,7 @@
+          (else (error "Invalid lock file" path)))))
+ 
+ ;; One line for each package, sorted, so that a diff shows what changed.
+-(def (write-lock path depend packages)
++(def (write-lock path depend packages (copies []))
+   (def (write-items items port)
+     (display "(" port)
+     (let loop ((rest items) (separator ""))
+@@ -77,10 +89,18 @@
+     (call-with-output-string
+      (lambda (port)
+        (display ";; Generated by gxpkg. Commit it with gerbil.pkg, and don't edit it.\n" port)
+-       (display "(lock-version: 1\n depend:\n " port)
++       (display (if (null? copies) "(lock-version: 1\n depend:\n " "(lock-version: 2\n depend:\n ") port)
+        (write-items (list-sort string<? depend) port)
+        (display "\n packages:\n " port)
+        (write-items (list-sort (lambda (a b) (string<? (car a) (car b))) packages) port)
++       (unless (null? copies)
++         (display "\n copies:\n " port)
++         (write-items (list-sort (lambda (a b)
++                                   (or (string<? (car a) (car b))
++                                       (and (equal? (car a) (car b))
++                                            (string<? (pgetq ref: (cdr a)) (pgetq ref: (cdr b))))))
++                                 copies)
++                      port))
+        (display ")\n" port))))
+   ;; Keep the rename on the same filesystem and leave unrelated files alone.
+   (call-with-temporary-file-name (string-append (path-expand path) ".")
+diff --git a/src/tools/gxpkg/resolve-test.ss b/src/tools/gxpkg/resolve-test.ss
+index 65c8bf3d9..153d58e51 100644
+--- a/src/tools/gxpkg/resolve-test.ss
++++ b/src/tools/gxpkg/resolve-test.ss
+@@ -108,7 +108,9 @@
+       (publish! "b" "b1" [(dep "u@v3")])
+       (new-project! "a" "b")
+       (deps "install")
+-      (check (and (string-contains (warnings "install") "wants v2") #t) => #t)
++      (parameterize ((ask-about-copy (lambda _ #f)))
++        (check (and (string-contains (warnings "update") "wants v2") #t) => #t)
++        (check (and (string-contains (warnings "install") "wants v2") #t) => #t))
+       (check (fails? "install" "--strict") => #t)
+       (check (fails? "install" "--frozen" "--strict") => #t))
+ 
