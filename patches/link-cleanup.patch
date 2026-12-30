@@ -1,0 +1,219 @@
+diff --git a/src/gerbil/compiler/base.ss b/src/gerbil/compiler/base.ss
+index 8a0c588f9..f2c10d190 100644
+--- a/src/gerbil/compiler/base.ss
++++ b/src/gerbil/compiler/base.ss
+@@ -129,6 +129,12 @@ namespace: gxc
+     (set! self.resolutions (compile-make-resolution-table))
+     (set! self.phase-resolutions (make-hash-table-eq))))
+ 
++;; Call thunk, and cleanup after it. gxc ends where an error is raised, without unwinding, so
++;; unwind-protect isn't enough: after an error, this cleans up before it raises that again.
++(def (call-with-cleanup thunk cleanup)
++  (begin0 (with-catch (lambda (exn) (cleanup) (raise exn)) thunk)
++    (cleanup)))
++
+ (def (raise-compile-error message stx . details)
+   (let (ctx (or (current-compile-context) '(compile)))
+     (apply raise-syntax-error ctx message stx details)))
+diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
+index 6dae503f2..f8288ac4d 100644
+--- a/src/gerbil/compiler/driver.ss
++++ b/src/gerbil/compiler/driver.ss
+@@ -70,13 +70,13 @@ namespace: gxc
+                [path: (string-append (path-directory path) ".gxc-" (number->string (##os-getpid)))
+                 permissions: #o700]))
+          (tmp (path-expand "output" dir)))
+-    (unwind-protect
+-      (begin
+-        (write-file tmp)
+-        (rename-file tmp path #t))
+-      (begin
+-        (remove-output-file tmp)
+-        (delete-directory dir))))
++    (call-with-cleanup
++     (lambda ()
++       (write-file tmp)
++       (rename-file tmp path #t))
++     (lambda ()
++       (remove-output-file tmp)
++       (delete-directory dir))))
+   (void))
+ 
+ (def (with-output-to-scheme-file path fun)
+@@ -630,14 +630,15 @@ namespace: gxc
+        (and (file-exists? target) (not (file-newer? source target))))
+      (unless (fresh?)
+        (let (tmp (make-atomic-temp-path target))
+-         (unwind-protect
+-           (begin
+-             (invoke program (arguments tmp))
+-             (with-catch
+-              (lambda (exn) (unless (fresh?) (raise exn)))
+-              (cut rename-file tmp target)))
+-           (when (file-exists? tmp)
+-             (delete-file tmp)))))))
++         (call-with-cleanup
++          (lambda ()
++            (invoke program (arguments tmp))
++            (with-catch
++             (lambda (exn) (unless (fresh?) (raise exn)))
++             (cut rename-file tmp target)))
++          (lambda ()
++            (when (file-exists? tmp)
++              (delete-file tmp))))))))
+   (else
+    (def object-file-lock-command
+      (delay-atomic
+@@ -914,31 +915,32 @@ namespace: gxc
+                           (invoke (gerbil-gsc) (compile-c tmp))
+                           (invoke (gerbil-gsc) (compile-object tmp obj))
+                           [scm tmp obj])))))
+-                  (unwind-protect
+-                    (let* ((resolved (map prepare-module link-modules))
+-                           (all-scm  (map car resolved))
+-                           (all-c    (map cadr resolved))
+-                           (all-o    (map caddr resolved)))
+-                      (invoke (gerbil-gsc)
+-                              ["-link"
+-                               gsc-link-opts ...
+-                               all-c ...
+-                               output-scm])
+-                      (for-each compile-stub-obj [output-c output_-c])
+-                      (invoke (gerbil-gcc)
+-                              ["-w" "-o" output-bin
+-                               all-o ...
+-                               output-o output_-o
+-                               output-ld-opts ...
+-                               configured-ld-opts ...
+-                               (if (gerbil-enable-shared?) [rpath] []) ...
+-                               "-L" gerbil-libdir "-lgambit"
+-                               (module-link-options all-scm) ...])
+-                      ;; clean up
+-                      (for-each delete-file [output-c output_-c output-o output_-o])
+-                      (delete-exe-stub-files output-scm keep-scm? []))
+-                    (when (and private (file-exists? private))
+-                      (delete-directory* private))))))
++                  (call-with-cleanup
++                   (lambda ()
++                     (let* ((resolved (map prepare-module link-modules))
++                            (all-scm  (map car resolved))
++                            (all-c    (map cadr resolved))
++                            (all-o    (map caddr resolved)))
++                       (invoke (gerbil-gsc)
++                               ["-link"
++                                gsc-link-opts ...
++                                all-c ...
++                                output-scm])
++                       (for-each compile-stub-obj [output-c output_-c])
++                       (invoke (gerbil-gcc)
++                               ["-w" "-o" output-bin
++                                all-o ...
++                                output-o output_-o
++                                output-ld-opts ...
++                                configured-ld-opts ...
++                                (if (gerbil-enable-shared?) [rpath] []) ...
++                                "-L" gerbil-libdir "-lgambit"
++                                (module-link-options all-scm) ...])))
++                   (lambda ()
++                     (delete-exe-stub-files output-scm keep-scm?
++                                            [output-c output_-c output-o output_-o])
++                     (when (and private (file-exists? private))
++                       (delete-directory* private)))))))
+           (if (current-compile-parallel)
+             (add-compile-job! compile-it)
+             (compile-it))))))
+@@ -980,20 +982,22 @@ namespace: gxc
+       (when (current-compile-invoke-gsc)
+         (let (compile-it
+               (lambda ()
+-                (invoke (gerbil-gsc)
+-                        ["-link" "-o" output-c_ gsc-link-opts ... output-scm])
+-                (let-values (((cc ld) (module-build-options sources)))
+-                  (invoke (gerbil-gsc)
+-                          ["-obj" cc ... gsc-cc-opts ... gsc-static-opts ...
+-                           (gsc-source-include-options sources) ...
+-                           output-c output-c_])
+-                  (invoke (gerbil-gcc)
+-                          ["-w" "-o" output-bin
+-                           output-o output-o_ output-ld-opts ... configured-ld-opts ...
+-                           (if (gerbil-enable-shared?) [rpath] []) ...
+-                           "-L" gerbil-libdir "-lgambit" ld ...]))
+-                (delete-exe-stub-files output-scm keep-scm?
+-                                       [output-c output-c_ output-o output-o_])))
++                (call-with-cleanup
++                 (lambda ()
++                   (invoke (gerbil-gsc)
++                           ["-link" "-o" output-c_ gsc-link-opts ... output-scm])
++                   (let-values (((cc ld) (module-build-options sources)))
++                     (invoke (gerbil-gsc)
++                             ["-obj" cc ... gsc-cc-opts ... gsc-static-opts ...
++                              (gsc-source-include-options sources) ...
++                              output-c output-c_])
++                     (invoke (gerbil-gcc)
++                             ["-w" "-o" output-bin
++                              output-o output-o_ output-ld-opts ... configured-ld-opts ...
++                              (if (gerbil-enable-shared?) [rpath] []) ...
++                              "-L" gerbil-libdir "-lgambit" ld ...])))
++                 (cut delete-exe-stub-files output-scm keep-scm?
++                      [output-c output-c_ output-o output-o_]))))
+           (if (current-compile-parallel)
+             (add-compile-job! compile-it)
+             (compile-it))))))
+diff --git a/src/gerbil/compiler/js.ss b/src/gerbil/compiler/js.ss
+index 75799fa2f..d770ec5e5 100644
+--- a/src/gerbil/compiler/js.ss
++++ b/src/gerbil/compiler/js.ss
+@@ -9,8 +9,7 @@ namespace: gxc
+ (import (only-in "../runtime/hash" hash-get hash-put!)
+         "../expander"
+         "base")
+-(export call-with-js-library js-distribution-libdir js-gsc-options link-js-program
+-        call-with-cleanup)
++(export call-with-js-library js-distribution-libdir js-gsc-options link-js-program)
+ 
+ ;; needed until bootstrap re-generated
+ (extern namespace: #f gerbil-path __find-library-module __current-load-path)
+@@ -128,12 +127,6 @@ namespace: gxc
+ (def js-program-settings
+   '(##set-debug-settings! #xfffff #x108c1))
+ 
+-;; Call thunk, and cleanup after it. gxc ends where an error is raised, without unwinding, so
+-;; unwind-protect isn't enough: after an error, this cleans up before it raises that again.
+-(def (call-with-cleanup thunk cleanup)
+-  (begin0 (with-catch (lambda (exn) (cleanup) (raise exn)) thunk)
+-    (cleanup)))
+-
+ ;; Make a program of the stub and the Scheme files of the modules that it needs, in the order
+ ;; of their initialization. (gsc arguments) runs gsc. (compile-file scm js arguments) makes js
+ ;; of scm with (arguments output), and returns its path, which can be another one.
+diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
+index 8a52d1252..d752b6d1c 100644
+--- a/src/gerbil/test/gxc-test.ss
++++ b/src/gerbil/test/gxc-test.ss
+@@ -967,6 +967,26 @@
+         (check (exe-leftovers bin) => [])
+         (check (execute bin) => (string-append "hello " (gerbil-system-version-string)))))
+ 
++    (test-case "a failed link leaves no files behind"
++      (call-with-test-compiler "gxc-exe-failure"
++        (lambda (dir write-source! compile!)
++          (write-source! "hello.ss" '((export main) (def (main . args) (displayln args))))
++          (for-each
++            (lambda (flags)
++              (let (bin (path-expand "broken" dir))
++                (apply compile! "hello.ss" #f "-exe" "-o" bin flags)
++                (check (exe-leftovers bin) => [])
++                ;; the private directories for output
++                (check (filter (cut string-prefix? ".gxc-" <>)
++                               (directory-files [path: dir ignore-hidden: 'dot-and-dot-dot]))
++                       => [])
++                (check (file-exists? bin) => #f)))
++            ;; in gsc, and in the linker, which comes last
++            '(("-prelude" "(")
++              ("-prelude" "(" "-full-program-optimization")
++              ("-ld-options" "-lgxc-test-no-such-library")
++              ("-ld-options" "-lgxc-test-no-such-library" "-full-program-optimization"))))))
++
+     (test-case "executable with a GERBIL_PATH that needs quotes in the shell"
+       (let ((bin (string-append (path-strip-extension program-source-file) ".bin-quote"))
+             (path (path-expand "it's a path" gerbil-path)))
