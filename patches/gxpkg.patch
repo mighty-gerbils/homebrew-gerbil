@@ -1,8 +1,8 @@
 diff --git a/src/gerbil/expander/module.ss b/src/gerbil/expander/module.ss
-index 153774c28..f259cb476 100644
+index 153774c28..413f1076e 100644
 --- a/src/gerbil/expander/module.ss
 +++ b/src/gerbil/expander/module.ss
-@@ -802,14 +802,63 @@ namespace: gx
+@@ -802,14 +802,64 @@ namespace: gx
  ;; import-map: ((:lib/core :lib@v1/core) ...) in a gerbil.pkg gives the library
  ;; module to use for a name in the sources of that package. A name is mapped once,
  ;; and only as a whole. Compiled interfaces have the mapped names, and aren't mapped.
@@ -28,9 +28,10 @@ index 153774c28..f259cb476 100644
 -    (and mod (module-source-path mod))))
 +;; The module of the macro that introduces an identifier, or #f. The identifier has
 +;; the mark of that macro, with its context, or is quoted with it. With more marks,
-+;; as when a macro defines the macro, the last is that of the first one.
++;; as when a macro defines the macro, the last is that of the first one. The input of
++;; a macro that is running, such as only-in, has its mark too; unwrapping cancels it.
 +(def (core-macro-module id)
-+  (let (id (stx-unwrap id))
++  (let (id (stx-unwrap id (current-expander-marks)))
 +    (cond
 +     ((syntax-quote? id)
 +      (core-context-top (&syntax-quote-context id) module-context?))
@@ -71,6 +72,49 @@ index 153774c28..f259cb476 100644
  
  ;; The map of the closest gerbil.pkg, as for the package name, or #f.
  (def (core-source-import-map source)
+diff --git a/src/gerbil/test/import-map-test.ss b/src/gerbil/test/import-map-test.ss
+index a788ff94e..954b802c4 100644
+--- a/src/gerbil/test/import-map-test.ss
++++ b/src/gerbil/test/import-map-test.ss
+@@ -69,6 +69,38 @@
+          (check (module-result (apply write-file dir "old/deeper/use.ss" forms))
+                 => '("@v1" "@v1" "@v1" "@v1")))))
+ 
++    (test-case "a macro's own import uses the map of its package, a name given to it that of the user"
++      (with-packages
++       (lambda (dir)
++         (for-each
++          (lambda (version)
++            (for-each
++             (lambda (name)
++               (write-file dir (string-append "mlib" version "/" (symbol->string name) ".ss")
++                           `(export ,name) `(def ,name ,version)))
++             '(own given direct)))
++          '("" "@v1"))
++         (def import-map
++           '((:mlib/own :mlib@v1/own) (:mlib/given :mlib@v1/given) (:mlib/direct :mlib@v1/direct)))
++         (def macros
++           '((export #t)
++             (defrules import-own () ((_) (import :mlib/own)))
++             (defrules import-given () ((_ lib) (import lib)))))
++         (def uses
++           '((import-own)
++             (import-given :mlib/given)
++             (import (only-in (rename-in :mlib/direct (direct renamed)) renamed))
++             (export result)
++             (def result (list own given renamed))))
++         (write-file dir "mplain/gerbil.pkg" '(package: mplain))
++         (write-file dir "mmapped/gerbil.pkg" ['package: 'mmapped 'import-map: import-map])
++         (apply write-file dir "mplain/macros.ss" macros)
++         (apply write-file dir "mmapped/macros.ss" macros)
++         (check (module-result (apply write-file dir "mplain/use.ss" '(import :mmapped/macros) uses))
++                => '("@v1" "" ""))
++         (check (module-result (apply write-file dir "mmapped/use.ss" '(import :mplain/macros) uses))
++                => '("" "@v1" "@v1")))))
++
+     (test-case "a map applies to the closest gerbil.pkg, whole names, and names once"
+       (with-packages
+        (lambda (dir)
 diff --git a/src/guide/module-system.md b/src/guide/module-system.md
 index ec4fdb367..0e7e240e3 100644
 --- a/src/guide/module-system.md
