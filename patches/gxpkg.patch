@@ -743,10 +743,10 @@ index 7dbfa17c1..36e69e0d1 100644
             (base (substring pkg 0 split-at))
 diff --git a/src/tools/gxpkg/copies-test.ss b/src/tools/gxpkg/copies-test.ss
 new file mode 100644
-index 000000000..dcb51a9ca
+index 000000000..cd35b99fd
 --- /dev/null
 +++ b/src/tools/gxpkg/copies-test.ss
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,266 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +(import :std/test
@@ -830,6 +830,12 @@ index 000000000..dcb51a9ca
 +      (check (reason plist include-types) => "core.ss includes sub/types.inc, which can't be checked")
 +      (check (reason-of "(include \"../../out.inc\")") => "core.ss includes ../../out.inc, which can't be checked")
 +      (check (reason-of "(include \"/dev/null\")") => "core.ss includes /dev/null, which can't be checked")
++      ;; also if the same path below the module's directory is in the package
++      (for-each (lambda (path)
++                  (check (reason plist (cons "sub/mod.ss" (string-append "(include " (object->string path) ")"))
++                                 ["sub/types.inc" . "(defstruct item (x))"])
++                         => (string-append "sub/mod.ss includes " path ", which can't be checked")))
++                ["/types.inc" "~/types.inc" "~out/types.inc" "C:/types.inc" "\\types.inc"])
 +      (check (reason-of "(defrules i () ((_ f) (include f)))") => "core.ss includes a file, which can't be checked"))
 +
 +    (test-case "the list of packages"
@@ -1009,10 +1015,10 @@ index 000000000..dcb51a9ca
 +      (check (run ".gerbil/bin/real") => result))))
 diff --git a/src/tools/gxpkg/copies.ss b/src/tools/gxpkg/copies.ss
 new file mode 100644
-index 000000000..23cf41cf6
+index 000000000..9070a03d0
 --- /dev/null
 +++ b/src/tools/gxpkg/copies.ss
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,166 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; Private copies: a second version of a package, for the packages that ask for it
@@ -1093,7 +1099,8 @@ index 000000000..23cf41cf6
 +;; The forms that a file includes are its own. A file that can't be found in the
 +;; package can't be checked.
 +(def (included-collision dir file path including)
-+  (let (included (and (string? path) (path-in-package (string-append (path-directory file) path))))
++  (let (included (and (string? path) (relative-path? path)
++                      (path-in-package (string-append (path-directory file) path))))
 +    (cond
 +     ((not (and included (regular-file-in? dir included)))
 +      (string-append "includes " (if (string? path) path "a file") ", which can't be checked"))
@@ -1103,15 +1110,21 @@ index 000000000..23cf41cf6
 +      => (cut string-append "includes " included ", which " <>))
 +     (else #f))))
 +
++;; Relative on every system: ~ is a home directory, and Windows has C:\ and \.
++(def (relative-path? path)
++  (not (or (string-prefix? "/" path)
++           (string-prefix? "~" path)
++           (string-index path #\:)
++           (string-index path #\\))))
++
 +;; A relative path without . and .., or #f if it leads out of the package.
 +(def (path-in-package path)
-+  (and (not (string-prefix? "/" path))
-+       (let loop ((rest (string-split path #\/)) (parts []))
-+         (match rest
-+           ([(or "" ".") . rest] (loop rest parts))
-+           ([".." . rest] (and (pair? parts) (loop rest (cdr parts))))
-+           ([part . rest] (loop rest (cons part parts)))
-+           (else (and (pair? parts) (string-join (reverse parts) "/")))))))
++  (let loop ((rest (string-split path #\/)) (parts []))
++    (match rest
++      ([(or "" ".") . rest] (loop rest parts))
++      ([".." . rest] (and (pair? parts) (loop rest (cdr parts))))
++      ([part . rest] (loop rest (cons part parts)))
++      (else (and (pair? parts) (string-join (reverse parts) "/"))))))
 +
 +;; Is it a file, with no link on the way to it?
 +(def (regular-file-in? dir path)
