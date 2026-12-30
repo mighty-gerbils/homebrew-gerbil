@@ -59,6 +59,9 @@ jobs:
           make -j"$(nproc)" 2>&1 | tee "$LOGS/make.log"
       - name: Gerbil in JavaScript (build.sh build-js)
         working-directory: gerbil
+        # the REPL is optional since #1931; the doc site needs it
+        env:
+          GERBIL_JS_REPL: "yes"
         run: ./run.sh src/gerbil/js/build.sh "$PWD/build-js" 2>&1 | tee "$LOGS/build-js.log"
       - name: JavaScript packages (pnpm install, build)
         working-directory: gerbil/src/gerbil/js
@@ -69,6 +72,15 @@ jobs:
       - name: JavaScript packages (pnpm test)
         working-directory: gerbil/src/gerbil/js
         run: pnpm test 2>&1 | tee "$LOGS/pnpm-test.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: js-dist-${{ env.SHORT }}
+          path: |
+            gerbil/src/gerbil/js/gerbil-*/dist
+            gerbil/src/gerbil/js/gambit/*/dist
+            gerbil/src/gerbil/js/socket-proxy/dist
+          if-no-files-found: error
+          retention-days: 30
       - name: Doc site (make doc)
         working-directory: gerbil
         run: |
@@ -83,15 +95,6 @@ jobs:
         with:
           name: doc-site-${{ env.SHORT }}
           path: gerbil/build/doc
-          if-no-files-found: error
-          retention-days: 30
-      - uses: actions/upload-artifact@v4
-        with:
-          name: js-dist-${{ env.SHORT }}
-          path: |
-            gerbil/src/gerbil/js/gerbil-*/dist
-            gerbil/src/gerbil/js/gambit/*/dist
-            gerbil/src/gerbil/js/socket-proxy/dist
           if-no-files-found: error
           retention-days: 30
       - if: failure() || cancelled()
