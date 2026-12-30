@@ -175,7 +175,7 @@ index e94774f9f..d11b94d0a 100644
  - `(execute-native-compile-job! job [run])` executes one job in its
    recorded directory. An optional runner receives the program and a
 diff --git a/src/gerbil/compiler/driver.ss b/src/gerbil/compiler/driver.ss
-index aa0e02d43..61f70d6b3 100644
+index aa0e02d43..6dae503f2 100644
 --- a/src/gerbil/compiler/driver.ss
 +++ b/src/gerbil/compiler/driver.ss
 @@ -11,19 +11,20 @@ namespace: gxc
@@ -296,7 +296,7 @@ index aa0e02d43..61f70d6b3 100644
  
  (def (module-build-options (modules : List))
    ;; The first datum in a .ldd is the linker argument list. A second,
-@@ -656,21 +678,154 @@ namespace: gxc
+@@ -656,21 +678,156 @@ namespace: gxc
    (unless keep-scm?
      (delete-file output-scm)))
  
@@ -309,11 +309,6 @@ index aa0e02d43..61f70d6b3 100644
 -                 (lambda ()
 -                   (gerbil-runtime-init! builtin-modules)
 -                   (apply ,mod-main (cdr (command-line))))
--                 (lambda ()
--                   (with-catch void (lambda () (force-output (current-output-port))))
--                   (with-catch void (lambda () (force-output (current-error-port))))))))
--      (write '(gerbil-main))
--      (newline)))
 +;; The program's stub: it starts the runtime with the modules that are linked in, and calls main.
 +(def (generate-separate-stub ctx builtin-modules)
 +  (let (mod-main (find-runtime-symbol ctx 'main))
@@ -425,12 +420,17 @@ index aa0e02d43..61f70d6b3 100644
 +      (let* ((gsc (gerbil-gsc))
 +             (compile-it
 +              (lambda ()
-+                (unwind-protect
-+                  (call-with-cached-gsc gsc output-scm
-+                    (lambda (compile-file)
-+                      (link-js-program output-bin output-scm (if full? [] sources) gsc-options
-+                                       (cut invoke gsc <>) compile-file)))
-+                  (delete-exe-stub-files output-scm keep-scm? [])))))
++                (call-with-cleanup
+                  (lambda ()
+-                   (with-catch void (lambda () (force-output (current-output-port))))
+-                   (with-catch void (lambda () (force-output (current-error-port))))))))
+-      (write '(gerbil-main))
+-      (newline)))
++                   (call-with-cached-gsc gsc output-scm
++                     (lambda (compile-file)
++                       (link-js-program output-bin output-scm (if full? [] sources) gsc-options
++                                        (cut invoke gsc <>) compile-file))))
++                 (cut delete-exe-stub-files output-scm keep-scm? [])))))
 +        (if (current-compile-parallel)
 +          (add-compile-job! compile-it)
 +          (compile-it))))))
@@ -456,16 +456,17 @@ index aa0e02d43..61f70d6b3 100644
 +        (let (tmp (path-expand (path-strip-directory target) private))
 +          (invoke gsc (arguments tmp))
 +          tmp)))))
-+  (unwind-protect
-+    (proc compile-file)
-+    (when (and private (file-exists? private))
-+      (delete-directory* private))))
++  (call-with-cleanup
++   (cut proc compile-file)
++   (lambda ()
++     (when (and private (file-exists? private))
++       (delete-directory* private)))))
  
 +(def (compile-executable-module/separate ctx opts)
    (def (replace-extension path ext)
      (string-append (path-strip-extension path) ext))
  
-@@ -716,7 +871,7 @@ namespace: gxc
+@@ -716,7 +873,7 @@ namespace: gxc
  
        (with-driver-mutex (create-directory* (path-directory output-bin)))
        (with-output-to-scheme-file output-scm
@@ -474,7 +475,7 @@ index aa0e02d43..61f70d6b3 100644
        (when (current-compile-invoke-gsc)
          (let (compile-it
                (lambda ()
-@@ -791,75 +946,6 @@ namespace: gxc
+@@ -791,75 +948,6 @@ namespace: gxc
      (compile-stub output-scm output-bin)))
  
  (def (compile-executable-module/full-program-optimization ctx opts)
@@ -550,7 +551,7 @@ index aa0e02d43..61f70d6b3 100644
    (def (compile-stub output-scm output-bin)
      (let* ((keep-scm? (current-compile-keep-scm))
             (gerbil-home (getenv "GERBIL_BUILD_PREFIX" (gerbil-home)))
-@@ -888,7 +974,7 @@ namespace: gxc
+@@ -888,7 +976,7 @@ namespace: gxc
              (gerbil-rpath gerbil-libdir)))
        (with-driver-mutex (create-directory* (path-directory output-bin)))
        (with-output-to-scheme-file output-scm
@@ -559,7 +560,7 @@ index aa0e02d43..61f70d6b3 100644
        (when (current-compile-invoke-gsc)
          (let (compile-it
                (lambda ()
-@@ -941,7 +1027,7 @@ namespace: gxc
+@@ -941,7 +1029,7 @@ namespace: gxc
              ;; this might have changed if we programmatically set it
              ;; can happen in tests
              (if user-libpath
@@ -568,7 +569,7 @@ index aa0e02d43..61f70d6b3 100644
                  (if (member user-libpath dirs)
                    dirs
                    (cons user-libpath dirs)))
-@@ -956,9 +1042,15 @@ namespace: gxc
+@@ -956,9 +1044,15 @@ namespace: gxc
  
  ;; Both executable linkers must choose the same implementation. Keep the
  ;; builtin IDs of empty re-exports, but omit them from the native inputs.
@@ -586,7 +587,7 @@ index aa0e02d43..61f70d6b3 100644
    (def seen (make-hash-table))
    (def result [])
  
-@@ -1001,7 +1093,11 @@ namespace: gxc
+@@ -1001,7 +1095,11 @@ namespace: gxc
            (when (equal? (path-extension path) ".ssi")
              (let* ((owner (module-file-id (expander-context-id mod)))
                     (ssi (string-append (module-id->path-string owner) ".ssi")))
@@ -599,7 +600,7 @@ index aa0e02d43..61f70d6b3 100644
        (unless (hash-get seen id)
          (hash-put! seen id #t)
          (let* ((scm (resolve id))
-@@ -1311,7 +1407,9 @@ namespace: gxc
+@@ -1311,7 +1409,9 @@ namespace: gxc
            (extended-bindings)
            ,@(if inline? '((inlining-limit 200)) '())))
        (pretty-print code)))
@@ -612,10 +613,10 @@ index aa0e02d43..61f70d6b3 100644
         ((current-compile-native-job-collector) => (cut <> job))
 diff --git a/src/gerbil/compiler/js.ss b/src/gerbil/compiler/js.ss
 new file mode 100644
-index 000000000..e6b31fcd1
+index 000000000..75799fa2f
 --- /dev/null
 +++ b/src/gerbil/compiler/js.ss
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,202 @@
 +;;; -*- Gerbil -*-
 +;;; © Gerbil contributors
 +;;; Target js: where its code is, how it is found while compiling, and how gsc makes a program of it.
@@ -627,7 +628,8 @@ index 000000000..e6b31fcd1
 +(import (only-in "../runtime/hash" hash-get hash-put!)
 +        "../expander"
 +        "base")
-+(export call-with-js-library js-distribution-libdir js-gsc-options link-js-program)
++(export call-with-js-library js-distribution-libdir js-gsc-options link-js-program
++        call-with-cleanup)
 +
 +;; needed until bootstrap re-generated
 +(extern namespace: #f gerbil-path __find-library-module __current-load-path)
@@ -745,6 +747,12 @@ index 000000000..e6b31fcd1
 +(def js-program-settings
 +  '(##set-debug-settings! #xfffff #x108c1))
 +
++;; Call thunk, and cleanup after it. gxc ends where an error is raised, without unwinding, so
++;; unwind-protect isn't enough: after an error, this cleans up before it raises that again.
++(def (call-with-cleanup thunk cleanup)
++  (begin0 (with-catch (lambda (exn) (cleanup) (raise exn)) thunk)
++    (cleanup)))
++
 +;; Make a program of the stub and the Scheme files of the modules that it needs, in the order
 +;; of their initialization. (gsc arguments) runs gsc. (compile-file scm js arguments) makes js
 +;; of scm with (arguments output), and returns its path, which can be another one.
@@ -760,13 +768,15 @@ index 000000000..e6b31fcd1
 +      (compile-file scm (string-append module ".js")
 +                    (lambda (output)
 +                      ["-c" "-o" output "-module-ref" ref "-linker-name" ref options ... scm]))))
-+  (unwind-protect
-+    (let (compiled (map compile-module modules))
-+      (call-with-output-file settings-scm (cut write js-program-settings <>))
-+      (gsc ["-link" options ... settings-scm compiled ... stub])
-+      (write-js-program output-bin [settings-js compiled ... stub-js] link-js))
-+    (for-each (lambda (file) (when (file-exists? file) (delete-file file)))
-+              [stub-js link-js settings-scm settings-js])))
++  (call-with-cleanup
++   (lambda ()
++     (let (compiled (map compile-module modules))
++       (call-with-output-file settings-scm (cut write js-program-settings <>))
++       (gsc ["-link" options ... settings-scm compiled ... stub])
++       (write-js-program output-bin [settings-js compiled ... stub-js] link-js)))
++   (lambda ()
++     (for-each (lambda (file) (when (file-exists? file) (delete-file file)))
++               [stub-js link-js settings-scm settings-js]))))
 +
 +;; A program is one file: Gambit's link file and its runtime, then the modules and the stub.
 +;; This isn't the order of gsc -exe, which puts the runtime last. There it would replace the
@@ -1191,7 +1201,7 @@ index 2450f4810..690b3fc62 100644
  (def (add-load-path! . paths)
    (set! __load-path (append paths __load-path)))
 diff --git a/src/gerbil/test/compiler-test.ss b/src/gerbil/test/compiler-test.ss
-index 0f6ce76ae..9013201c0 100644
+index 0f6ce76ae..5259d15cb 100644
 --- a/src/gerbil/test/compiler-test.ss
 +++ b/src/gerbil/test/compiler-test.ss
 @@ -23,6 +23,8 @@
@@ -1203,7 +1213,7 @@ index 0f6ce76ae..9013201c0 100644
  (def (file-contents file)
    (call-with-input-file file (cut read-line <> #f)))
  
-@@ -442,62 +444,243 @@
+@@ -442,62 +444,244 @@
                  (else #f))))
            (def (first-form path)
              (call-with-input-file path read))
@@ -1301,7 +1311,7 @@ index 0f6ce76ae..9013201c0 100644
 +          (write-file! "lib/js/scope/mod.scm" '(void))
 +          (write-file! "lib/js/scope/only.ssi"
 +            'prelude: ':<root> 'package: 'scope 'namespace: 'scope/only
-+            '(%#begin (%#export))
++            '(%#begin (%#extern (load-module load-module)) (%#export))
 +            '(%#call (%#ref load-module) (%#quote "scope/only~0")))
 +          (unwind-protect
 +            (begin
@@ -1323,7 +1333,8 @@ index 0f6ce76ae..9013201c0 100644
 +                   (check (__find-library-module "scope/mod") => (file "lib/js/scope/mod.scm"))))
 +                (check (__find-library-module "scope/mod") => (file "lib/scope/mod.scm"))
 +                ;; also after an error
-+                (check-exception (with-js (cut error "failed")) error-exception?)
++                (check-exception (with-js (cut error "failed"))
++                                 (lambda (exn) (equal? (Error-message exn) "failed")))
 +                (check (load-path) => path)
 +                (check (current-compilation-target) => 'C)
 +                ;; a module without code for C has none to run, but can get it later
@@ -1502,7 +1513,7 @@ index 0f6ce76ae..9013201c0 100644
  
  (def (must-compile-and-execute path (dependencies []) (inspect-source #f))
    (let ((output-dir (make-temporary-file-name "compiler.out"))
-@@ -692,22 +875,25 @@
+@@ -692,22 +876,25 @@
        (call-with-temporary-directory "gxc-phase-data"
          (lambda (dir)
            (def src (path-expand "compiler-test-support/phase-data-provider.ss" (this-source-directory)))
@@ -1534,7 +1545,7 @@ index 0f6ce76ae..9013201c0 100644
        (must-compile-and-execute "compiler-test-support/phase-data-client.ss"
          ["compiler-test-support/phase-data-provider.ss"]))))
 diff --git a/src/gerbil/test/gxc-test.ss b/src/gerbil/test/gxc-test.ss
-index f30d38782..de9dc4f57 100644
+index f30d38782..d4058e06d 100644
 --- a/src/gerbil/test/gxc-test.ss
 +++ b/src/gerbil/test/gxc-test.ss
 @@ -38,6 +38,12 @@
@@ -1578,7 +1589,7 @@ index f30d38782..de9dc4f57 100644
           (result (read-line proc)))
      (unless (zero? (process-status proc))
        (error "execution failed"))
-@@ -958,7 +981,229 @@
+@@ -958,7 +981,237 @@
                [[] ["-full-program-optimization"]]))
            (setenv "GERBIL_PATH" gerbil-path))))
  
@@ -1662,6 +1673,14 @@ index f30d38782..de9dc4f57 100644
 +                  (check-exe-keeps-files bin [".c" "_.c" ".o" "_.o"]
 +                    (lambda () (apply compile! "hello.ss" #t "-target" "js" "-exe" "-o" bin flags)))
 +                  (check (execute bin "a") => "(\"a\") 42")))
++              [[] ["-full-program-optimization"]])
++            ;; nothing stays behind when gsc fails
++            (for-each
++              (lambda (flags)
++                (let (bin (path-expand "broken.js" dir))
++                  (apply compile! "hello.ss" #f "-target" "js" "-exe" "-o" bin "-prelude" "(" flags)
++                  (check (exe-leftovers bin) => [])
++                  (check (file-exists? bin) => #f)))
 +              [[] ["-full-program-optimization"]])
 +            ;; -g keeps the Scheme code, and the program prints nothing more
 +            (let (bin (path-expand "debug.js" dir))
@@ -1809,7 +1828,7 @@ index f30d38782..de9dc4f57 100644
        (test-case "static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".static-bin"))
            (check (compile-exe program-source-file bin "-static") => 0)
-@@ -970,7 +1215,7 @@
+@@ -970,7 +1223,7 @@
          (check (exe-leftovers bin) => [])
          (check (execute bin) => (string-append "hello " (gerbil-system-version-string)))))
  
@@ -1818,7 +1837,7 @@ index f30d38782..de9dc4f57 100644
        (test-case "optimized static executable"
          (let (bin (string-append (path-strip-extension program-source-file) ".opt-static-bin"))
            (check (compile-exe program-source-file bin "-static" "-full-program-optimization") => 0)
-@@ -986,7 +1231,7 @@
+@@ -986,7 +1239,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
@@ -1827,7 +1846,7 @@ index f30d38782..de9dc4f57 100644
        (test-case "build static executable"
          (when (file-exists? gerbil-path)
            (delete-file-or-directory gerbil-path #t))
-@@ -1003,7 +1248,7 @@
+@@ -1003,7 +1256,7 @@
        (check (execute (path-expand "bin/test-program" gerbil-path))
               => (string-append "hello " (gerbil-system-version-string))))
  
