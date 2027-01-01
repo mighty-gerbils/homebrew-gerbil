@@ -1,0 +1,98 @@
+# Gerbil branch gambit-pin-1a8fb479: v0.19.1-staging with #1935 merged and
+# Gambit at gerbil-patches 1a8fb479 (fork PRs #28 #43 #44 #45 #46 #48).
+name: check
+on:
+  push:
+    branches: ["check/gambit-pin-1a8fb479"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+env:
+  REF: d3ca326e5f83ba29f141a80acc3145097e37a5d8
+  GAMBIT: 1a8fb47978e3e836988d3a4e26acaff2ff1bda75
+jobs:
+  c:
+    name: C, make check
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    env:
+      GERBIL_BUILD_CORES: 4
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc g++ git libc6-dev \
+            libsqlite3-dev libssl-dev make pkg-config procps zlib1g-dev
+          git config --global --add safe.directory '*'
+      - name: Source
+        run: |
+          git clone https://git.cons.io/mighty-gerbils/gerbil.git /var/tmp/gerbil
+          cd /var/tmp/gerbil
+          git -c advice.detachedHead=false checkout -q "$REF"
+          git log --oneline -3
+          test "$(git rev-parse HEAD:src/gambit)" = "$GAMBIT"
+          grep -F "default_gambit_tag=$GAMBIT" configure
+      - name: Build
+        working-directory: /var/tmp/gerbil
+        run: |
+          ./configure --prefix=/var/tmp/prefix --enable-march= --with-gambit="$GAMBIT"
+          make -j4
+      - name: Tests of the fork
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil/src/gambit
+        run: |
+          GAMBOPT="~~=$PWD" ./gambit-patches/test-module-index.sh
+          GAMBOPT="~~=$PWD" ./gambit-patches/test-macro-registration.sh
+      - name: make check
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil
+        run: make check
+  js:
+    name: JavaScript, pnpm test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      SRC: ${{ github.workspace }}/gerbil
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 12.4.1 }
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev zlib1g-dev pkg-config
+          echo "GERBIL_BUILD_CORES=$(nproc)" >> "$GITHUB_ENV"
+      - name: Source
+        run: |
+          git clone https://git.cons.io/mighty-gerbils/gerbil.git "$SRC"
+          cd "$SRC"
+          git -c advice.detachedHead=false checkout -q "$REF"
+          test "$(git rev-parse HEAD:src/gambit)" = "$GAMBIT"
+      - name: Build (configure --enable-targets=js, make)
+        working-directory: gerbil
+        run: |
+          ./configure --prefix="$RUNNER_TEMP/prefix" --enable-march= --enable-targets=js
+          make -j"$(nproc)"
+      - name: Gambit's js tests of the fork
+        if: ${{ !cancelled() }}
+        working-directory: gerbil/src/gambit
+        run: |
+          (cd lib && make _gambit.js)
+          ./gambit-patches/test-js-procedure-names.sh
+          ./gambit-patches/test-js-latin1.sh
+      - name: Gerbil in JavaScript (build.sh)
+        working-directory: gerbil
+        run: ./run.sh src/gerbil/js/build.sh "$PWD/build-js"
+      - name: JavaScript packages (pnpm install, build)
+        working-directory: gerbil/src/gerbil/js
+        run: |
+          pnpm install --no-frozen-lockfile
+          BUILD_DIR="$SRC/build-js" pnpm build
+      - name: JavaScript packages (pnpm test)
+        working-directory: gerbil/src/gerbil/js
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: pnpm test
