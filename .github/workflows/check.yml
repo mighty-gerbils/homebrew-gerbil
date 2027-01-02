@@ -45,9 +45,16 @@ jobs:
         run: |
           GAMBOPT="~~=$PWD" ./gambit-patches/test-module-index.sh
           GAMBOPT="~~=$PWD" ./gambit-patches/test-macro-registration.sh
+      - name: logger download test, 5 times
+        if: ${{ !cancelled() }}
+        working-directory: /var/tmp/gerbil/src
+        run: |
+          export PATH=/var/tmp/gerbil/build/bin:$PATH
+          for i in 1 2 3 4 5; do echo "== run $i"; timeout 300 ../build.sh test std/ensemble/svc/sys/logger/download-test.ss || echo "== run $i FAILED $?"; done
       - name: make check
         if: ${{ !cancelled() }}
         working-directory: /var/tmp/gerbil
+        timeout-minutes: 120
         run: make check
   js:
     name: JavaScript, pnpm test
